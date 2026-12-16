@@ -124,13 +124,31 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 
 ## 4. 浏览器端契约
 
-### 4.1 三个入口
+### 4.1 入口
+
+浏览器半有两种模式，由 `config.filesTree` 选择（默认 `safe`，见 `docs/configuration.md`）。
+
+**safe（默认）**
 
 | 入口 | 槽位 | owner props | 行为 |
 |---|---|---|---|
-| 文件树头部 | `sidebar.right.tab.files.actions` | `{ absolutePath }` | `kind=zip` 下载当前显示目录 |
 | 预览工具栏 | `sidebar.right.tab.document.actions` | `{ absolutePath }` | `kind=file` 下载当前文件 |
 | 独立「下载」页 | `ctx.sidebarRightTabs.register({ kind: 'workspaceDownload', priority: 'extension' })` + `sidebar.right.pane.tab` 槽位 | — | 面包屑 + 目录列表 + 每行下载 |
+
+官方文件树**不被改动**。
+
+**takeover（可选）**
+
+在上面的基础上，用本插件注册的 `kind: 'files'`（`priority: 'extension'`）接管官方文件树：
+
+| 入口 | 实现 | 行为 |
+|---|---|---|
+| 树头部下载按钮 | 接管后的 `files` body **自绘** | 有选中目录 → 下载选中目录（`kind=zip`）；无选中 → 下载工作区根 |
+| 树行下载按钮 | 接管后的 `files` body **自绘** | 目录 → 该目录 ZIP；文件 → 原文件 |
+
+**关键约束（2026-12-16 事故的直接原因）**：接管时**不得声明** `sidebar.right.tab.files.actions` —— 该槽位由官方 `ui-sidebar-files` 声明，重复声明会让官方包激活失败并导致整页无法启动。接管后的树只 `renderSlot` 该槽位以承载第三方入口（如 `ui-open-in-app`），**不写 `children` 声明**。
+
+**修订记录（2026-12-16，P2-6）**：原 4.1 把「文件树头部」写成由 `sidebar.right.tab.files.actions` 槽位提供、下载固定工作区根；v1.1 改为接管 `files` 类型并自绘头部按钮（跟随选中目录），槽位仍被渲染承载第三方入口。用户可见结果不变。
 
 ### 4.2 下载动作
 
