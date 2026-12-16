@@ -1,15 +1,15 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-16T06:53:03Z
+- generated: 2026-12-16T08:55:38Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
 - command: `./scripts/qa-e2e.sh`
-- fixture manifest: `/tmp/dsh-wd-qa/fixtures.json` (sessions main=session-qa-main-0001 limits=session-qa-limits-0001, MAX_ENTRIES fixture=true)
+- fixture manifest: `/tmp/dsh-wd-qa/fixtures.json` (sessions main=session-qa-main-0001 limits=session-qa-limits-0001, MAX_ENTRIES fixture=false)
 - full log: `/tmp/dsh-wd-qa/e2e.log`; downloaded artifacts: `/tmp/dsh-wd-qa/e2e-artifacts/`
 - single-owner lock: `/tmp/dsh-wd-qa/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)
-- MAX_ENTRIES case this run: executed (20001-entry fixture present)
-- totals: pass=24 fail=0 skipped=0 cases=24
+- MAX_ENTRIES case this run: skipped (fixture not built; rerun with QA_E2E_MANY=1 to include it)
+- totals: pass=24 fail=0 skipped=1 cases=24
 
 | phase | result | detail |
 |---|---|---|
@@ -33,6 +33,7 @@
 | 6 | invalid parameters 400 | `download.e2e.test.mjs` |
 | 7 | unknown session 404, missing target 404 | `download.e2e.test.mjs` |
 | 8 | boot graph has the plugin + combo bundle has 3 entry points | `download.e2e.test.mjs` |
+| 8b | v1.1 file-tree takeover bundle served + files-kind registration | `download.e2e.test.mjs` |
 | 9 | HEAD parity; plugin reloads after instance restart | `download.e2e.test.mjs`, `persistence.e2e.test.mjs` |
 
 ## Evidence (captured from this run)
@@ -42,10 +43,11 @@
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=/workspaces/deepseek-harness/user-1/instance-31647/home/DSH-Plugin)
 [evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=594, bytes=630654, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=683, bytes=870471, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=95be5e78f1b0","rev":"95be5e78f1b0"}
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=7d4c4bf9d694","rev":"7d4c4bf9d694"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=7d4c4bf9d694 200, 95171 bytes, files-kind marker present
 ```
 
 ## Fixture and environment notes
@@ -55,6 +57,7 @@
 - **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).
 - Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=/tmp/dsh-wd-qa/home` (outside the repo) and port 46050.
 - **QA root outside the repository**: `/tmp/dsh-wd-qa`. Fixtures include 20001 files and multi-GiB sparse files; keeping them under the repo used to push a real "download the whole workspace" request into 413. The isolated profile is bootstrapped with `dsh plugin add link:<repo>` (store `/tmp/dsh-wd-qa/pnpm-store`).
+- **Boot readiness is probed, not inferred**: `qa-boot.sh start` waits until `GET <launch url>` really answers 303 (60s budget, 0.25s interval); the log line only supplies the token URL. `exchangeLaunchToken` additionally retries connection-level failures (curl 7/35/56), so a listener that is still binding cannot surface as a spurious red.
 - **No browser in this environment**: the UI itself is covered by the client contract tests (`test/client/`) plus this suite proving the bundle is served, the boot graph registers it, and every API the UI calls answers per SPEC; interactive click-through remains a manual check on a real GUI.
 
 ## Failures

@@ -475,7 +475,7 @@ test('the tree states are readable: loading, empty, truncated and failed', () =>
 test('the tree body renders its loading state from the tab props', () => {
   const { plugin } = loadBundle()
   const browser = createBrowserContext()
-  plugin.apply(browser.ctx)
+  plugin.apply(browser.ctx, { filesTree: 'takeover' })
   const seat = browser.registrations.slots
     .find(({ registration }) => registration.name === 'sidebar.right.pane.tab'
       && registration.key === 'dsh-workspace-download/files')

@@ -154,7 +154,7 @@ test('the takeover tree never re-declares the shipped files action seat', () => 
     effect: (callback) => callback(),
     on: () => () => {},
   }
-  plugin.apply(ctx)
+  plugin.apply(ctx, { filesTree: 'takeover' })
   const treeEntry = slots.entries.find((entry) => entry.options.key === 'dsh-workspace-download/files')
   assert.ok(treeEntry !== undefined, 'the tree body seat is registered')
   assert.equal(treeEntry.options.children, undefined, 'the tree body declares no child slot')
@@ -190,7 +190,7 @@ test('our bundle and the shipped files bundle activate in one composition', () =
     const registry = createSlotRegistry()
     const scoped = { ...context, slots: registry }
     for (const plugin of order) {
-      assert.doesNotThrow(() => plugin.apply(scoped), `apply ${plugin.name}`)
+      assert.doesNotThrow(() => plugin.apply(scoped, { filesTree: 'takeover' }), `apply ${plugin.name}`)
     }
     const declaredSeats = [...registry.declared.keys()].filter((name) => name === 'sidebar.right.tab.files.actions')
     assert.equal(declaredSeats.length, 1, 'the files action seat is declared exactly once')

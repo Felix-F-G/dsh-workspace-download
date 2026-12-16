@@ -2262,6 +2262,20 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether this composition replaces the shipped workspace file tree.
+     *
+     * `config.filesTree: 'takeover'` (set on the plugin's row in the profile patch)
+     * opts in; anything else keeps the shipped tree. See docs/configuration.md.
+     * @param config - the row's config object from the loader, when present.
+     * @returns the selected mode.
+     */
+    function filesTreeMode(config) {
+      if (config === undefined || config === null) return 'safe'
+      const value = config.filesTree
+      return value === 'takeover' ? 'takeover' : 'safe'
+    }
+
+    /**
      * Client plugin body. Never throws: a missing optional service only removes
      * the entry that needs it (SPEC 4.4).
      *
@@ -2272,7 +2286,7 @@ window.__ModuleLoader__.load({
      * namespace exists only that scope is parked.
      * @param ctx - browser context carrying the slot registry.
      */
-    function apply(ctx) {
+    function apply(ctx, config) {
       try {
         if (ctx === undefined || ctx === null) {
           warn('no browser context; nothing registered')
@@ -2303,7 +2317,14 @@ window.__ModuleLoader__.load({
           }
           const pageCopy = contextCopy(scope)
           registerDownloadPage(scope, tabs, pageSlots, pageCopy)
-          registerFilesTree(scope, tabs, pageSlots, pageCopy)
+          // Taking the shipped tree over is opt-in. Client boot is all-or-nothing: a
+          // single throwing registration anywhere leaves the whole page unable to load,
+          // and a browser-side outage cannot be undone from inside that page. The safe
+          // default therefore leaves the shipped tree untouched and only adds the
+          // download page.
+          if (filesTreeMode(config) === 'takeover') {
+            registerFilesTree(scope, tabs, pageSlots, pageCopy)
+          }
         })
       } catch (error) {
         warn(`apply failed: ${messageOf(error)}`)

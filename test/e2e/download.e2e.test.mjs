@@ -400,7 +400,7 @@ test('[8] the boot graph loads the plugin bundle and all three entry points', as
   const { entry, status, text } = await pluginBundle(boot)
   assert.match(entry.url, /^plugins\/\?\?dsh-workspace-download\/client\.js&rev=[0-9a-f]+$/u, `unexpected combo URL: ${entry.url}`)
   assert.equal(status, 200, `client bundle must be 200; got ${status} (${entry.url})`)
-  for (const marker of ['workspaceDownload', 'dsh-workspace-download.files.actions', 'sidebar.right.tab.document.actions', 'sidebar.right.pane.tab']) {
+  for (const marker of ['workspaceDownload', 'dsh-workspace-download/files', 'sidebar.right.tab.document.actions', 'sidebar.right.pane.tab']) {
     assert.ok(text.includes(marker), `client bundle must reference "${marker}"`)
   }
   assert.ok(text.includes('workspace-download'), 'client bundle must keep the plugin id')
@@ -408,6 +408,13 @@ test('[8] the boot graph loads the plugin bundle and all three entry points', as
   // shipped a bundle that loaded but never registered. Require the guard and the
   // container-level entry points explicitly.
   assert.ok(text.includes('whenAvailable'), 'client bundle must gate its slots on whenAvailable (sub-service availability)')
+  // The tree takeover renders the shipped header seat but must never DECLARE it: a
+  // second declaration throws in the slot runtime and, client boot being all-or-nothing,
+  // took the whole page down once.
+  assert.ok(
+    !/children:\s*\{[^}]*sidebar\.right\.tab\.files\.actions/u.test(text),
+    'client bundle must not declare the shipped files action seat',
+  )
   assert.ok(text.includes('sidebarRightTabs'), 'client bundle must register the workspaceDownload tab type')
   assert.ok(text.includes('tabs.register'), 'client bundle must call the tab-type registry')
   assert.ok(text.includes('inject('), 'client bundle must declare its injections')

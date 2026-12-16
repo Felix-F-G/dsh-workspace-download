@@ -19,12 +19,23 @@ const REMOTE_SCOPE = 'sidebarRightTabs,remote,remote.workspaceFiles'
  * @param options - fake context options.
  * @returns the plugin, the context and the record.
  */
-function mount(options = {}) {
+function mount(options = {}, config = { filesTree: 'takeover' }) {
   const { plugin } = loadBundle()
   const browser = createBrowserContext(options)
-  plugin.apply(browser.ctx)
+  plugin.apply(browser.ctx, config)
   return { plugin, browser, registrations: browser.registrations }
 }
+
+test('the shipped file tree is left alone unless the takeover is opted into', () => {
+  const { registrations } = mount({}, {})
+  assert.equal(registrations.tabTypes.filter((definition) => definition.kind === 'files').length, 0)
+  assert.equal(
+    registrations.slots.filter(({ registration }) => registration.key === 'dsh-workspace-download/files').length,
+    0,
+  )
+  // The download page and the preview action are still there.
+  assert.equal(registrations.tabTypes.filter((definition) => definition.kind === 'workspaceDownload').length, 1)
+})
 
 test('the bundle exports the object-form Cordis plugin', () => {
   const { registration, plugin, required } = loadBundle()
@@ -242,7 +253,7 @@ test('apply survives a broken context instead of failing startup', () => {
 test('the download page and the tree wait for the workspace files namespace', async () => {
   const { plugin } = loadBundle()
   const browser = createBrowserContext({ services: { remote: false } })
-  plugin.apply(browser.ctx)
+  plugin.apply(browser.ctx, { filesTree: 'takeover' })
   // Only the preview toolbar entry is registered while the namespace is missing.
   assert.equal(browser.registrations.tabTypes.length, 0)
   assert.equal(browser.registrations.slots
@@ -268,7 +279,7 @@ test('the download page and the tree wait for the workspace files namespace', as
 test('the entries never read the Remote namespace without declaring it', async () => {
   const { plugin } = loadBundle()
   const browser = createBrowserContext({ strictRemote: true })
-  plugin.apply(browser.ctx)
+  plugin.apply(browser.ctx, { filesTree: 'takeover' })
   // The un-injected root context throws on the namespace property, like Cordis does.
   assert.throws(() => browser.ctx.remote.workspaceFiles, /without inject/)
   const tree = browser.registrations.slots
