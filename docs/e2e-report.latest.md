@@ -1,24 +1,45 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-16T08:59:00Z
+- generated: 2026-12-16T09:33:21Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
 - command: `./scripts/qa-e2e.sh`
-- fixture manifest: `/tmp/dsh-wd-qa/fixtures.json` (sessions main=session-qa-main-0001 limits=session-qa-limits-0001, MAX_ENTRIES fixture=false)
+- fixture manifest: `/tmp/dsh-wd-qa/fixtures.json` (sessions main=session-qa-main-0001 limits=session-qa-limits-0001, MAX_ENTRIES fixture=true)
 - full log: `/tmp/dsh-wd-qa/e2e.log`; downloaded artifacts: `/tmp/dsh-wd-qa/e2e-artifacts/`
-- single-owner lock: `/tmp/dsh-wd-qa/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)
-- MAX_ENTRIES case this run: skipped (fixture not built; rerun with QA_E2E_MANY=1 to include it)
-- totals: pass=24 fail=0 skipped=1 cases=24
+- single-owner lock: `/tmp/dsh-wd-qa-port-46050.e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)
+- MAX_ENTRIES case this run: executed (20001-entry fixture present)
+- totals: pass=26 fail=0 skipped=0 cases=26
 
 | phase | result | detail |
 |---|---|---|
+| preflight gates | PASS | host/client units + real-runtime boot smoke all activated |
 | fixtures | PASS | sessions + workspaces ready |
 | profile | PASS | plugin already composed |
 | boot | PASS | instance up on http://127.0.0.1:46050 |
 | auth cookie | PASS | HTTP 303 with set-cookie |
 | download suite | PASS | all cases green |
 | persistence suite | PASS | plugin reloads after restart |
+
+## 回归门禁（preflight，无实例阶段）
+
+| gate | result | output |
+|---|---|---|
+| host units (node --test test/host) | PASS | ℹ tests 66 ℹ pass 66 ℹ fail 0 ℹ skipped 0 |
+| client units (node --test test/client) | PASS | ℹ tests 57 ℹ pass 57 ℹ fail 0 ℹ skipped 0 |
+| real-runtime boot smoke (test/client/boot-smoke.mjs) | PASS | ALL ACTIVATED |
+- 完整 preflight 输出：`/tmp/dsh-wd-qa/preflight/`（host.out / client.out / boot-smoke.out）。
+
+boot-smoke 真实运行时矩阵（2 加载顺序 × 2 filesTree 模式）：
+
+```text
+PASS  order=shipped-first filesTree=safe      kinds[files=@deepseek-ai/dsh-client-ui-sidebar-files, workspaceDownload=dsh-workspace-download]
+PASS  order=shipped-first filesTree=takeover  kinds[files=dsh-workspace-download/files, workspaceDownload=dsh-workspace-download]
+PASS  order=ours-first    filesTree=safe      kinds[workspaceDownload=dsh-workspace-download, files=@deepseek-ai/dsh-client-ui-sidebar-files]
+PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-workspace-download, files=dsh-workspace-download/files]
+```
+- boot-smoke 要求最后输出 `ALL ACTIVATED`；只测一种加载顺序会漏掉事故（shipped-first 通过、ours-first 挂掉）。
+- 启动日志：实例首次启动/重启后 `did not activate` 计数 0 / 0，`Failed to load plugins` 0 / 0 次（e2e [10]、[11b] 断言）。
 
 ## Case coverage
 
@@ -34,7 +55,9 @@
 | 7 | unknown session 404, missing target 404 | `download.e2e.test.mjs` |
 | 8 | boot graph has the plugin + combo bundle has 3 entry points | `download.e2e.test.mjs` |
 | 8b | v1.1 file-tree takeover bundle served + files-kind registration | `download.e2e.test.mjs` |
-| 9 | HEAD parity; plugin reloads after instance restart | `download.e2e.test.mjs`, `persistence.e2e.test.mjs` |
+| 9 | HEAD parity (GET headers, no body) | `download.e2e.test.mjs` |
+| 10 | startup log has zero activation failures (initial boot) | `download.e2e.test.mjs` |
+| 11 | instance restart: plugin reloads, boot log clean, composed row present | `persistence.e2e.test.mjs` |
 
 ## Evidence (captured from this run)
 
@@ -43,11 +66,13 @@
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
 [evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=705, bytes=931479, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=807, bytes=1214378, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=55fc37b955e6","rev":"55fc37b955e6"}
+[evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=a06bec8cfc31","rev":"a06bec8cfc31"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=55fc37b955e6 200, 96199 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=a06bec8cfc31 200, 96808 bytes, files-kind marker present
+[evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
 ```
 
 ## Fixture and environment notes

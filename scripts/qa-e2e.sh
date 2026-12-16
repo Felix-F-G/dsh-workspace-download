@@ -78,9 +78,9 @@ run_gate() {
   gate_status=$?
   cat "$gate_out" | tee -a "$LOG"
   if [ "$gate_status" -eq 0 ]; then
-    PREFLIGHT_RESULTS+=("| $gate_name | PASS |")
+    PREFLIGHT_RESULTS+=("PASS")
   else
-    PREFLIGHT_RESULTS+=("| $gate_name | FAIL (exit $gate_status) |")
+    PREFLIGHT_RESULTS+=("FAIL (exit $gate_status)")
   fi
   return "$gate_status"
 }
@@ -91,7 +91,7 @@ run_gate "host units (node --test test/host)" "$PREFLIGHT_DIR/host.out" node --t
 run_gate "client units (node --test test/client)" "$PREFLIGHT_DIR/client.out" node --test 'test/client/**/*.test.mjs' || PREFLIGHT_STATUS=1
 if run_gate "real-runtime boot smoke (test/client/boot-smoke.mjs)" "$PREFLIGHT_DIR/boot-smoke.out" node test/client/boot-smoke.mjs; then
   if ! grep -q 'ALL ACTIVATED' "$PREFLIGHT_DIR/boot-smoke.out"; then
-    PREFLIGHT_RESULTS+=("| real-runtime boot smoke | FAIL (no ALL ACTIVATED) |")
+    PREFLIGHT_RESULTS[2]="FAIL (no ALL ACTIVATED)"
     PREFLIGHT_STATUS=1
   fi
 else
@@ -200,11 +200,18 @@ else
   MANY_STATE="skipped (fixture not built; rerun with QA_E2E_MANY=1 to include it)"
 fi
 
-# Counts come from the spec reporter summary lines (ℹ pass N / ℹ fail N).
-PASS_COUNT=$(grep -Eo 'ℹ pass [0-9]+' "$LOG" | awk '{s+=$3} END {print s+0}')
-FAIL_COUNT=$(grep -Eo 'ℹ fail [0-9]+' "$LOG" | awk '{s+=$3} END {print s+0}')
-SKIP_COUNT=$(grep -Eo 'ℹ skipped [0-9]+' "$LOG" | awk '{s+=$3} END {print s+0}')
-CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
+# e2e counts come from the spec reporter summary lines (ℹ pass N / ℹ fail N) of the
+# two e2e suites only: the preflight output also lands in this log, and folding unit
+# tests into the e2e totals would make the headline number meaningless.
+E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} flag' "$LOG")
+PASS_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
+FAIL_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
+SKIP_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ skipped [0-9]+' | awk '{s+=$3} END {print s+0}')
+CASES=$(printf '%s' "$E2E_SECTION" | grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' | tr -d ' ')
+strip_summary() { grep -Eo 'ℹ (tests|pass|fail|skipped) [0-9]+' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//'; }
+PREFLIGHT_HOST_SUMMARY=$(strip_summary "$PREFLIGHT_DIR/host.out")
+PREFLIGHT_CLIENT_SUMMARY=$(strip_summary "$PREFLIGHT_DIR/client.out")
+PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smoke.out" 2>/dev/null | tail -1)
 
 {
   printf '# e2e report — dsh-workspace-download\n\n'
@@ -225,19 +232,24 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf '| phase | result | detail |\n|---|---|---|\n'
   for row in "${PHASE_RESULTS[@]}"; do printf '%s\n' "$row"; done
   printf '\n## 回归门禁（preflight，无实例阶段）\n\n'
-  printf '| gate | result |\n|---|---|\n'
-  for row in "${PREFLIGHT_RESULTS[@]}"; do printf '%s\n' "$row"; done
+  printf '| gate | result | output |\n|---|---|---|\n'
+  printf '| host units (node --test test/host) | %s | %s |\n' \
+    "$(printf '%s' "${PREFLIGHT_RESULTS[0]:-}" | sed -E 's/^\| [^|]*\| ([^|]*) \|.*/\1/')" "${PREFLIGHT_HOST_SUMMARY:-n/a}"
+  printf '| client units (node --test test/client) | %s | %s |\n' \
+    "$(printf '%s' "${PREFLIGHT_RESULTS[1]:-}" | sed -E 's/^\| [^|]*\| ([^|]*) \|.*/\1/')" "${PREFLIGHT_CLIENT_SUMMARY:-n/a}"
+  printf '| real-runtime boot smoke (test/client/boot-smoke.mjs) | %s | %s |\n' \
+    "$(printf '%s' "${PREFLIGHT_RESULTS[2]:-}" | sed -E 's/^\| [^|]*\| ([^|]*) \|.*/\1/')" "${PREFLIGHT_SMOKE_RESULT:-n/a}"
+  printf -- '- 完整 preflight 输出：`%s/`（host.out / client.out / boot-smoke.out）。\n' "$PREFLIGHT_DIR"
   printf '\nboot-smoke 真实运行时矩阵（2 加载顺序 × 2 filesTree 模式）：\n\n```text\n'
   for matrix_line in "${BOOT_SMOKE_MATRIX[@]}"; do printf '%s\n' "$matrix_line"; done
   printf '```\n'
   printf -- '- boot-smoke 要求最后输出 `ALL ACTIVATED`；只测一种加载顺序会漏掉事故（shipped-first 通过、ours-first 挂掉）。\n'
-  printf -- '- 启动日志：实例首次启动与重启后 `did not activate` 计数均为 %s / %s，`Failed to load plugins` 出现 %s / %s 次（e2e [10]、[9b] 断言）。\n' \
+  printf -- '- 启动日志：实例首次启动/重启后 `did not activate` 计数 %s / %s，`Failed to load plugins` %s / %s 次（e2e [10]、[11b] 断言）。\n' \
     "$BOOT_LOG_INITIAL_ACTIVATION_FAILURES" "$BOOT_LOG_RESTART_ACTIVATION_FAILURES" \
     "$BOOT_LOG_INITIAL_PLUGIN_FAILURES" "$BOOT_LOG_RESTART_PLUGIN_FAILURES"
   printf '\n## Case coverage\n\n'
   printf '| # | case | test file |\n|---|---|---|\n'
   printf '| 1 | anonymous 401, cross-site 403 | `download.e2e.test.mjs` |\n'
-  printf '| 10 | startup log has zero activation failures (initial boot) | `download.e2e.test.mjs` |\n'
   printf '| 2 | file download: sha256, content-disposition, Chinese filename | `download.e2e.test.mjs` |\n'
   printf '| 3 | ZIP: unzip -t, entry set, UTF-8 names, empty dir, symlink skip | `download.e2e.test.mjs` |\n'
   printf '| 3d | whole workspace root ZIP (the real GUI case) must be 200, not 413 | `download.e2e.test.mjs` |\n'
@@ -247,7 +259,9 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf '| 7 | unknown session 404, missing target 404 | `download.e2e.test.mjs` |\n'
   printf '| 8 | boot graph has the plugin + combo bundle has 3 entry points | `download.e2e.test.mjs` |\n'
   printf '| 8b | v1.1 file-tree takeover bundle served + files-kind registration | `download.e2e.test.mjs` |\n'
-  printf '| 9 | HEAD parity; plugin reloads after instance restart | `download.e2e.test.mjs`, `persistence.e2e.test.mjs` |\n'
+  printf '| 9 | HEAD parity (GET headers, no body) | `download.e2e.test.mjs` |\n'
+  printf '| 10 | startup log has zero activation failures (initial boot) | `download.e2e.test.mjs` |\n'
+  printf '| 11 | instance restart: plugin reloads, boot log clean, composed row present | `persistence.e2e.test.mjs` |\n'
   printf '\n## Evidence (captured from this run)\n\n```text\n'
   grep -F '[evidence]' "$LOG" | sed 's/^ *//' || true
   printf '```\n'
@@ -274,7 +288,9 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   # repo, and whoever clones the repo must be able to read the evidence without
   # installing anything.
   mkdir -p "$ROOT/docs"
-  cp "$REPORT" "$ROOT/docs/e2e-report.latest.md"
+  # Keep machine-local absolute paths out of the committable mirror: replace the
+  # workspace root with a stable placeholder (the local report keeps full paths).
+  sed "s|$ROOT|<repo>|g" "$REPORT" > "$ROOT/docs/e2e-report.latest.md"
   log ""
   log "report: $REPORT (mirrored to docs/e2e-report.latest.md)"
 }
