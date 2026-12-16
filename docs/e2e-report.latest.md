@@ -41,7 +41,7 @@
 ```text
 [evidence] session fixture adopted by dsh headless --session-id session-qa-main-0001 (cwd=/tmp/dsh-wd-qa/workspace)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
-[evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=/workspaces/deepseek-harness/user-1/instance-31647/home/DSH-Plugin)
+[evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
 [evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
 [evidence] whole workspace root ZIP: 200, entries=705, bytes=931479, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}

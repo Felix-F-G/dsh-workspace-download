@@ -134,11 +134,8 @@ else
   STATUS=1
 fi
 
-# --- phase 5: stop and report ------------------------------------------------
-step "phase 5/6: stop isolated instance"
-stop_instance
-log "instance stopped"
-
+# --- report generation (shared by the normal tail and the preflight abort) ---
+write_report() {
 MANY_READY=$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$QA_DIR/fixtures.json" 2>/dev/null || echo false)
 if [ "$MANY_READY" = "true" ]; then
   MANY_STATE="executed (20001-entry fixture present)"
@@ -165,14 +162,25 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
     "$(node -e 'process.stdout.write(require(process.argv[1]).limits.sessionId)' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')" \
     "$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')"
   printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
-  printf -- '- single-owner lock: `%s/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$QA_DIR"
+  printf -- '- single-owner lock: `%s` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$E2E_LOCK"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
   printf -- '- totals: pass=%s fail=%s skipped=%s cases=%s\n\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf '| phase | result | detail |\n|---|---|---|\n'
   for row in "${PHASE_RESULTS[@]}"; do printf '%s\n' "$row"; done
+  printf '\n## 回归门禁（preflight，无实例阶段）\n\n'
+  printf '| gate | result |\n|---|---|\n'
+  for row in "${PREFLIGHT_RESULTS[@]}"; do printf '%s\n' "$row"; done
+  printf '\nboot-smoke 真实运行时矩阵（2 加载顺序 × 2 filesTree 模式）：\n\n```text\n'
+  for matrix_line in "${BOOT_SMOKE_MATRIX[@]}"; do printf '%s\n' "$matrix_line"; done
+  printf '```\n'
+  printf -- '- boot-smoke 要求最后输出 `ALL ACTIVATED`；只测一种加载顺序会漏掉事故（shipped-first 通过、ours-first 挂掉）。\n'
+  printf -- '- 启动日志：实例首次启动与重启后 `did not activate` 计数均为 %s / %s，`Failed to load plugins` 出现 %s / %s 次（e2e [10]、[9b] 断言）。\n' \
+    "$BOOT_LOG_INITIAL_ACTIVATION_FAILURES" "$BOOT_LOG_RESTART_ACTIVATION_FAILURES" \
+    "$BOOT_LOG_INITIAL_PLUGIN_FAILURES" "$BOOT_LOG_RESTART_PLUGIN_FAILURES"
   printf '\n## Case coverage\n\n'
   printf '| # | case | test file |\n|---|---|---|\n'
   printf '| 1 | anonymous 401, cross-site 403 | `download.e2e.test.mjs` |\n'
+  printf '| 10 | startup log has zero activation failures (initial boot) | `download.e2e.test.mjs` |\n'
   printf '| 2 | file download: sha256, content-disposition, Chinese filename | `download.e2e.test.mjs` |\n'
   printf '| 3 | ZIP: unzip -t, entry set, UTF-8 names, empty dir, symlink skip | `download.e2e.test.mjs` |\n'
   printf '| 3d | whole workspace root ZIP (the real GUI case) must be 200, not 413 | `download.e2e.test.mjs` |\n'
@@ -192,8 +200,7 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf -- '- **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).\n'
   printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=%s/home` (outside the repo) and port 46050.\n' "$QA_DIR"
   printf -- '- **QA root outside the repository**: `%s`. Fixtures include 20001 files and multi-GiB sparse files; keeping them under the repo used to push a real "download the whole workspace" request into 413. The isolated profile is bootstrapped with `dsh plugin add link:<repo>` (store `%s/pnpm-store`).\n' "$QA_DIR" "$QA_DIR"
-  printf -- '- **Boot readiness is probed, not inferred**: `qa-boot.sh start` waits until `GET <launch url>` really answers 303 (60s budget, 0.25s interval); the log line only supplies the token URL. `exchangeLaunchToken` additionally retries connection-level failures (curl 7/35/56), so a listener that is still binding cannot surface as a spurious red.
-'
+  printf -- '- **Boot readiness is probed, not inferred**: `qa-boot.sh start` waits until `GET <launch url>` really answers 303 (60s budget, 0.25s interval); the log line only supplies the token URL. `exchangeLaunchToken` additionally retries connection-level failures (curl 7/35/56), so a listener that is still binding cannot surface as a spurious red.\n'
   printf -- '- **No browser in this environment**: the UI itself is covered by the client contract tests (`test/client/`) plus this suite proving the bundle is served, the boot graph registers it, and every API the UI calls answers per SPEC; interactive click-through remains a manual check on a real GUI.\n'
   printf '\n## Failures\n\n'
   if [ "$STATUS" -eq 0 ]; then
@@ -204,16 +211,34 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
     printf '```\n'
   fi
   printf '\n## Reproduce\n\n```bash\n./scripts/qa-e2e.sh                      # full suite\n./scripts/qa-boot.sh start                # manual instance\ncurl -i "$(./scripts/qa-boot.sh url)"      # 303 + set-cookie\n```\n'
-} > "$REPORT"
+  } > "$REPORT"
 
-# Mirror the machine report to the committable archive: `.qa/` is gitignored, and
-# whoever clones the repo must be able to read the evidence without installing
-# anything.
-mkdir -p "$ROOT/docs"
-cp "$REPORT" "$ROOT/docs/e2e-report.latest.md"
+  # Mirror the machine report to the committable archive: the QA root is outside the
+  # repo, and whoever clones the repo must be able to read the evidence without
+  # installing anything.
+  mkdir -p "$ROOT/docs"
+  cp "$REPORT" "$ROOT/docs/e2e-report.latest.md"
+  log ""
+  log "report: $REPORT (mirrored to docs/e2e-report.latest.md)"
+}
 
-log ""
-log "report: $REPORT (mirrored to docs/e2e-report.latest.md)"
+# --- phase 6/7: stop and report ----------------------------------------------
+step "phase 6/7: stop isolated instance"
+stop_instance
+log "instance stopped"
+
+# Boot-log conclusion data for the report: the preserved initial-boot log and the
+# current (post-restart) log must both be clean.
+count_matches() {
+  matches=$(grep -c "$1" "$2" 2>/dev/null) || true
+  printf '%s' "${matches:-0}"
+}
+BOOT_LOG_INITIAL_ACTIVATION_FAILURES=$(count_matches 'did not activate' "$QA_DIR/dsh-download-phase.log")
+BOOT_LOG_RESTART_ACTIVATION_FAILURES=$(count_matches 'did not activate' "$QA_DIR/dsh.log")
+BOOT_LOG_INITIAL_PLUGIN_FAILURES=$(count_matches 'Failed to load plugins' "$QA_DIR/dsh-download-phase.log")
+BOOT_LOG_RESTART_PLUGIN_FAILURES=$(count_matches 'Failed to load plugins' "$QA_DIR/dsh.log")
+
+write_report
 if [ "$STATUS" -eq 0 ]; then
   log "e2e: PASS (pass=$PASS_COUNT fail=$FAIL_COUNT cases=$CASES)"
 else

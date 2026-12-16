@@ -35,9 +35,12 @@ case "${1:-status}" in
     ;;
   gitee)
     : "${GITEE_REPO:?请设置 GITEE_REPO，例如 git@gitee.com:user/dsh-workspace-download.git}"
-    git remote get-url gitee >/dev/null 2>&1 || git remote add gitee "$GITEE_REPO"
-    git push -u gitee HEAD:main
-    echo "pushed to gitee: $GITEE_REPO"
+    # A token may ride in the URL; persist a clean one so it never stays in .git/config.
+    clean_url=$(printf '%s' "$GITEE_REPO" | sed -E 's#(https://)[^@/]+@#\1#')
+    git remote get-url gitee >/dev/null 2>&1 && git remote set-url gitee "$clean_url" || git remote add gitee "$clean_url"
+    git push -u "https://$(printf '%s' "$GITEE_REPO" | sed -E 's#^https://##')" HEAD:main
+    echo "pushed to gitee: $clean_url"
+    echo "remote 'gitee' stored without credentials: $clean_url"
     ;;
   github)
     : "${GITHUB_REPO:?请设置 GITHUB_REPO，例如 git@github.com:user/dsh-workspace-download.git}"
