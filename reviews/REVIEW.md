@@ -867,11 +867,11 @@ FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "si
 
 **新增交付物**：
 - `reviews/BOOT-SAFETY.md` —— 浏览器可启动性检查清单（真实运行时全部抛错点、我们的注册面 × 风险、唯一性核验、加固措施、每次改客户端的可执行门禁）。
-- `reviews/tools/boot-smoke.mjs` —— 组合冒烟工具，用**真实槽位运行时**驱动**真实官方 bundle** + 我们的 bundle，2 顺序 × 2 模式；**在事故版本上 exit 1，当前代码 exit 0**。
+- `test/client/boot-smoke.mjs` —— 组合冒烟工具，用**真实槽位运行时**驱动**真实官方 bundle** + 我们的 bundle，2 顺序 × 2 模式；**在事故版本上 exit 1，当前代码 exit 0**。
 
 **关于是否重新开放 `takeover` 的建议：不建议在下一轮安装验收里默认开。** 若要开，必须先满足：
 1. P1-B1（inject 回调兜底）修完；
-2. `reviews/tools/boot-smoke.mjs` 的检查并入 `test/client/`（由 client-dev 收养，作为 CI 门禁）；
+2. `test/client/boot-smoke.mjs` 的检查并入 `test/client/`（由 client-dev 收养，作为 CI 门禁）；
 3. 在**真实 profile** 上安装后立刻抓一次 boot 日志（`did not activate` 零命中）并保留回滚点。
 
 ### 9.7 评审流程本身的教训（我的责任）
@@ -974,7 +974,7 @@ FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "si
 第三种是关键：它证明兜底只保护「**我们自己**抛错」，而「**我们先声明、导致官方包抛错**」这个真正的故障源头依然会让门禁变红。
 换句话说，`guarded()` 让事故从「整页挂」降级为「我们静默降级」，而门禁仍然拒绝这种状态。
 
-**收养版与我的原版等价**：`diff reviews/tools/boot-smoke.mjs test/client/boot-smoke.mjs` 只有 9 行差异，**全部是注释**（路径与说明）；锚点抽取（`is not declared …` + brace-match）保留，不依赖硬编码行号，shell 重建后仍能定位。
+**收养版与我的原版等价**：`diff test/client/boot-smoke.mjs test/client/boot-smoke.mjs` 只有 9 行差异，**全部是注释**（路径与说明）；锚点抽取（`is not declared …` + brace-match）保留，不依赖硬编码行号，shell 重建后仍能定位。
 
 ### 10.5 「takeover 是否可以重新开放」——最终建议
 

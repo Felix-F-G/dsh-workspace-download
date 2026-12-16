@@ -201,12 +201,12 @@ slots.inject(options.name, () => {
 
 ## 8. 回归门禁工具（可执行、已验证能抓住事故）
 
-`reviews/tools/boot-smoke.mjs` —— **真实槽位运行时**（从 shell bundle 按锚点自动抽取，不依赖行号）
+`test/client/boot-smoke.mjs` —— **真实槽位运行时**（从 shell bundle 按锚点自动抽取，不依赖行号）
 + **真实官方 `ui-sidebar-files` bundle** + **我们的 bundle**，装进同一组合，2 种加载顺序 × 2 种 `filesTree` 模式。
 
 ```bash
-node reviews/tools/boot-smoke.mjs                     # 当前代码：4/4 PASS，exit 0
-node reviews/tools/boot-smoke.mjs --bundle <旧 bundle>  # 事故版本：exit 1，精确复现官方包失败
+node test/client/boot-smoke.mjs                     # 当前代码：4/4 PASS，exit 0
+node test/client/boot-smoke.mjs --bundle <旧 bundle>  # 事故版本：exit 1，精确复现官方包失败
 ```
 
 实测对照：
