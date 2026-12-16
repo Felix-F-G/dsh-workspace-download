@@ -176,8 +176,14 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf '\n## Reproduce\n\n```bash\n./scripts/qa-e2e.sh                      # full suite\n./scripts/qa-boot.sh start                # manual instance\ncurl -i "$(./scripts/qa-boot.sh url)"      # 303 + set-cookie\n```\n'
 } > "$REPORT"
 
+# Mirror the machine report to the committable archive: `.qa/` is gitignored, and
+# whoever clones the repo must be able to read the evidence without installing
+# anything.
+mkdir -p "$ROOT/docs"
+cp "$REPORT" "$ROOT/docs/e2e-report.latest.md"
+
 log ""
-log "report: $REPORT"
+log "report: $REPORT (mirrored to docs/e2e-report.latest.md)"
 if [ "$STATUS" -eq 0 ]; then
   log "e2e: PASS (pass=$PASS_COUNT fail=$FAIL_COUNT cases=$CASES)"
 else

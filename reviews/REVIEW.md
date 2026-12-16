@@ -12,7 +12,7 @@
 | 轴 | 结论 | P0 | P1 | P2 |
 |---|---|---|---|---|
 | **Standards（规范）** | **通过**（复评后） | 0 | 0 | 2 |
-| **Spec（规格）** | **通过**（契约矛盾已修订；修订又引入 1 处不一致，见 P2-10） | 0 | 0 | 2 |
+| **Spec（规格）** | **通过**（契约矛盾已修订；修订引入的 P2-10 也已修复） | 0 | 0 | 2 |
 | **安全** | **通过**（P1 已修复复评） | 0 | **0** | 1 |
 
 **合并建议：可以合入。P0/P1 已清零**（唯一 P1 已修复并复评通过，见 §6.2）。剩余 P2 为可选/退化路径问题，不阻断。安全边界全部实测成立：
@@ -28,7 +28,7 @@
 
 **测试基线（初评 `05ecaa5`）**：`node --test 'test/**/*.test.mjs'` → 92 pass / 0 fail；e2e 23/23（串行）。
 **测试基线（复评 `041a2d2`）**：`node --test 'test/**/*.test.mjs'` → **100 pass / 0 fail**（host 66 + client 34，23 条 e2e 需实例）。
-**过程说明**：初评时我第一次跑 `qa-e2e.sh` 得到 `pass=19 fail=27` 的假失败，原因是我与 qa 同时跑同一个固定端口 46050 的实例、互相 kill（见 P2-7，qa 已在工作区加 `flock` 修复）。
+**过程说明**：初评时我第一次跑 `qa-e2e.sh` 得到 `pass=19 fail=27` 的假失败，原因是我与 qa 同时跑同一个固定端口 46050 的实例、互相 kill（见 P2-7，qa 已在 `cd59407` 加 `flock` 修复）。
 
 ---
 
@@ -159,6 +159,8 @@
 ---
 
 #### P2-10 【新增】SPEC 2.2 修订引入的 503 分支代码未实现，且与 2.6 冲突
+
+> **状态：已修复（`cd59407`）。** 2.2 末行改为「→ 404 session-not-found（与 2.6 一致；2.6 无 503 码）」，与实现一致，代码未改。
 
 - **级别**：P2（契约与实现不一致；退化部署下才可达）
 - **位置**：`SPEC.md:45`（「若 workspaceRoot 也没有 → `503 read-failed`」）vs `lib/paths.js:66`（`return fallback === undefined ? { found: false } : ...` → 路由抛 `404 session-not-found`）
@@ -387,9 +389,9 @@ python3 -c "import zipfile;z=zipfile.ZipFile('/tmp/ws.zip');print(z.testzip())" 
 | **P2-8** 路径按段比较 | P2 | ✅ 已解决 | 12 组边界矩阵 + 旧 bundle 反向验证（§6.4） |
 | **P2-1** SPEC 2.7/4.2 | P2 | ✅ 已解决（SPEC 修订） | 修订文本与实现一致（§6.5） |
 | **P2-2** SPEC 2.2 | P2 | ✅ 已解决（SPEC 修订） | 修订文本与实现一致，**但引入 P2-10**（§6.5） |
-| **P2-7** e2e 并发 | P2 | ⚠️ 工作区已修，未提交 | 端口占用保护 + `flock`（§6.3） |
+| **P2-7** e2e 并发 | P2 | ✅ 已修复（`cd59407`） | 端口占用保护 + `flock`（§6.3） |
 | **P2-9** 多余 EOF 读 | P2 | 未处理（可选，不阻断） | — |
-| **P2-10** 【新】SPEC 2.2 的 503 分支 | P2 | 未处理（退化路径） | 代码 404 vs SPEC 503（§6.5） |
+| **P2-10** 【新】SPEC 2.2 的 503 分支 | P2 | ✅ 已修复（`cd59407`） | SPEC 2.2 改为 404，与实现一致（§6.5） |
 
 ### 6.2 P1-1 复评：已修复
 
@@ -460,9 +462,59 @@ CHECK no truncation (EOCD complete): true
 
 - **P2-1（已解决）**：`041a2d2` 把 4.2 改为「HEAD 非 2xx 时按状态码映射」，2.7 补充「HEAD 错误响应无 JSON 错误体」，并写明代价是 409 的两个 `kind` 不再区分。与 `client/client.js` 的 `readFailure` 兜底行为一致 ✓。
 - **P2-2（已解决）**：`041a2d2` 把 2.2 改为「会话必须存在（live 或 stored），否则 404；仅当两个存储都未挂载时降级 fallback root 并标记 `sessionsVerified=false`」。与 `lib/paths.js:49-68` 一致 ✓。
-- **P2-10（新，未处理）**：修订同时引入一处新的契约/实现不一致——
+- **P2-10（已在 `cd59407` 修复）**：修订曾引入一处新的契约/实现不一致——
   - `SPEC.md:45` 写「若 workspaceRoot 也没有 → **503 read-failed**」；
   - 实测代码返回 **404 session-not-found**（无会话存储 + 无 workspaceRoot 的退化 ctx）；
   - 且 `SPEC.md:45` 的「503 **read-failed**」与 2.6 错误码表冲突：2.6 把 `read-failed` 定为 **500**，全表没有 503。
   - 可达性：真实 profile 同时挂载 `sessions` 与 `sessionPersistence`，**该退化路径不可达**。
-  - 建议：二选一，推荐 (a) 把 2.2 末行改为「→ 404 session-not-found」（与代码一致）；若确要 fail-closed 503，则代码返 503 且 2.6 新增 `503 unavailable` 一行，不要复用 `read-failed` 的 500 定义。
+  - 采纳了推荐 (a)：`cd59407` 把 2.2 末行改为「→ 404 session-not-found（与 2.6 一致；2.6 无 503 码）」，与实现一致，代码未改 ✅。
+
+---
+
+## 七、最终结论（`cd59407`）
+
+> 评审对象：`cd59407`（HEAD = `5f419ec` 宿主修复 + `3caa669` 客户端修复 + `041a2d2` SPEC 修订 + qa 的 `flock`/证据留存改造）。
+> 复评方式：在我自己的隔离实例（`DSH_HOME=.qa/rv-home`，端口 `46051`，不占用 QA 的 46050）上跑关键冒烟；产品代码全程只读。
+
+### 7.1 结论：**P0 = 0，P1 = 0，可以合入**
+
+| 轴 | 结论 | P0 | P1 | 剩余 P2 |
+|---|---|---|---|---|
+| Standards | 通过 | 0 | 0 | 2 |
+| Spec | 通过 | 0 | 0 | 2 |
+| 安全 | 通过 | 0 | **0** | 1 |
+
+### 7.2 最终冒烟结果（全部实测，非推断）
+
+| 用例 | 命令/方式 | 结果 |
+|---|---|---|
+| 匿名 GET | `curl` 无 cookie | **401** ✅ |
+| 匿名 HEAD | `curl -I` 无 cookie | **401** ✅ |
+| 跨站 Origin | 带 cookie + `Origin: https://evil.example` | **403** ✅ |
+| **P1-1 反斜杠（用例 1）** | 真实文件 `a\b.txt` 的 ZIP | 条目 **`a_b.txt`**，无幻影 `a/b.txt` ✅ |
+| **P1-1 `\..\`（用例 2）** | 真实文件 `x\..\evil.txt` 的 ZIP | 条目 **`x_.._evil.txt`**，无 `..` 段 ✅ |
+| **P1-1 归档完整性** | `unzip -t` + Python `zipfile.testzip()` | **EOCD 完整、CRC 全 OK、`testzip() is None`** ✅ |
+| **HEAD 零读取** | handler 层插桩 `readByteRange` | HEAD 文件 **reads=0**；HEAD 目录 **reads=0, lists=2**（仅元数据）✅ |
+| **围栏 3 例** | `..` / 绝对越界目录 / 目录软链 | **403 / 403 / 409** ✅ |
+| 围栏正例 | 工作区内子目录 | **200**，size=108 ✅ |
+| HEAD 与 GET 同头 | 文件：`content-length: 12`、`content-disposition`、`nosniff`、`no-store`；ZIP：`content-length` 缺省、`skipped-symlinks: 2` | ✅ |
+| 文件字节保真 | 中文名文件 sha256 | 源与下载**完全一致** ✅ |
+| 实例日志 | `grep -icE "warn\|error"` | **0** ✅ |
+| 单测 | `node --test 'test/**/*.test.mjs'` | **100 pass / 0 fail**（host 66 + client 34）✅ |
+
+**未发现后续提交引入任何回归。**
+
+### 7.3 剩余 P2 清单与不修理由
+
+| 编号 | 内容 | 不修理由 |
+|---|---|---|
+| **P2-7** | `qa-boot.sh`/`qa-e2e.sh` 并发保护 | **已修**（`cd59407` 已含 `flock` + 端口占用方探测 + 只 kill 自己 PID）。剩余价值仅「提交后由 qa 自证」，不阻断。 |
+| **P2-9** | ZIP 流式读取对每个文件多一次 EOF 探测读 | 纯低效（每文件多 1 次 syscall），不影响正确性、不影响内存与上限；改动会碰已充分验证的读循环，收益 < 风险，**建议不修**。 |
+| **P2-10** | SPEC 2.2 的 503 分支 | **已修**：`cd59407` 把 2.2 末行改为「→ 404 session-not-found（与 2.6 一致；2.6 无 503 码）」，代码无需改动。 |
+
+**结论：0 P0 / 0 P1 / 剩余 3 条 P2 全部为「已修」或「建议不修」，无阻断项。可以合入并进入安装验收。**
+
+### 7.4 评审边界（如实声明未验证项）
+
+- **7z / Windows 资源管理器还原中文名**：环境无 `7z`、无 Windows，**无法验证**；已用 `unzip` + `zipinfo` + Python `zipfile` 三工具交叉验证 UTF-8 bit11 与 CRC。
+- **真实 profile（`~/.dsh`）安装后刷新生效**：属阶段 4（lead 的安装验收），本轮**无法验证**；`DSH_HOME=.qa/home dsh --profile web --dump-config` 无告警且含插件行已确认。
