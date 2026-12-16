@@ -162,4 +162,54 @@ grep -n "slots.register\|tabs.register\|locale.register" client/client.js
 |---|---|---|
 | **无真实浏览器** | 无法证明「激活成功后页面真的渲染出来」；组合冒烟只到 `apply` 返回 | 装 `playwright`/`puppeteer` 后加一条「打开页面→断言导航栏存在」的冒烟；目前用「隔离实例 boot 日志无失败 + combo bundle 200」近似 |
 | **真实 profile 才能复现的装配顺序** | 我们模拟了两种顺序，但 profile 里真实顺序由 bundle patch 决定 | `install-local.sh` 安装后加一步「boot 后立即抓 `did not activate`」并自动回滚 |
-| **宿主侧 `apply` 无兜底**（P1-H1） | 路由重复注册 / `ctx.effect` 抛错会让宿主插件 fiber 失败 | 见 `reviews/BOOT-SAFETY.md` 的 P1-H1 |
+| **宿主侧 `apply` 无兜底**（P1-H1） | 路由重复注册 / `ctx.effect` 抛错会让宿主插件 fiber 失败 | 见 §7 |
+| **`slots.inject` 回调未兜底**（P1-B1） | 回调在**声明方栈**里执行，抛错会再挂官方包 | 见 §7 |
+
+---
+
+## 7. 两条待修风险（P1）
+
+### P1-B1 `slots.inject` 回调未包 try/catch —— 同类事故的残余通道
+
+`registerSeat()` 里 `slots.inject(name, () => slots.register(options, component))` 的回调体没有 try/catch。
+§1.3 已证明该回调运行在**声明方（官方包）的调用栈**里：它抛错 → 官方包激活失败 → 整页挂掉。
+
+今天我们的 key/id 都唯一所以不抛，但这依赖「永远不撞」；任何一次撞（第三方插件占用同名 key、官方改席位 kind、误加 children）都会复现事故。
+
+```js
+// 建议
+slots.inject(options.name, () => {
+  try { return slots.register(options, component) }
+  catch (error) { warn(`${label}: ${messageOf(error)}`); return undefined }
+})
+```
+
+### P1-H1 宿主 `apply` 无 try/catch
+
+`lib/index.js` 的 `apply()` 外层没有兜底。实测：`register` 同步抛错（路由 path 被占用）→ **`apply` 抛出** → 宿主插件 fiber 失败。
+影响面小于客户端（DSH 进程仍在、其他功能正常），但违反 AGENTS.md 硬约束 1「启动全有全无」。
+建议整体包 try/catch，失败只 warn。
+
+---
+
+## 8. 回归门禁工具（可执行、已验证能抓住事故）
+
+`reviews/tools/boot-smoke.mjs` —— **真实槽位运行时**（从 shell bundle 按锚点自动抽取，不依赖行号）
++ **真实官方 `ui-sidebar-files` bundle** + **我们的 bundle**，装进同一组合，2 种加载顺序 × 2 种 `filesTree` 模式。
+
+```bash
+node reviews/tools/boot-smoke.mjs                     # 当前代码：4/4 PASS，exit 0
+node reviews/tools/boot-smoke.mjs --bundle <旧 bundle>  # 事故版本：exit 1，精确复现官方包失败
+```
+
+实测对照：
+
+| 被测 bundle | 结果 |
+|---|---|
+| 当前（`37ca168`） | `RESULT: ALL ACTIVATED`，exit 0 |
+| 事故版本（`51032aa`） | `FAIL order=ours-first`（两种模式）→ `slot "sidebar.right.tab.files.actions" is already declared` → **官方包失败**，exit 1 |
+
+**建议由 client-dev 收养进 `test/client/`**（我的写作用域只有 `reviews/`，所以放在 `reviews/tools/` 供采纳），
+并作为安装前硬门禁：**它比 `compat.test.mjs` 更强**，因为用的是真实运行时类，且覆盖 keyed/list 判重与
+「监听器在声明方栈内执行」这两个 stub 测不出来的语义。
+

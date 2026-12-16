@@ -2180,9 +2180,22 @@ window.__ModuleLoader__.load({
      * @param label - effect label for diagnostics.
      */
     function registerSeat(ctx, slots, options, component, label) {
+      // The callback runs INSIDE the declaring package's stack: `slots.inject` subscribes
+      // to declarations and registers from the subscriber's callback, which the declaring
+      // package calls synchronously and without a try/catch of its own. A throw here
+      // therefore fails THAT package's activation — and client boot is all-or-nothing, so it
+      // takes the whole page down (see docs/lessons.md). Swallow it and degrade instead.
+      const guarded = () => {
+        try {
+          return slots.register(options, component)
+        } catch (error) {
+          warn(`${label}: ${messageOf(error)}`)
+          return undefined
+        }
+      }
       hold(ctx, () => {
-        if (typeof slots.inject !== 'function') return slots.register(options, component)
-        return slots.inject(options.name, () => slots.register(options, component))
+        if (typeof slots.inject !== 'function') return guarded()
+        return slots.inject(options.name, guarded)
       }, label)
     }
 

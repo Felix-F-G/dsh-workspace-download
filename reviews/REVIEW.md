@@ -735,3 +735,150 @@ e2e: PASS (pass=25 fail=0 cases=25)
 - 25 条全绿，含 QA 新增的 `[8b] the v1.1 takeover bundle is served and registers the files extension`（实测 combo 200、944/… 字节、`files` kind 标记在位）。
 - `74a1d88` 只改 `client/client.js` 与 `test/client/`，宿主未变；下载阶段照旧全绿，说明**新 bundle 在真实实例上仍被正常服务、无回归**。
 - 首跑那条重启竞态本次未复现（QA 正在把 token 交换改成短重试）；`docs/e2e-report.latest.md` 是脚本镜像产物，我跑完已 `git checkout` 恢复，工作区未留我的改动。
+
+---
+
+## 九、事故复盘评审：整页无法进入（`Failed to load plugins`）
+
+> 事故：装上 v1.1 接管文件树的版本后，**用户整页进不去 DSH**（`Failed to load plugins` →
+> `@deepseek-ai/dsh-client-ui-sidebar-files: failed`），需公司 IT 恢复。约 1.5 小时不可用。
+> 修复：`650a7b9`（删掉重复声明）+ `eb0bf73`（接管默认关闭）。评审基线 `37ca168`。
+>
+> **这是评审的失职，不只是实现的 bug。** 我在 §8 评审接管时用官方注册表验证了「tab 类型 shadow/恢复」，
+> 却没有验证**槽位声明面**（`children`）；而 `test/client/compat.test.mjs` 当时也不存在。
+> 我的 v1.1 评审结论是「可以合入」，这个判断是错的。
+
+### 9.1 根因（已用真实运行时源码确认，非推断）
+
+我们从 shell bundle（`dsh-web-frontend/dist/assets/index-BXV-oxvX.js`）**原样抽取**槽位运行时类
+（锚点：`is not declared (a parent entry's children table must declare it)`，brace-match 取类体）后验证：
+
+```js
+// 槽位运行时的 register()：children 是"声明"，重复声明直接抛
+if (e.children) for (const h of Object.keys(e.children)) {
+  const p = this.records.get(h)
+  if (p?.spec) throw new Error(`slot "${h}" is already declared (by ${p.declaredBy ?? "an unknown entry"})`)
+}
+```
+
+我们树体注册里写了 `children: { 'sidebar.right.tab.files.actions': … }`，而
+`@deepseek-ai/dsh-client-ui-sidebar-files` 自己已经声明了该 seat → 第二个声明方抛错。
+
+**真正的放大器**（这是最容易误判的地方）：`notifyDeclaration` **同步**调用所有声明监听器、**没有 try/catch**：
+
+```js
+notifyDeclaration(e){for(const t of[...e.declarationListeners])t()}
+```
+
+`ctx.slots.inject(seat, cb)` 就是「订阅 seat 声明 → 回调里 register」。所以**我们的注册回调是在官方包的调用栈里执行的**：
+
+```
+官方包 apply()
+  └─ slots.register({ children: { 'sidebar.right.tab.files.actions': … } })
+       └─ notifyDeclaration()
+            └─ 我们的 inject 回调 → slots.register({ children: { 同一个 seat } })
+                 └─ throw  ← 炸在官方包的栈里，官方包激活失败，整页白屏
+```
+
+这解释了为什么「我们自己的 try/catch 没能兜住」——异常根本不在我们的栈上。也解释了日志为什么报**官方包** failed。
+
+### 9.2 关键发现：这个故障**与加载顺序相关**（单顺序测试抓不住）
+
+用真实运行时 + 真实官方 bundle + 我们的 bundle 做组合冒烟，拿**事故版本**（`51032aa`）跑：
+
+| 顺序 | 结果 |
+|---|---|
+| `shipped-first`（官方先声明 seat） | 我们的重复声明被官方先声明拦住 → **我们静默降级**，官方活着 → 看起来"没事" |
+| `ours-first`（我们先声明 seat） | 官方后注册 → **官方包抛错 → 整页挂掉** |
+
+```
+PASS  order=shipped-first filesTree=safe      (buggy bundle 也能过！)
+FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "sidebar.right.tab.files.actions" is already declared (by an entry in "sidebar.right.pane.tab")
+      ^ the SHIPPED package failed: this is the outage shape (whole page would not boot)
+```
+
+**这就是为什么 QA 全绿、单包测试全绿，却在用户机器上炸**：只测了一种顺序（或只测自己一个包）。
+
+### 9.3 我对「同类问题」的排查结论（lead 任务 1）
+
+扫描了 `lib/` + `client/` 的全部**声明面**，并对照 `/opt/clawmanager-dsh/node_modules/@deepseek-ai` 下**所有**带 `lib/client.js` 的官方包：
+
+| 声明面 | 我们的取值 | 是否撞官方 | 结论 |
+|---|---|---|---|
+| **`children` 槽位声明** | **无**（`grep -c "children: {"` = 0） | — | ✅ 事故后已清除，**这是唯一一类能一次抛错挂整页的声明** |
+| tab 类型 id | `dsh-workspace-download`、`dsh-workspace-download/files` | 无 | ✅ 唯一 |
+| tab 类型 kind | `workspaceDownload` | 无（官方 kinds：`plan`、`session-inspector-log`、`subagentchat`、`terminal`、`files`） | ✅ 唯一 |
+| tab 类型 kind | `files` | **撞** `dsh-client-ui-sidebar-files` | ⚠️ **合法接管**：`coexists()` 允许 extension 覆盖 builtin；**仅 takeover 模式**，默认关闭 |
+| locale 命名空间 | `workspace-download` | 无 | ✅ 唯一 |
+| 槽位 key（`pane.tab` / `.title`） | 上述两个 tab id | 无 | ✅ 唯一（keyed 槽按 key+priority 判重，priority 均为 0） |
+| list 槽条目 id（`document.actions`） | `dsh-workspace-download` | 无 | ✅ 唯一（官方该席位用 `open-in-app`） |
+| 宿主路由 path | `/api/workspace.download` | 无 | ✅ 唯一 |
+
+**结论：客户端侧已无「重复声明」类风险。** 剩下两类风险已定位并给出建议（见 9.4）。
+
+### 9.4 仍存在的两条整页级/宿主级风险（P1）
+
+#### P1-B1 `slots.inject` 回调未包 try/catch：同类事故的**残余通道**
+
+- **位置**：`client/client.js` 的 `registerSeat()` —
+  `slots.inject(options.name, () => slots.register(options, component))`，回调体**没有 try/catch**。
+- **为什么仍然危险**：§9.1 已证明该回调在**声明方的栈里**执行。今天我们的 key/id 都唯一所以不抛；
+  但任何未来变化（另一个插件用了同名 key、官方改了席位 kind、我们误加 `children`）都会让**官方包**再挂一次。
+- **实测**（真实运行时）：把「注册一个已声明 seat 的 children」放进监听器 → 声明方 `register()` 抛错，
+  而不是我们。反过来我们的重复 key 抛错也只影响我们自己（`single/keyed/list` 的判重都在**变更状态之前**，
+  失败的 register 不污染运行时，实测 `entries before/after = 1/1`）。
+- **建议修法**（两行）：
+
+  ```js
+  slots.inject(options.name, () => {
+    try { return slots.register(options, component) }
+    catch (error) { warn(`${label}: ${messageOf(error)}`); return undefined }
+  })
+  ```
+
+  这样即使注册失败，异常也只落在我们自己的栈里，官方包不受影响。
+
+#### P1-H1 宿主 `apply` 无 try/catch：路由重复注册会让宿主插件 fiber 失败
+
+- **位置**：`lib/index.js` 的 `apply()` —— `ctx.effect(() => fetchRegistry.register({...}))` 外层没有 try/catch。
+- **实测**（假 ctx）：`register` 同步抛错（如路由 path 已被别的插件占用）→ **`apply` 抛出** → 宿主插件 fiber 失败。
+- **影响面**：与客户端不同，宿主侧失败**不会**让页面白屏（DSH 进程仍在，其他功能正常），但它会让「下载能力静默消失」，
+  且如果 loader 把宿主半失败也当作组合失败，风险会升级。按 AGENTS.md 硬约束 1（启动全有全无）这属于不合规。
+- **建议修法**：`apply` 整体包一层 try/catch（与客户端一致），失败只 warn；`ctx.effect` 的 disposer 抛错在卸载路径另算。
+
+### 9.5 修复验证（我独立复跑，非引用 owner 结论）
+
+| 项 | 结果 |
+|---|---|
+| `node --test 'test/client/**'` | **57/57 绿**（含 `compat.test.mjs` 2 条） |
+| `client/client.js` 中 `children: {` 声明 | **0 命中** |
+| 组合冒烟（真实运行时 × 真实官方 bundle，2 顺序 × 2 模式） | **4/4 PASS，`RESULT: ALL ACTIVATED`** |
+| 同一冒烟跑事故版本 `51032aa` | **FAIL**（`ours-first` 两模式均复现官方包失败）→ 冒烟**确实能抓住该事故** |
+| `takeover` 默认值 | **`safe`**（`apply(ctx, config)`，`config.filesTree === 'takeover'` 才开） |
+| e2e（隔离实例，`./scripts/qa-e2e.sh`） | **24/24 PASS** |
+| 启动日志 `did not activate` / `failed` | **0 命中** |
+
+### 9.6 结论与建议
+
+**可以合入（默认 `safe`）。** 理由：
+1. 事故根因（重复声明官方槽位）已消除，且用**真实运行时**验证过；
+2. 替换官方 UI 的能力**默认关闭**，即使 takeover 路径还有未发现的问题，默认组合不受影响；
+3. 回归门禁已从「单包测试」升级为「跨包组合 + 双向顺序」，且该门禁**在事故版本上是红的**。
+
+**新增交付物**：
+- `reviews/BOOT-SAFETY.md` —— 浏览器可启动性检查清单（真实运行时全部抛错点、我们的注册面 × 风险、唯一性核验、加固措施、每次改客户端的可执行门禁）。
+- `reviews/tools/boot-smoke.mjs` —— 组合冒烟工具，用**真实槽位运行时**驱动**真实官方 bundle** + 我们的 bundle，2 顺序 × 2 模式；**在事故版本上 exit 1，当前代码 exit 0**。
+
+**关于是否重新开放 `takeover` 的建议：不建议在下一轮安装验收里默认开。** 若要开，必须先满足：
+1. P1-B1（inject 回调兜底）修完；
+2. `reviews/tools/boot-smoke.mjs` 的检查并入 `test/client/`（由 client-dev 收养，作为 CI 门禁）；
+3. 在**真实 profile** 上安装后立刻抓一次 boot 日志（`did not activate` 零命中）并保留回滚点。
+
+### 9.7 评审流程本身的教训（我的责任）
+
+| 我做错的 | 以后怎么做 |
+|---|---|
+| 只验证了「tab 类型 shadow/恢复」，把**槽位声明面**当成低风险跳过 | 任何 `slots.register` 的 `children` 字段都按 P0 对待：先问「这个 seat 谁声明过」，再 grep 官方包 |
+| 用单包测试的绿灯推断「组合可用」 | 组合类改动必须跑**跨包 + 双向顺序**；单包绿不算证据 |
+| 没把「客户端注册期抛错 = 用户无法自救」当成定级因素 | 客户端注册面问题一律按 P0 定级（影响面是整页，不是功能） |
+| 评审结论写了「可以合入」但没写清「哪些路径没验证」 | 结论必须带**验证边界**：没验证的必须列出来，不能靠推断补 |

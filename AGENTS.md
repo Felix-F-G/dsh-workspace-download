@@ -22,7 +22,10 @@ DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约
 1. **启动全有全无**：宿主与客户端 `apply` 都不许抛异常；缺依赖只降级并 warn。
 2. **浏览器端一条注册期异常 = 用户无法进入 DSH**（见 `docs/lessons.md` 的事故记录）：
    - **禁止声明别人已经声明的槽位**。`slots.register({ children })` 是"声明"，重复声明会让对方包激活失败；想用官方席位只能 `renderSlot`（渲染），不能 `children`（声明）。
-   - 任何新的注册面（tab 类型、locale 命名空间、slot key）都必须先跑 `test/client/compat.test.mjs` 的组合测试：把**官方 bundle 与我们的 bundle 装进同一个组合、双向加载顺序**，全部激活成功才算过。
+   - 任何新的注册面（tab 类型、locale 命名空间、slot key）都必须先过两道门禁：
+     `node --test 'test/client/**/*.test.mjs'`（含 `compat.test.mjs`），以及
+     `node test/client/boot-smoke.mjs`（**真实**槽位运行时 + **真实**官方 bundle，2 顺序 × 2 模式，必须 `ALL ACTIVATED`）。
+     注意：只测一种加载顺序会漏——事故版本正是 `shipped-first` 通过、`ours-first` 挂掉。
    - 会替换官方 UI 的能力一律**默认关闭**，用 profile patch 的 `config` 显式开启（`docs/configuration.md`）。
 3. **鉴权不得自造**：只用 `ctx.connection.fetch.register`，由 Connection 做 cookie/Host/Origin/owner 校验。
 4. **目录必须围栏**：ZIP 目录目标必须在会话工作区内（`ctx.fs.contains`）；单文件与预览同权限。
@@ -36,6 +39,7 @@ DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约
 ```bash
 node --test 'test/host/**/*.test.mjs'                     # 宿主单测
 node --test 'test/client/**/*.test.mjs'                    # 客户端契约 + 跨包组合测试
+node test/client/boot-smoke.mjs                             # 真实运行时组合冒烟（装真实 profile 前必跑）
 ./scripts/qa-e2e.sh                                        # 隔离实例全量 e2e（含重启持久化）
 ./scripts/qa-boot.sh start|stop|status                     # 手动起隔离实例
 ./scripts/install-local.sh install|rollback|status         # 真实 profile 安装/回滚（需审批）
