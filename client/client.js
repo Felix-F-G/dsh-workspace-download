@@ -4,10 +4,7 @@
  * module is materialized.
  *
  * Three entries, one controller:
- * - `sidebar.right.tab.files.actions` — downloads the whole workspace as a ZIP
- *   (`kind=zip`). The seat hands the workspace root, never the folder the tree
- *   happens to show, so the control says "whole workspace" rather than
- *   "current folder";
+ * - the file tree header and row controls download the selected directory or file;
  * - `sidebar.right.tab.document.actions` — downloads the previewed file
  *   (`kind=file`);
  * - the `workspaceDownload` page type — browses the session workspace, with a
@@ -1878,9 +1875,7 @@ window.__ModuleLoader__.load({
         onScrolled: (scrollTop) => {
           if (tree !== undefined) tree.scrolled(scrollTop)
         },
-        renderActions: (absolutePath) => (typeof props.renderSlot === 'function'
-          ? props.renderSlot('sidebar.right.tab.files.actions', { absolutePath })
-          : null),
+        renderActions: (absolutePath) => renderFilesActions(props.renderSlot, absolutePath),
       })
     }
 
@@ -2155,6 +2150,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Render the shipped file-tree header seat, when it exists.
+     *
+     * The seat is declared by the shipped tree's own body registration. Rendering a
+     * seat nobody declared throws, so a composition without the shipped tree (or a
+     * version that renamed the seat) degrades to no header controls instead of
+     * failing the pane.
+     * @param renderSlot - the slot framework's renderer, when this seat has one.
+     * @param absolutePath - the directory the tree shows.
+     * @returns the contributed controls, or null.
+     */
+    function renderFilesActions(renderSlot, absolutePath) {
+      if (typeof renderSlot !== 'function') return null
+      try {
+        return renderSlot('sidebar.right.tab.files.actions', { absolutePath }) ?? null
+      } catch (error) {
+        warn(`files actions seat: ${messageOf(error)}`)
+        return null
+      }
+    }
+
+    /**
      * Register one slot entry, waiting for the seat's declaration when the slot
      * runtime offers that wait, and registering directly otherwise.
      * @param ctx - browser context owning the registration.
@@ -2214,9 +2230,12 @@ window.__ModuleLoader__.load({
     /**
      * Take the shipped file tree over: its type, its body and its chip title.
      *
-     * The body declares the `sidebar.right.tab.files.actions` seat, so entries other
-     * plugins contributed there keep rendering in the header. Failing to register any of
-     * this leaves the shipped tree in place, which is the intended degradation.
+     * The header seat other plugins contribute to (`sidebar.right.tab.files.actions`)
+     * is declared by the shipped tree, and that declaration stands even while its
+     * tab is shadowed. Declaring it here as well throws
+     * `slot "…" is already declared (by …)` in the slot runtime, which fails this
+     * package's activation and — because client boot is all-or-nothing — the whole
+     * page. This tree therefore only RENDERS that seat, never declares it.
      * @param ctx - child scope declaring `sidebarRightTabs` and the Remote services.
      * @param tabs - tab registry.
      * @param slots - slot registry.
@@ -2232,7 +2251,6 @@ window.__ModuleLoader__.load({
         name: 'sidebar.right.pane.tab',
         key: FILES_ID,
         locale: NS,
-        children: { 'sidebar.right.tab.files.actions': { kind: 'list', scope: 'session' } },
         inject: () => ({ listWorkspace, watchWorkspace }),
       }, FilesTreeBody, 'workspace-download: files body')
       registerSeat(ctx, slots, {

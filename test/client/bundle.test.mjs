@@ -116,10 +116,10 @@ test('applying the plugin takes the file tree over from the shipped type', () =>
       && registration.key === 'dsh-workspace-download/files')
   assert.ok(body !== undefined, 'tree body seat')
   assert.ok(chip !== undefined, 'tree chip title seat')
-  // Taking the body over must re-declare the header seat other plugins contribute to.
-  assert.deepEqual(body.registration.children, {
-    'sidebar.right.tab.files.actions': { kind: 'list', scope: 'session' },
-  })
+  // The header seat is declared by the SHIPPED tree and stays declared while its tab
+  // is shadowed. Declaring it again throws `slot "…" is already declared`, which fails
+  // this package's activation and the whole client boot (see compat.test.mjs).
+  assert.equal(body.registration.children, undefined)
   const injected = body.registration.inject()
   assert.equal(typeof injected.listWorkspace, 'function')
   assert.equal(typeof injected.watchWorkspace, 'function')

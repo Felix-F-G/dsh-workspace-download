@@ -40,15 +40,17 @@ const MAIN = fx.main.sessionId
 const FILES = fx.files
 
 /** Restart the isolated instance and re-establish the auth cookie. */
-function restartInstance() {
+async function restartInstance() {
   qaBoot('stop')
   const started = qaBoot('start')
-  const token = exchangeLaunchToken()
+  // The token exchange retries connection-level failures; qa-boot's own probe
+  // already waits for a real 303, so this is only a belt-and-braces retry.
+  const token = await exchangeLaunchToken()
   return { started, token }
 }
 
 test('[9] after a restart the plugin is still composed and the route still serves files', async () => {
-  restartInstance()
+  await restartInstance()
 
   // Boot graph: the plugin entry is rebuilt from the profile's bundle patch.
   const page = await request('/')

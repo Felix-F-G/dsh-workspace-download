@@ -519,3 +519,219 @@ CHECK no truncation (EOCD complete): true
 
 - **7z / Windows 资源管理器还原中文名**：环境无 `7z`、无 Windows，**无法验证**；已用 `unzip` + `zipinfo` + Python `zipfile` 三工具交叉验证 UTF-8 bit11 与 CRC。
 - **真实 profile（`~/.dsh`）安装后刷新生效**：属阶段 4（lead 的安装验收），本轮**无法验证**；`DSH_HOME=.qa/home dsh --profile web --dump-config` 无告警且含插件行已确认。
+
+---
+
+## 八、v1.1 增量评审（文件树接管 + UI 重做，`51032aa`）
+
+> 评审范围：`51032aa`（含 `7393d90` 的 workspaceFiles 子作用域修复、`ab21bc1` 的 e2e 数据根迁移）。
+> 评审方式：静态阅读 + **用官方真实注册表代码驱动接管语义** + 单测/e2e 实跑。
+> 说明：P1-1 与 P2-1 的修复已提交为 `74a1d88`，本文按「提交版 `74a1d88`」复核并标注原始发现版本 `51032aa`。
+
+### 8.1 结论
+
+| 项 | 结论 |
+|---|---|
+| 接管语义（shadow / 注销恢复 / 顺序无关） | ✅ **正确**，用官方注册表代码实测 |
+| 是否会导致白屏/崩溃 | ✅ 未发现可达的崩溃路径；load 期无副作用，渲染期缺 primitives 才崩（已确认 primitives 全在） |
+| `apply` 失败能否退回官方树 | ✅ 能；`74a1d88` 把注册顺序也调成了安全序，并已验证失败路径 |
+| UI 规范（`docs/ui-spec.md`） | ✅ 令牌/尺寸/组件/注入方式全部符合，无写死颜色 |
+| 树行为对齐官方 | ⚠️ 主体对齐；**状态恢复（滚动/展开）实为死代码**，见 P2-2 |
+| e2e 回归 | ✅ 重跑 `pass=24 fail=0`（首跑有 1 条重启用例偶发失败，见 P2-7） |
+
+**P1 一条（已修并复验通过）**；P2 六条（其中两条在提交版存在、已由工作区修复；四条仍建议处理）。
+
+### 8.2 P1（已修复并复验通过）
+
+#### P1-1 接管后官方 guide 入口消失，`workspace.files` 快捷命令失去发现路径
+
+- **状态**：**已修复（`74a1d88`）**，复验通过。
+- **提交版问题**：`filesDefinition` 无 `guide` 字段；而注册表 `guide()` 返回的是「**in force 类型的 guide 条目**」，接管后 in force 变成我们 → 官方 `files:workspace@10` 条目消失。
+- **证据**（从 `dsh-client-ui-sidebar-right/lib/client.js:4505-4741` **原样抽取**官方 `SidebarRightTabRegistry` 驱动）：
+
+  ```
+  builtin only      guide = ["files:workspace@10"]
+  after takeover    guide = []          ← 提交版：官方入口消失
+  LOST entries: ["workspace"]
+  ```
+
+- **影响**：`workspace.files` 是 sidebar-files 注册的快捷命令（官方 `lib/client.js:950`），guide 页的 chip 指向它。接管后 guide 页少一个入口、快捷键发现性丢失；已打开的 files tab 不受影响（dispatch 按 kind 走我们的树）。不是白屏，但是用户可见的功能回退。
+- **修复版复验**（`74a1d88`）：
+
+  ```
+  builtin only      guide = ["files:workspace@10"]
+  after takeover    guide = ["files:workspace@10"]   ← 已保留
+  LOST entries: []
+  ```
+
+  修复补上了与官方同形的 guide 条目（`id:'workspace'`、`commandId:'workspace.files'`、`order:10`、`icon: primitives.GuideArtworkFiles`）+ 两个 locale 键，并修正了原来那句错误注释（原注释声称「shipped guide entry keeps opening files」，实测不成立）。
+
+### 8.3 P2（提交版存在，工作区已修）
+
+#### P2-1 类型注册早于 body 注册：body 缺失时 pane 显示「不可用」而非回退官方树
+
+- **状态**：**已修复（`74a1d88`）**，复验通过，未引入新问题（见 §8.3.1）。
+- **原问题**：`51032aa` 先 `tabs.register(filesDefinition)`，再 `registerSeat(pane.tab, key=FILES_ID)`。
+- **为什么危险**：官方 `TabSlot` 的 fallback 是 `tab.unavailable` 提示（`dsh-client-ui-sidebar-right/lib/client.js:1428-1436`），**不是**官方树 body（body 按 in-force 的 definition id 分发）。所以「类型已占住、body 没注册」时用户看到的是「此标签不可用」，官方树不会回来。
+- **修复**：`74a1d88` 改成 seats 先注册、类型最后注册，并写明原因。
+
+##### 8.3.1 对「先 body 后类型」的独立验证（lead 点名确认）
+
+1. **顺序确实生效**（真实 apply 路径 + 假 loader 记录调用序）：
+
+   ```
+   slot:sidebar.right.pane.tab:dsh-workspace-download/files        ← index 3
+   slot:sidebar.right.pane.tab.title:dsh-workspace-download/files  ← index 4
+   tab:dsh-workspace-download/files:files                          ← index 6
+   BODY before TYPE: true
+   ```
+
+2. **失败路径安全**（官方注册表 + 预先被别的 extension 占住 `files`，我们的类型注册必抛）：
+
+   ```
+   our type registration threw: true | sidebarRight: tab kind "files" is already registered (extension)
+   in force after the failure: other-ext          ← 官方树仍在位，用户仍有文件树
+   our seats left orphaned: ["pane.tab:dsh-workspace-download/files", "pane.tab.title:..."]
+   ```
+
+   孤儿席位**不会被渲染**：`TabSlot` 的 `entryKey` 是 `definition?.id ?? tab.kind`（in-force 的 id），我们不在位时 key 不匹配 → 无害。
+
+3. **未引入的新风险**：无。类型注册失败时 seats 成为孤儿（无害，随插件卸载一起 dispose）；正常路径下 body/title 先就位、类型最后生效，不存在「占住 kind 但 body 缺失」。
+
+4. **一处无法完全排除的既有窗口（两种顺序都有，非本次引入）**：若真实 `slots.inject` 在席位已声明时**异步**回调，则类型会先于 body 生效一帧，出现短暂「此标签不可用」。我用异步桩实测两种顺序都存在该窗口（`slots.inject` 延迟 10ms 时，类型仍会先注册）。shell 是压缩产物，我未能定位到真实 `slots.inject` 实现确认其同步性；官方插件在 `ctx.effect` 里直接依赖它，**按实现习惯应为同步**，故该窗口实际不可见。结论：新顺序**不会更差**，且严格改善了「body 注册抛错」的场景。
+
+### 8.4 P2（仍建议处理，均不阻断合入）
+
+> 下列 6 条在 `74a1d88` 上仍然存在（P1-1、P2-1 已修，不在本表）。
+
+#### P2-2 树的状态缓存（滚动/展开恢复）实为死代码，且恢复后子目录会永久「加载中」
+
+- **位置**：`client/client.js` `DirectoryTree.dispose()`（`TREE_CACHE.delete(this.tabId)`）、`start()`。
+- **实测**（`__test.DirectoryTree` 直连）：
+
+  ```
+  1 restored expanded: ["/w","/w/sub"]
+    levels after start: ["/w"] | list calls: ["/w"]
+    /w/sub level = undefined  <- 渲染为「正在读取…」且再无触发
+  2 after dispose, cache for tab-1 = undefined (undefined = reset)
+  ```
+
+- **两个问题叠加**：
+  1. `dispose()` 删除缓存，而 unmount 就会 dispose（tab 切换默认 `keepMounted=false` 会卸载 body）→ 展开/选中/滚动状态**根本留不下来**，「remount 恢复」这条注释与实际行为相反；
+  2. 假如缓存真被保留，`start()` 只 `load(root)`，恢复出来的展开子目录没有任何加载触发 → 永久显示「正在读取…」（latent bug）。
+- **建议**：二选一——(a) 缓存只在 tab 关闭（`lifetime` abort）时删除，并在 `start()` 里对 `expanded` 的每个非 root 路径补 `load()+observe()`；(b) 直接去掉 `TREE_CACHE`，改依赖 shell 的 `keepMounted` 保活，避免两套状态。
+
+#### P2-3 关闭自动刷新后 watch 流仍在跑
+
+- **实测**：`setAutoRefresh(false)` 后 `watchers.size = 1`、`watcher aborted = false`，只是 `load()` 被跳过。
+- **影响**：用户关掉自动刷新后，服务端仍在推送变更流（每个展开目录一条），属无谓的连接/流量占用。
+- **建议**：关闭时 `unobserve` 全部展开目录，开启时重新 `observe`。
+
+#### P2-4 畸形 listing 条目会让渲染抛错（当前不可达，但无错误边界）
+
+- **实测**：`FilesTreeView` 传入 `entries: [null]` → `Cannot read properties of null (reading 'type')`。
+- **可达性**：`workspaceFiles.list` 的返回被 zod 校验（`name`/`type` 必填），今天不可达；但 `load()` 只做了 `Array.isArray(entries)`，没有过滤元素。
+- **放大因素**：我在 shell bundle 里只找到 React 自身的 `getDerivedStateFromError`，**没有产品级 error boundary** 包住 `sidebar.right.pane.tab`；渲染期抛错会把整棵 React 树卸载 → 白屏。
+- **建议**：在 `load()` 收敛时过滤（`entry !== null && typeof entry === 'object' && typeof entry.name === 'string'`），代价一行；这是接管官方 UI 后唯一「我们的 bug 会拖垮整个界面」的放大路径，值得加。
+
+#### P2-5 符号链接行看起来可下载，点下载得到 409
+
+- `workspaceFiles.list` 对符号链接返回**目标类型**（官方类型注释明确：`A symlink reports the type of its destination`），所以软链到文件的行走 `kind=file`、软链到目录的行走 `kind=zip`；宿主 `lstat` 判为 `symlink` → 分别返回 `409 not-regular-file` / `409 not-directory`。
+- 行为是安全的（错误可见、不逃逸；目录展开也被宿主限制在工作区内），但**行本身看起来可下载**，点了才报错。
+- **建议**：`list` 不提供 symlink 信息，可在行上下载按钮的 `title`/失败文案里点明「符号链接不能直接下载」；或在客户端对下载失败做一次「若是 symlink 则提示」的定向文案。不阻断。
+
+#### P2-6 SPEC 4.1 的「入口 1」已与实现不一致（契约需更新，lead 独占 SPEC.md）
+
+- v1.0 契约写「文件树头部 = `sidebar.right.tab.files.actions` 槽位，owner props `{absolutePath}`，`kind=zip`」。
+- v1.1 实现改为**接管 `files` 类型、由树头部自绘下载按钮**（跟随选中目录，而非固定的 `absolutePath`）；该槽位仍被**消费渲染**（`children` 声明 + `renderSlot`），所以其他插件的头部入口（如 open-in-app）不受影响。
+- **建议**：SPEC 4.1 改成「文件树头部下载按钮由接管后的 `files` 类型自绘，跟随当前选中目录；`sidebar.right.tab.files.actions` 槽位仍被渲染以承载第三方入口」。用户可见结果不变（头部有下载按钮），只是契约描述过时。
+
+#### P2-7 e2e 重启用例的 token 交换偶发失败（harness 时序，非产品回归）
+
+- 首跑 `pass=23 fail=1`：`[9]` 在 `exchangeLaunchToken` 处 `curl: (56) Recv failure: Connection reset by peer`；重跑 `pass=24 fail=0` 全绿。
+- 下载阶段两次都 21/21 全过，`[9b]`/`[9c]` 两次都过 → 后端未受 `51032aa`/`ab21bc1` 影响。
+- 根因：`qa-boot.sh:118-138` 只等日志出现 `dsh web: http://127.0.0.1` 就返回，紧接着的 token 交换可能撞上端口/处理器尚未就绪。
+- **建议**：`exchangeLaunchToken` 对 `000/56` 做 3–5 次短重试（间隔 300ms），或 start 后加一次 `/` 的 readiness 探测。
+
+### 8.5 接管语义验证（用官方注册表代码，不重写）
+
+从官方 `dsh-client-ui-sidebar-right/lib/client.js:4505-4741` **原样抽取** `SidebarRightTabRegistry`（只补 `effect` ctx 与 `picomatch` 桩）后驱动我们真实的 `filesDefinition`：
+
+| 场景 | 结果 |
+|---|---|
+| 仅 builtin | `inForce = @deepseek-ai/dsh-client-ui-sidebar-files`，无 shadowed |
+| 我们注册 | `inForce = dsh-workspace-download/files`，`shadowed = 官方` ✅ 接管生效 |
+| 重复 id | 被拒 ✅ |
+| 我们注销 | `inForce` 回到官方 ✅ 官方恢复 |
+| 再次注册 | 重新接管 ✅ |
+| 全部注销 | kind 释放 ✅ |
+| **先我们后官方**（顺序无关） | 我们仍在位、官方作为 shadowed；我们注销后官方恢复 ✅ |
+| 同 kind 第二个 extension | 被拒 ✅（注册表只容一个 extension） |
+
+### 8.6 树行为对齐核对（对官方 `ui-sidebar-files`）
+
+| 行为 | 结论 | 依据 |
+|---|---|---|
+| 按需 list（展开才拉） | ✅ | `toggle()` 才 `load(path)`；`start()` 只拉 root |
+| 刷新 | ✅ | `refresh()` 重载所有展开目录；头部按钮 + `bindCommands({refresh})` 双入口 |
+| watch 自动刷新 | ✅ | `observe()` 每展开目录一条 `changes` 流，`change` → `load`；`watch-unsupported` 静默降级 |
+| 滚动恢复 | ⚠️ **P2-2**（缓存被 dispose 删除，实际不恢复） | 见 P2-2 |
+| 空/截断/失败/无工作区状态 | ✅ | `data-files-row` = `loading`/`empty`/`truncated`/`failed`；`no-workspace` 状态块；失败行带 `role=alert` + 重试 |
+| `fileAddressFor` | ✅ | 与官方同逻辑（会话相对地址、根路径归一）；实测空格/`#`/`?`/中文/会话 id 均正确百分号编码 |
+| 点文件在预览打开 | ✅ | `tab.actions.openResource(fileAddressFor(...))`，地址格式 `dsh-resource://file/session/<sid>/<path>` |
+| 行级下载参数 | ✅ | 目录 `kind=zip`、文件 `kind=file`（`TreeRow`、`DownloadPaneRow` 一致） |
+| 选中态与头部文案切换 | ✅ | 选目录后 `tree.downloadSelected`，未选 `tree.downloadWorkspace`；`aria-selected` + `interactive-bg-active` 背景 |
+| `aria-expanded`/`aria-selected`/`aria-busy` | ✅ | 目录行 `aria-expanded`+`aria-selected`；下载按钮 `aria-busy`；状态 `aria-pressed` |
+| 第三方头部入口保留 | ✅ | body 声明 `children: { 'sidebar.right.tab.files.actions': {kind:'list', scope:'session'} }` 并 `renderSlot` |
+| 组件属性契约 | ✅ | `PathLabel{path,className,data-files-path}`、`Tooltip{label,side,delayMs}`、`FileTypeIcon{kind,size}` 均与官方调用一致（逐条对照官方源码） |
+
+### 8.7 UI 规范符合度（`docs/ui-spec.md`）
+
+| 检查项 | 结论 | 证据 |
+|---|---|---|
+| 无写死颜色 / 字体族 | ✅ | `grep -E '#[0-9a-f]{3,8}|rgba?\(|hsla?\(|font-family'` 无命中；全部 `var(--dsw-*)` 令牌 |
+| 头部 38px / padding / 分隔线 | ✅ | `.dshwd-header` 与官方 CSS 逐值一致 |
+| 行 5px 10px / 圆角 / hover / 选中 | ✅ | `.dshwd-row`、`:hover`、`[aria-selected=true]` |
+| 每层缩进 18px | ✅ | `.dshwd-level .dshwd-level{padding-left:18px}` |
+| 工具按钮 28×28 / 图标 15px | ✅ | `.dshwd-tool`、`.dshwd-tool svg` |
+| 状态行 12px / 弱化色 | ✅ | `.dshwd-note`、`.dshwd-error` |
+| 文件名省略号 | ✅ | `.dshwd-name` |
+| 组件用官方原语 | ✅ | `PathLabel`/`FileTypeIcon`/`Button`/`Tooltip`/`classifyFileType`/`fileSizeText` 均来自 primitives，无手写替代 |
+| CSS 注入方式 | ✅ | `style[data-plugin-css="dsh-workspace-download/ui.css"]` + `data-plugin` 去重（`injectStyles`） |
+| 类名前缀 | ✅ | 全部 `dshwd-`，不与官方 hash 类名冲突 |
+| 中英双语键集 | ✅ | 48 / 48 完全对齐，无空值；新增 `tree.*` 14 键全被引用 |
+
+### 8.8 白屏 / 崩溃风险面
+
+| 风险 | 结论 | 证据 |
+|---|---|---|
+| 缺 primitives 导致渲染崩 | ✅ 不成立 | 所用 14 个 primitives **全部**存在于 shell 的 primitives 模块导出（逐个在 `dsh-web-frontend` bundle 中确认）；且 `primitives.X` 都是渲染期解引用，factory 期不解引用 → 即使缺失也不会在加载期炸 |
+| factory 加载期抛错 | ✅ 不成立 | `loadBundle({primitives:{}})`（空 primitives）仍能返回 `{name,inject,apply}`，`filesDefinition` 可调用 |
+| 无工作区 / 无 tab / 无 `useSessions` | ✅ 安全 | 三种降级都渲染 `no-workspace` 状态块，不抛 |
+| listing 元素畸形 | ⚠️ **P2-4** | `entries:[null]` 渲染抛 `Cannot read properties of null`；zod 校验下不可达，但无 error boundary 放大 |
+| `remote.workspaceFiles` 缺失 | ✅ 安全 | 作用域 inject 未满足 → 整块不注册，**官方树保留**（不会接管后无法渲染） |
+| `apply` 内注册抛错 | ✅ 安全（修复版） | `whenAvailable` 的 `run` 有 try/catch；修复版顺序保证 body 失败时官方树仍在 |
+| 渲染期抛错 | ⚠️ 无产品级 error boundary | shell 内只有 React 自身 `getDerivedStateFromError`；这是 P2-4 被放大的原因 |
+
+### 8.9 e2e 回归（`./scripts/qa-e2e.sh`，数据根已迁到 `/tmp/dsh-wd-qa`）
+
+> 下列两跑在 `51032aa` 上执行（`74a1d88` 只改 `client/client.js` 与 `test/client/`，不碰宿主；随后在 `74a1d88` 上复跑一次确认新 bundle 仍被正常服务，结果见 §8.9.1）。
+
+| 跑次 | 结果 | 说明 |
+|---|---|---|
+| 第 1 次 | `pass=23 fail=1 cases=25` | `[9]` 重启后 `exchangeLaunchToken`：`curl (56) Recv failure: Connection reset by peer` |
+| 第 2 次 | **`pass=24 fail=0 cases=24`** | 全绿 |
+
+- 下载阶段两次均 **21/21**；`[9b]`/`[9c]` 两次均过 → **后端未受 `51032aa`/`ab21bc1` 影响**。
+- 失败属 P2-7 的重启时序竞态；`docs/e2e-report.latest.md` 是脚本镜像产物，我跑完已 `git checkout` 恢复，工作区无残留。
+- 单测：`node --test 'test/client/**'` → **54/54**；`test/host/**` → **66/66**；全量 → **120 pass / 0 fail**（e2e 默认 skip）。
+
+#### 8.9.1 `74a1d88` 上的复跑（新 bundle）
+
+```
+e2e: PASS (pass=25 fail=0 cases=25)
+```
+
+- 25 条全绿，含 QA 新增的 `[8b] the v1.1 takeover bundle is served and registers the files extension`（实测 combo 200、944/… 字节、`files` kind 标记在位）。
+- `74a1d88` 只改 `client/client.js` 与 `test/client/`，宿主未变；下载阶段照旧全绿，说明**新 bundle 在真实实例上仍被正常服务、无回归**。
+- 首跑那条重启竞态本次未复现（QA 正在把 token 交换改成短重试）；`docs/e2e-report.latest.md` 是脚本镜像产物，我跑完已 `git checkout` 恢复，工作区未留我的改动。

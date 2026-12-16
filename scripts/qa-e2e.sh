@@ -181,6 +181,7 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf '| 6 | invalid parameters 400 | `download.e2e.test.mjs` |\n'
   printf '| 7 | unknown session 404, missing target 404 | `download.e2e.test.mjs` |\n'
   printf '| 8 | boot graph has the plugin + combo bundle has 3 entry points | `download.e2e.test.mjs` |\n'
+  printf '| 8b | v1.1 file-tree takeover bundle served + files-kind registration | `download.e2e.test.mjs` |\n'
   printf '| 9 | HEAD parity; plugin reloads after instance restart | `download.e2e.test.mjs`, `persistence.e2e.test.mjs` |\n'
   printf '\n## Evidence (captured from this run)\n\n```text\n'
   grep -F '[evidence]' "$LOG" | sed 's/^ *//' || true
@@ -191,6 +192,8 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf -- '- **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).\n'
   printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=%s/home` (outside the repo) and port 46050.\n' "$QA_DIR"
   printf -- '- **QA root outside the repository**: `%s`. Fixtures include 20001 files and multi-GiB sparse files; keeping them under the repo used to push a real "download the whole workspace" request into 413. The isolated profile is bootstrapped with `dsh plugin add link:<repo>` (store `%s/pnpm-store`).\n' "$QA_DIR" "$QA_DIR"
+  printf -- '- **Boot readiness is probed, not inferred**: `qa-boot.sh start` waits until `GET <launch url>` really answers 303 (60s budget, 0.25s interval); the log line only supplies the token URL. `exchangeLaunchToken` additionally retries connection-level failures (curl 7/35/56), so a listener that is still binding cannot surface as a spurious red.
+'
   printf -- '- **No browser in this environment**: the UI itself is covered by the client contract tests (`test/client/`) plus this suite proving the bundle is served, the boot graph registers it, and every API the UI calls answers per SPEC; interactive click-through remains a manual check on a real GUI.\n'
   printf '\n## Failures\n\n'
   if [ "$STATUS" -eq 0 ]; then

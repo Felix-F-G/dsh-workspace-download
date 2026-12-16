@@ -400,7 +400,7 @@ test('[8] the boot graph loads the plugin bundle and all three entry points', as
   const { entry, status, text } = await pluginBundle(boot)
   assert.match(entry.url, /^plugins\/\?\?dsh-workspace-download\/client\.js&rev=[0-9a-f]+$/u, `unexpected combo URL: ${entry.url}`)
   assert.equal(status, 200, `client bundle must be 200; got ${status} (${entry.url})`)
-  for (const marker of ['workspaceDownload', 'sidebar.right.tab.files.actions', 'sidebar.right.tab.document.actions', 'sidebar.right.pane.tab']) {
+  for (const marker of ['workspaceDownload', 'dsh-workspace-download.files.actions', 'sidebar.right.tab.document.actions', 'sidebar.right.pane.tab']) {
     assert.ok(text.includes(marker), `client bundle must reference "${marker}"`)
   }
   assert.ok(text.includes('workspace-download'), 'client bundle must keep the plugin id')
@@ -419,6 +419,33 @@ test('[8] the boot graph loads the plugin bundle and all three entry points', as
   console.log(`[evidence] boot graph entry: ${JSON.stringify(entry)}`)
   const anonymous = await request(`/${entry.url}`, { cookies: false })
   console.log(`[evidence] combo bundle anonymous GET: HTTP ${anonymous.status} (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)`)
+})
+
+// --- [8b] v1.1 file-tree takeover ----------------------------------------------
+
+test('[8b] the v1.1 takeover bundle is served and registers the files extension', async () => {
+  // v1.1 replaces the sidebar file tree with this plugin's own extension. The browser
+  // cannot be driven here, so this pins the composition: the boot graph still serves
+  // our bundle and the bundle carries the takeover registration identity.
+  const boot = await bootGraph()
+  const { entry, status, text, contentType } = await pluginBundle(boot)
+  assert.equal(status, 200, `takeover bundle must be served; got ${status} (${entry.url})`)
+  assert.match(contentType ?? '', /javascript/u, `bundle must be served as JavaScript; got ${contentType}`)
+
+  assert.ok(text.includes('dsh-workspace-download/files'), 'bundle must register the "files" view kind under the plugin namespace')
+  assert.ok(text.includes('dsh-workspace-download/ui'), 'bundle must keep the standalone download page kind')
+  assert.ok(text.includes('__ModuleLoader__.load'), 'bundle must keep the DSH client-bundle entry shape')
+  assert.match(text, /id: *'dsh-workspace-download'|"id": *"dsh-workspace-download"/u, 'bundle must register under the plugin id')
+
+  // The takeover must keep the two contract-level behaviours the review fixed:
+  // sub-service gating and bilingual copy.
+  assert.ok(text.includes('whenAvailable'), 'takeover must gate on whenAvailable')
+  assert.match(text, /下载/u, 'takeover must keep Chinese copy')
+  assert.match(text, /Download/u, 'takeover must keep English copy')
+
+  const anonymous = await request(`/${entry.url}`, { cookies: false })
+  assert.equal(anonymous.status, 200, 'the bundle is a static asset and stays fetchable like DSH built-in bundles')
+  console.log(`[evidence] v1.1 takeover: combo ${entry.url} 200, ${text.length} bytes, files-kind marker present`)
 })
 
 // --- [9] HEAD -----------------------------------------------------------------

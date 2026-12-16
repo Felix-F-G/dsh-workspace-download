@@ -23,10 +23,10 @@ PROFILE_STORE=$(node -e '
   } catch {}
 ' "$PROFILE_DIR/node_modules/.modules.yaml" 2>/dev/null || true)
 STORE=${DSH_STORE_DIR:-${PROFILE_STORE:-$ROOT/.pnpm-store}}
-# Rollback points live outside the repository (like every QA artifact): the
-# workspace root is what a "download the whole workspace" request walks.
-QA_DIR=${QA_DIR:-${TMPDIR:-/tmp}/dsh-wd-qa}
-BACKUP_ROOT="$QA_DIR/backups"
+# Rollback points live in the repository's own .backups/ (gitignored): outside the
+# workspace root is where a real "download the whole workspace" walks, but the QA
+# data root is wiped by every e2e run, so it must not hold the only rollback copy.
+BACKUP_ROOT="$ROOT/.backups"
 PKG=dsh-workspace-download
 
 case "${1:-install}" in

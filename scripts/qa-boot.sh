@@ -93,6 +93,14 @@ print_port_owner() {
   fi
 }
 
+# 服务真正可用才算就绪：带 token 请求根路径必须拿到 303（会 set-cookie）。
+# 连接被拒绝/被重置/超时都算「还没好」，继续等。
+ready_probe() {
+  probe_url=$1
+  probe_code=$(curl -sS -o /dev/null --max-time 3 -w '%{http_code}' "$probe_url" 2>/dev/null) || return 1
+  [ "${probe_code:-000}" = "303" ]
+}
+
 case "${1:-status}" in
   start)
     if pid_running; then
@@ -114,12 +122,28 @@ case "${1:-status}" in
     # 9>&-: the long-lived daemon must not inherit the boot lock fd.
     ( cd "$ROOT" && exec dsh web --port "$PORT" --no-open ) 9>&- >>"$LOGFILE" 2>&1 &
     echo $! > "$PIDFILE"
+    # Readiness is *probed*, not inferred from the log: the printed URL line can
+    # appear while the listener or the token handler still refuses connections, and
+    # a caller that trusted the line saw `curl: (56) Recv failure` right after boot.
+    # The log line only supplies the token URL; serving is proven by the probe.
+    URL_LINE=''
     i=0
-    while [ "$i" -lt 120 ]; do
-      if grep -q 'dsh web: http://127.0.0.1' "$LOGFILE" 2>/dev/null; then
-        break
+    while [ "$i" -lt 240 ]; do
+      if ! pid_running; then
+        echo "boot failed; last log lines:" >&2
+        tail -20 "$LOGFILE" >&2
+        rm -f "$PIDFILE" "$URLFILE"
+        exit 1
       fi
-      sleep 0.5
+      if [ -z "$URL_LINE" ] && grep -q 'dsh web: http://127.0.0.1' "$LOGFILE" 2>/dev/null; then
+        URL_LINE=$(grep 'dsh web: http://127.0.0.1' "$LOGFILE" | head -1 | sed 's/^dsh web: //')
+      fi
+      if [ -n "$URL_LINE" ] && ready_probe "$URL_LINE"; then
+        printf '%s\n' "$URL_LINE" > "$URLFILE"
+        echo "started: $URL_LINE"
+        exit 0
+      fi
+      sleep 0.25
       i=$((i + 1))
     done
     if ! pid_running; then
@@ -128,15 +152,11 @@ case "${1:-status}" in
       rm -f "$PIDFILE" "$URLFILE"
       exit 1
     fi
-    if ! grep -q 'dsh web: http://127.0.0.1' "$LOGFILE" 2>/dev/null; then
-      echo "boot timed out waiting for the URL line; killing pid $(cat "$PIDFILE")" >&2
-      tail -20 "$LOGFILE" >&2
-      kill "$(cat "$PIDFILE")" 2>/dev/null || true
-      rm -f "$PIDFILE" "$URLFILE"
-      exit 1
-    fi
-    grep 'dsh web: http://127.0.0.1' "$LOGFILE" | head -1 | sed 's/^dsh web: //' > "$URLFILE"
-    echo "started: $(cat "$URLFILE")"
+    echo "boot timed out: the launch URL never answered 303 within 60s; killing pid $(cat "$PIDFILE")" >&2
+    tail -20 "$LOGFILE" >&2
+    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    rm -f "$PIDFILE" "$URLFILE"
+    exit 1
     ;;
   stop)
     if pid_running; then

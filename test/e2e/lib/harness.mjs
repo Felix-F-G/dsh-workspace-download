@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { setTimeout as sleepMs } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 /** Repository root (resolved from this file, not from `cwd`). */
@@ -171,15 +172,23 @@ export function qaBoot(action) {
  * page answers 303 with `set-cookie`, which curl persists into the cookie jar.
  * @returns the token that was exchanged.
  */
-export function exchangeLaunchToken() {
+export async function exchangeLaunchToken({ attempts = 5, delayMs = 500 } = {}) {
   const url = readFileSync(path.join(QA, 'dsh.url'), 'utf8').trim()
   const token = new URL(url).searchParams.get('token') ?? ''
-  const result = run('curl', ['-sS', '-c', COOKIE_JAR, '-o', '/dev/null', '-w', '%{http_code}', url])
-  const status = Number(result.stdout.toString('utf8'))
-  if (status !== 303) {
-    throw new Error(`launch-token exchange returned ${status} (expected 303); url=${url}\n${result.stderr.toString('utf8')}`)
+  let last = { status: 0, stderr: '' }
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const result = run('curl', ['-sS', '--max-time', '10', '-c', COOKIE_JAR, '-o', '/dev/null', '-w', '%{http_code}', url])
+    const status = Number(result.stdout.toString('utf8'))
+    const stderr = result.stderr.toString('utf8')
+    last = { status: status || 0, stderr }
+    if (status === 303) return token
+    // Connection-level failures (7 refused, 35 TLS handshake, 56 reset mid-reply)
+    // mean the listener or the token handler is not accepting yet: retry briefly.
+    // Any HTTP answer (even a wrong one) is a real result and is not retried.
+    if (status !== 0 || !/: \(\d+\)/.test(stderr) || attempt === attempts) break
+    if (delayMs > 0) await sleepMs(delayMs)
   }
-  return token
+  throw new Error(`launch-token exchange returned ${last.status} (expected 303) after retries; url=${url}\n${last.stderr}`)
 }
 
 /**

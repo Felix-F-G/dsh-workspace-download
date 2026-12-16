@@ -12,3 +12,6 @@ node_modules/
 
 # Local review output that must not ship
 reviews/local/
+
+# Profile rollback points written by scripts/install-local.sh
+.backups/
