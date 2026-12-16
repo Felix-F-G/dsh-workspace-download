@@ -98,6 +98,16 @@ function extractSlotRuntime(shell) {
 
 /** React stand-ins: elements stay plain data, hooks are inert. */
 const React = {
+  Component: class Component {
+    constructor(props) {
+      this.props = props
+      this.state = {}
+    }
+
+    setState(next) {
+      this.state = Object.assign({}, this.state, typeof next === 'function' ? next(this.state) : next)
+    }
+  },
   createElement: (type, props, ...children) => ({ type, props, children }),
   useState: (initial) => [initial, () => {}],
   useMemo: (factory) => factory(),
@@ -305,6 +315,14 @@ function runCombination(SlotRuntime, shipped, ours, order, takeover) {
   const kindsInForce = [...composition.kinds.entries()]
     .map(([kind, slot]) => `${kind}=${slot.inForce.definition.id}`)
   const tag = `order=${order.padEnd(13)} filesTree=${takeover ? 'takeover' : 'safe    '}`
+  const filesDefinition = composition.kinds.get('files')?.inForce?.definition
+  const filesOk = takeover
+    ? filesDefinition?.id === 'dsh-workspace-download/files' && filesDefinition?.keepMounted === true
+    : filesDefinition?.id === '@deepseek-ai/dsh-client-ui-sidebar-files'
+  if (failed.length === 0 && !filesOk) {
+    console.log(`FAIL  ${tag}  files definition: ${JSON.stringify(filesDefinition === undefined ? null : { id: filesDefinition.id, keepMounted: filesDefinition.keepMounted })} (expected ${takeover ? 'our takeover with keepMounted' : 'the shipped tree'})`)
+    return false
+  }
   if (failed.length === 0) {
     console.log(`PASS  ${tag}  kinds[${kindsInForce.join(', ')}]`)
     return true

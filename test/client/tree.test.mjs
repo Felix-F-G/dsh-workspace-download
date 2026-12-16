@@ -34,16 +34,35 @@ function settle() {
 function createTree(options = {}) {
   const { seam } = loadPlugin()
   const list = createListFace(options.tree ?? {})
-  const cache = seam.treeCacheFor(options.tabId ?? 'tab-1')
   const tree = new seam.DirectoryTree({
-    tabId: options.tabId ?? 'tab-1',
     sessionId: 'session-1',
     root: options.root ?? '/workspace/demo',
-    cache,
     list,
     watch: options.watch,
   })
-  return { tree, list, cache, seam }
+  return { tree, list, seam }
+}
+
+/**
+ * A watch face that records every stream it opens and the signal that ends it.
+ * @returns the face plus its log.
+ */
+function createWatchFace() {
+  const opened = []
+  const watch = async function* watchFace(sessionId, path, signal) {
+    opened.push({ sessionId, path, signal })
+    yield 'ready'
+    // Stay subscribed until the tree aborts this stream, exactly like the Host stream.
+    await new Promise((resolve) => {
+      if (signal === undefined || signal.aborted === true) {
+        resolve()
+        return
+      }
+      signal.addEventListener('abort', () => resolve(), { once: true })
+    })
+  }
+  watch.opened = opened
+  return watch
 }
 
 /**
@@ -200,56 +219,99 @@ test('automatic refresh follows the change stream only while enabled', async () 
   assert.equal(list.calls.length, 2, 'a disabled watch leaves the listing alone')
   assert.equal(tree.snapshot().autoRefresh, false)
 
+  // A stream that opens later starts at the Host's current state, not with the events
+  // this fake queued while nobody was listening.
+  pendingEvents.length = 0
   tree.setAutoRefresh(true)
   await settle()
   assert.equal(list.calls.length, 3, 'turning it back on reloads once')
 })
 
-test('the scroll offset and expansion survive a remount through the cache', async () => {
-  const { tree, seam } = createTree({ tree: WORKSPACE })
-  const t = createTranslator(seam.zh)
+test('turning automatic refresh off ends every watch stream (P2-3)', async () => {
+  const watch = createWatchFace()
+  const { tree } = createTree({ tree: WORKSPACE, watch })
+  tree.start()
+  await settle()
+  tree.toggle('/workspace/demo/docs')
+  await settle()
+  assert.equal(watch.opened.length, 2, 'the root and the opened directory are watched')
+
+  tree.setAutoRefresh(false)
+  for (const stream of watch.opened) {
+    assert.equal(stream.signal.aborted, true, `${stream.path} watch aborted`)
+  }
+
+  // A directory opened while the switch is off starts no stream at all.
+  tree.toggle('/workspace/demo/docs')
+  await settle()
+  tree.toggle('/workspace/demo/docs')
+  await settle()
+  assert.equal(watch.opened.length, 2, 'no new stream while automatic refresh is off')
+
+  tree.setAutoRefresh(true)
+  await settle()
+  assert.equal(watch.opened.length, 4, 'every open directory is watched again')
+  assert.equal(watch.opened.at(-1).signal.aborted, false)
+})
+
+test('the tree keeps its state in the mounted controller, not in a process-wide cache', async () => {
+  const { tree } = createTree({ tree: WORKSPACE })
   tree.start()
   await settle()
   tree.toggle('/workspace/demo/docs')
   tree.scrolled(120)
   await settle()
-
-  // A fresh controller over the same cache restores the view state.
-  const restored = new seam.DirectoryTree({
-    tabId: 'tab-1',
-    sessionId: 'session-1',
-    root: '/workspace/demo',
-    cache: seam.treeCacheFor('tab-1'),
-    list: async () => ({ ok: true, value: { entries: [], truncated: false } }),
-  })
-  const snapshot = restored.snapshot()
+  const snapshot = tree.snapshot()
   assert.equal(snapshot.scrollTop, 120)
   assert.equal(snapshot.selected, '/workspace/demo/docs')
   assert.deepEqual(snapshot.expanded, ['/workspace/demo', '/workspace/demo/docs'])
-  assert.equal(t('tree.title'), '文件')
+  assert.equal(snapshot.levels['/workspace/demo/docs'].kind, 'ready')
+  // The tab type asks the shell to keep this body mounted, which is what preserves it.
+  assert.equal(filesDefinitionOf().keepMounted, true)
 })
 
-test('disposing aborts reads and forgets the tab cache', async () => {
+test('disposing aborts reads and watch streams', async () => {
   const { seam } = loadPlugin()
   const pending = []
-  const list = (sessionId, path, signal) => new Promise((resolve) => {
-    pending.push({ signal, resolve })
-  })
-  const cache = seam.treeCacheFor('tab-dispose')
+  const watch = createWatchFace()
   const tree = new seam.DirectoryTree({
-    tabId: 'tab-dispose',
     sessionId: 'session-1',
     root: '/workspace/demo',
-    cache,
-    list,
+    list: (sessionId, path, signal) => new Promise((resolve) => {
+      pending.push({ signal, resolve })
+    }),
+    watch,
   })
   tree.start()
   await settle()
   assert.equal(pending.length, 1)
+  const [stream] = watch.opened
   tree.dispose()
   assert.equal(pending[0].signal.aborted, true)
-  assert.notEqual(seam.treeCacheFor('tab-dispose'), cache, 'the cache row is forgotten')
+  assert.equal(stream.signal.aborted, true, 'the watch stream ends with the tree')
 })
+
+test('a listing with malformed rows renders instead of throwing (P2-4)', async () => {
+  const { tree } = createTree()
+  tree.list = async () => ({
+    ok: true,
+    value: {
+      entries: [null, undefined, 42, 'x', { name: 7 }, { name: 'kept.md', type: 'file', size: 3 }],
+      truncated: false,
+    },
+  })
+  tree.start()
+  await settle()
+  const level = tree.snapshot().levels['/workspace/demo']
+  assert.equal(level.kind, 'ready')
+  assert.deepEqual(level.entries.map((entry) => entry.name), ['kept.md'])
+})
+
+/** The takeover definition this bundle registers, for its static flags. */
+function filesDefinitionOf() {
+  const { seam } = loadPlugin()
+  return seam.filesDefinition(createTranslator(seam.zh))
+}
 
 /** One snapshot for the pure view tests. */
 function snapshotOf(overrides = {}) {
@@ -498,4 +560,139 @@ test('the tree body renders its loading state from the tab props', () => {
   }))
   assert.equal(tree.props['data-files-state'], 'tree')
   assert.equal(findByProp(tree, 'data-files-row', 'loading').length, 1)
+})
+
+/** Build one plain element the way the fake JSX runtime does. */
+function jsxElement(type, props) {
+  return { type, props }
+}
+
+/** Emulate React's error-boundary contract around one boundary element. */
+function renderWithBoundary(element) {
+  try {
+    return render(element.props.children)
+  } catch (error) {
+    const nextState = element.type.getDerivedStateFromError(error)
+    const instance = new element.type(element.props)
+    instance.state = nextState
+    instance.componentDidCatch(error)
+    return render(instance.render())
+  }
+}
+
+test('malformed listing rows are dropped before any view sees them (P2-4)', async () => {
+  const { seam, t } = loadPlugin()
+  assert.equal(seam.isListingEntry(null), false)
+  assert.equal(seam.isListingEntry(undefined), false)
+  assert.equal(seam.isListingEntry('x'), false)
+  assert.equal(seam.isListingEntry({ name: 7 }), false)
+  assert.equal(seam.isListingEntry({ name: 'a.md', type: 'file' }), true)
+  assert.deepEqual(
+    seam.sanitizeEntries([null, { name: 'a.md', type: 'file' }, 42, { name: 'b', type: 'directory' }])
+      .map((entry) => entry.name),
+    ['a.md', 'b'],
+  )
+
+  // A pure view handed a malformed row still renders, because ordering filters it.
+  const tree = render(seam.FilesTreeView({
+    snapshot: snapshotOf({
+      levels: {
+        '/workspace/demo': {
+          kind: 'ready',
+          entries: [null, undefined, { name: 'notes.md', type: 'file', size: 1 }, { name: 7, type: 'file' }],
+          truncated: false,
+        },
+      },
+    }),
+    t,
+    sessionId: 'session-1',
+  }))
+  const rows = findAll(tree, 'button').filter((node) => node.props['data-files-entry'] === 'file')
+  assert.equal(rows.length, 1, 'only the well-formed row renders')
+
+  const page = render(seam.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: { status: 'ready', entries: [null, { name: 7, type: 'file' }], truncated: false },
+    t,
+    sessionId: 'session-1',
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  assert.equal(page.props['data-state'], 'ready')
+  assert.equal(findByProp(page, 'data-workspace-download', 'empty').length, 1, 'nothing valid left: empty state')
+})
+
+test('the render boundary turns a throwing view into a readable block (P2-4)', () => {
+  const { seam, t } = loadPlugin()
+  // The boundary class implements React's contract.
+  assert.deepEqual(seam.RenderBoundary.getDerivedStateFromError(new Error('boom')), { failed: true })
+  const instance = new seam.RenderBoundary({ children: 'child', fallback: 'fallback' })
+  assert.equal(instance.render(), 'child')
+  instance.state = { failed: true }
+  assert.equal(instance.render(), 'fallback')
+
+  // A view that throws while rendering is caught and replaced by the readable block.
+  const warnings = []
+  const originalWarn = console.warn
+  console.warn = (...args) => warnings.push(args.map(String).join(' '))
+  try {
+    const boundary = {
+      type: seam.RenderBoundary,
+      props: {
+        fallback: jsxElement(seam.RenderErrorBlock, { t }),
+        children: jsxElement(() => {
+          throw new Error('boom')
+        }, {}),
+      },
+    }
+    const fallback = renderWithBoundary(boundary)
+    assert.equal(fallback.props['data-workspace-download'], 'render-error')
+    const alert = findByProp(fallback, 'role', 'alert')[0]
+    assert.equal(alert.props['data-workspace-download'], 'render-error')
+    assert.equal(
+      findByProp(fallback, 'className', 'dshwd-statusLine dshwd-error')[0].props.children,
+      '界面渲染失败，请刷新页面或切换标签页后重试。',
+    )
+    assert.equal(warnings.some((line) => line.includes('render failed: boom')), true)
+  } finally {
+    console.warn = originalWarn
+  }
+})
+
+test('both slot bodies are wrapped in the render boundary (P2-4)', () => {
+  const { seam, t } = loadPlugin()
+  const props = {
+    t,
+    sessionId: 'session-1',
+    useSessions: (selector) => selector({ byId: { 'session-1': { cwd: '/workspace/demo' } } }),
+    useTabInfo: () => ({ tab: { id: 'tab-1', signal: new AbortController().signal, title: '文件', actions: {} } }),
+    listWorkspace: async () => ({ ok: true, value: { entries: [], truncated: false } }),
+    watchWorkspace: () => {},
+    renderSlot: () => null,
+  }
+  const treeBoundary = seam.FilesTreeBodyGuarded(props)
+  assert.equal(treeBoundary.type, seam.RenderBoundary)
+  assert.equal(treeBoundary.props.fallback.type, seam.RenderErrorBlock)
+  const pageBoundary = seam.DownloadPaneGuarded({ ...props, useTabInfo: () => ({ tab: { signal: new AbortController().signal } }) })
+  assert.equal(pageBoundary.type, seam.RenderBoundary)
+  assert.equal(pageBoundary.props.fallback.type, seam.RenderErrorBlock)
+
+  // A throwing child is caught by the wrapper's boundary instead of escaping to the root.
+  const throwingProps = {
+    ...props,
+    useSessions: () => {
+      throw new Error('session selector exploded')
+    },
+  }
+  const warnings = []
+  const originalWarn = console.warn
+  console.warn = (...args) => warnings.push(args.map(String).join(' '))
+  try {
+    const fallback = renderWithBoundary(seam.FilesTreeBodyGuarded(throwingProps))
+    assert.equal(fallback.props['data-workspace-download'], 'render-error')
+    assert.equal(warnings.some((line) => line.includes('session selector exploded')), true)
+  } finally {
+    console.warn = originalWarn
+  }
 })

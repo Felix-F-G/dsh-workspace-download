@@ -337,3 +337,21 @@ test('each row requests the kind its entry type needs', async () => {
   assert.deepEqual(paths, ['/workspace/demo/archive', '/workspace/demo/notes.md'])
   assert.equal(fakeDocument.clicked().length, 2, 'each 2xx hands over to the browser')
 })
+
+test('a 409 tells the reader that symbolic links cannot be downloaded (P2-5)', () => {
+  const { plugin } = loadBundle()
+  const { failureText, zh, en } = plugin.__test
+  const t = createTranslator(zh)
+  // A symbolic link lists as its target's type, so the row cannot warn up front; the
+  // failure does, and the Host rejects both a link to a file and a link to a directory.
+  const fileLink = failureText(t, { code: 'not-regular-file' })
+  const directoryLink = failureText(t, { code: 'not-directory' })
+  const bareStatus = failureText(t, { status: 409 })
+  for (const message of [fileLink, directoryLink, bareStatus]) {
+    assert.match(message, /符号链接/)
+  }
+  for (const key of ['error.notRegularFile', 'error.notDirectory', 'error.notDownloadable']) {
+    assert.match(zh[key], /符号链接/, `${key} names the symbolic-link case in Chinese`)
+    assert.match(en[key], /[Ss]ymbolic links/, `${key} names it in English`)
+  }
+})

@@ -109,6 +109,9 @@ test('applying the plugin takes the file tree over from the shipped type', () =>
   // The extension band shadows the shipped builtin and hands it back on unregister.
   assert.equal(definition.priority, 'extension')
   assert.equal(definition.title(), '文件')
+  // The body is kept mounted across hiding and tab switches, so the tree's expansion,
+  // selection, scroll offset and listings survive a tab switch (P2-2).
+  assert.equal(definition.keepMounted, true)
   // The registry lists only the in-force type's guide entries, so shadowing the
   // shipped type would drop its "workspace" entry unless we restate it.
   assert.equal(definition.guide.length, 1)
@@ -209,6 +212,7 @@ test('the dictionaries are registered in both languages with identical keys', ()
     'error.unavailable',
     'error.network',
     'error.unknown',
+    'error.renderFailed',
   ]) {
     assert.equal(typeof table[key], 'string', `missing copy key: ${key}`)
   }

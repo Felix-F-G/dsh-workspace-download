@@ -35,7 +35,20 @@ const SHIPPED_SIDEBAR = [`${SHIPPED}/dsh-client-ui-sidebar-files/lib/client.js`]
 
 /** React stand-ins: elements stay plain data, hooks are inert. */
 function fakeReact() {
+  /** Minimal class-component base so the render boundary's class definition is real. */
+  class Component {
+    constructor(props) {
+      this.props = props
+      this.state = {}
+    }
+
+    setState(next) {
+      this.state = Object.assign({}, this.state, typeof next === 'function' ? next(this.state) : next)
+    }
+  }
+  Component.prototype.isReactComponent = {}
   return {
+    Component,
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: (initial) => [initial, () => {}],
     useMemo: (factory) => factory(),

@@ -108,9 +108,10 @@ window.__ModuleLoader__.load({
       'error.sessionNotFound': '会话不存在或已结束。',
       'error.notFound': '目标不存在，可能已被移动或删除。',
       'error.outsideWorkspace': '目标在工作区之外，无法下载。',
-      'error.notRegularFile': '目标不是普通文件，无法下载。',
-      'error.notDirectory': '目标不是目录，无法打包下载。',
-      'error.notDownloadable': '目标类型不支持下载。',
+      'error.notRegularFile': '目标不是普通文件。符号链接等特殊文件不能直接下载。',
+      'error.notDirectory': '目标不是目录。符号链接等特殊文件不能直接打包下载。',
+      'error.notDownloadable': '目标类型不支持下载。符号链接等特殊文件不能直接下载。',
+      'error.renderFailed': '界面渲染失败，请刷新页面或切换标签页后重试。',
       'error.tooLarge': '目标太大，超过下载上限。',
       'error.readFailed': '读取失败，请重试。',
       'error.unauthorized': '登录状态已失效，请刷新页面后重试。',
@@ -160,9 +161,10 @@ window.__ModuleLoader__.load({
       'error.sessionNotFound': 'The session does not exist or has ended.',
       'error.notFound': 'The target does not exist; it may have been moved or deleted.',
       'error.outsideWorkspace': 'The target is outside the workspace and cannot be downloaded.',
-      'error.notRegularFile': 'The target is not a regular file and cannot be downloaded.',
-      'error.notDirectory': 'The target is not a folder and cannot be archived.',
-      'error.notDownloadable': 'This kind of target cannot be downloaded.',
+      'error.notRegularFile': 'The target is not a regular file. Symbolic links and other special files cannot be downloaded directly.',
+      'error.notDirectory': 'The target is not a folder. Symbolic links and other special files cannot be archived directly.',
+      'error.notDownloadable': 'This kind of target cannot be downloaded. Symbolic links and other special files cannot be downloaded directly.',
+      'error.renderFailed': 'This view failed to render. Refresh the page or switch tabs and try again.',
       'error.tooLarge': 'The target is too large to download.',
       'error.readFailed': 'The read failed; please retry.',
       'error.unauthorized': 'Your sign-in has expired; refresh the page and retry.',
@@ -502,12 +504,35 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Order a listing for display: directories first, then by name.
+     * Whether one listing row is safe to render.
+     *
+     * The Remote listing is schema-checked today, but this bundle renders the one surface
+     * whose crash takes the whole React tree down with it (the shipped shell has no product
+     * error boundary), so a malformed row is dropped rather than trusted.
+     * @param entry - one element of a listing's `entries`.
+     * @returns true for an object carrying a string name.
+     */
+    function isListingEntry(entry) {
+      return entry !== null && typeof entry === 'object' && typeof entry.name === 'string'
+    }
+
+    /**
+     * Keep only the listing rows that are safe to render.
+     * @param entries - a listing's `entries`, whatever shape it arrived in.
+     * @returns a filtered array.
+     */
+    function sanitizeEntries(entries) {
+      return Array.isArray(entries) ? entries.filter(isListingEntry) : []
+    }
+
+    /**
+     * Order a listing for display: directories first, then by name. Malformed rows are
+     * dropped here too, so a view handed raw data still cannot throw.
      * @param entries - the listing as the endpoint returned it.
      * @returns a new, ordered array.
      */
     function orderEntries(entries) {
-      const source = Array.isArray(entries) ? entries : []
+      const source = sanitizeEntries(entries)
       return [...source].sort((left, right) => {
         const leftRank = left.type === 'directory' ? 0 : 1
         const rightRank = right.type === 'directory' ? 0 : 1
@@ -1287,47 +1312,31 @@ window.__ModuleLoader__.load({
       return sessionFileAddress(sessionId, normalized)
     }
 
-    /** Per-tab tree view state, kept outside React so a remount restores it. */
-    const TREE_CACHE = new Map()
-
-    /**
-     * Read (or seed) one tab's tree view state.
-     * @param tabId - owning tab.
-     * @returns the mutable cache row.
-     */
-    function treeCacheFor(tabId) {
-      let cache = TREE_CACHE.get(tabId)
-      if (cache === undefined) {
-        cache = { expanded: undefined, selected: undefined, autoRefresh: true, scrollTop: 0 }
-        TREE_CACHE.set(tabId, cache)
-      }
-      return cache
-    }
-
     /**
      * One tab's directory tree: lazy listings, expansion, selection, watches and the
      * refresh gesture.
      *
-     * React renders whatever `snapshot()` says and every mutation notifies the
-     * subscribers, so listing state never lives in a component that a remount would
-     * recreate.
+     * The controller owns its whole view state — expansion, selection, automatic-refresh
+     * preference and scroll offset — instead of borrowing a process-wide cache. The tab
+     * type asks the shell to keep this body mounted (`keepMounted`), so switching tabs
+     * hides the tree rather than unmounting it and the state (and the DOM scroll
+     * position) survives. Closing the tab or unloading the plugin unmounts the body, and
+     * `dispose()` then ends every read and watch it owned.
      */
     class DirectoryTree {
       /**
-       * @param options - session, root, faces, cache and owning tab.
+       * @param options - session, root, listing face and watch face.
        */
       constructor(options) {
-        this.tabId = options.tabId
         this.sessionId = options.sessionId
         this.root = options.root
         this.list = options.list
         this.watch = options.watch
-        this.cache = options.cache
         this.levels = new Map()
-        this.expanded = new Set(Array.isArray(options.cache.expanded) ? options.cache.expanded : [])
-        this.expanded.add(this.root)
-        this.selected = typeof options.cache.selected === 'string' ? options.cache.selected : undefined
-        this.autoRefresh = options.cache.autoRefresh !== false
+        this.expanded = new Set([this.root])
+        this.selected = undefined
+        this.autoRefresh = true
+        this.scrollTop = 0
         this.listeners = new Set()
         this.reads = new Map()
         this.watches = new Map()
@@ -1344,7 +1353,7 @@ window.__ModuleLoader__.load({
           expanded: [...this.expanded],
           selected: this.selected,
           autoRefresh: this.autoRefresh,
-          scrollTop: this.cache.scrollTop,
+          scrollTop: this.scrollTop,
         }
       }
 
@@ -1360,19 +1369,16 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** Publish one mutation and persist the view state for a remount. */
+      /** Publish one mutation to every subscriber. */
       emit() {
-        this.cache.expanded = [...this.expanded]
-        this.cache.selected = this.selected
-        this.cache.autoRefresh = this.autoRefresh
         if (this.disposed) return
         for (const listener of [...this.listeners]) listener()
       }
 
-      /** Start the root level and its watch. */
+      /** Start the root level and, while automatic refresh is on, its watch. */
       start() {
         this.load(this.root)
-        this.observe(this.root)
+        if (this.autoRefresh) this.observe(this.root)
       }
 
       /**
@@ -1398,7 +1404,7 @@ window.__ModuleLoader__.load({
               && result.value !== undefined && result.value !== null) {
               this.levels.set(path, {
                 kind: 'ready',
-                entries: Array.isArray(result.value.entries) ? result.value.entries : [],
+                entries: sanitizeEntries(result.value.entries),
                 truncated: result.value.truncated === true,
               })
               this.emit()
@@ -1480,7 +1486,7 @@ window.__ModuleLoader__.load({
         } else {
           this.expanded.add(path)
           this.load(path)
-          this.observe(path)
+          if (this.autoRefresh) this.observe(path)
         }
         this.selected = path
         this.emit()
@@ -1492,21 +1498,38 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Turn automatic refresh on or off, reloading once when it comes back.
+       * Turn automatic refresh on or off.
+       *
+       * Off is a real off: every open directory's watch stream is aborted, so the Host
+       * stops pushing changes instead of us ignoring them, and a directory opened while
+       * the switch is off does not start a stream either. Turning it back on re-observes
+       * every open directory and reloads them once, since changes may have arrived while
+       * nobody was watching.
        * @param enabled - the new preference.
        */
       setAutoRefresh(enabled) {
-        this.autoRefresh = enabled
-        if (enabled) this.refresh()
+        const next = enabled === true
+        if (next === this.autoRefresh) {
+          this.emit()
+          return
+        }
+        this.autoRefresh = next
+        if (next) {
+          for (const path of this.expanded) this.observe(path)
+          this.refresh()
+        } else {
+          for (const path of [...this.watches.keys()]) this.unobserve(path)
+        }
         this.emit()
       }
 
       /**
-       * Record the body's scroll offset for a remount.
+       * Record the body's scroll offset, so a render that replaces the body's content can
+       * put it back where the reader was.
        * @param scrollTop - offset in px.
        */
       scrolled(scrollTop) {
-        this.cache.scrollTop = scrollTop
+        this.scrollTop = scrollTop
       }
 
       /** End every read and watch this tree owns. */
@@ -1518,7 +1541,6 @@ window.__ModuleLoader__.load({
         for (const controller of this.watches.values()) controller.abort()
         this.watches.clear()
         this.listeners.clear()
-        TREE_CACHE.delete(this.tabId)
       }
     }
 
@@ -1797,10 +1819,8 @@ window.__ModuleLoader__.load({
       const tree = react.useMemo(() => {
         if (typeof cwd !== 'string' || cwd === '' || tabId === undefined) return undefined
         return new DirectoryTree({
-          tabId,
           sessionId,
           root: cwd,
-          cache: treeCacheFor(tabId),
           list: (ownerSession, path, signal) => {
             const list = listRef.current
             return typeof list === 'function'
@@ -1838,7 +1858,7 @@ window.__ModuleLoader__.load({
       react.useEffect(() => {
         const body = bodyRef.current
         if (tree === undefined || body === null || body === undefined) return
-        body.scrollTop = tree.cache.scrollTop
+        if (body.scrollTop !== tree.scrollTop) body.scrollTop = tree.scrollTop
       })
       react.useEffect(() => {
         if (tab === undefined || tab.actions === undefined || typeof tab.actions.bindCommands !== 'function') return undefined
@@ -2039,7 +2059,7 @@ window.__ModuleLoader__.load({
               && result.value !== undefined && result.value !== null) {
               setListing({
                 status: 'ready',
-                entries: Array.isArray(result.value.entries) ? result.value.entries : [],
+                entries: sanitizeEntries(result.value.entries),
                 truncated: result.value.truncated === true,
               })
               return
@@ -2137,6 +2157,11 @@ window.__ModuleLoader__.load({
         id: FILES_ID,
         kind: 'files',
         priority: 'extension',
+        // The shell keeps a visited body mounted through hiding and tab switches. The
+        // tree's expansion, selection, automatic-refresh preference and scroll offset
+        // live in the mounted component, so keeping it mounted is what makes them
+        // survive a tab switch — there is no second, process-wide copy of that state.
+        keepMounted: true,
         title: () => t('tree.title'),
         guide: [{
           id: 'workspace',
@@ -2168,6 +2193,113 @@ window.__ModuleLoader__.load({
         warn(`files actions seat: ${messageOf(error)}`)
         return null
       }
+    }
+
+    /** Base class for the render boundary: React's Component, or a stand-in for test doubles. */
+    const ReactComponent = typeof react.Component === 'function'
+      ? react.Component
+      : class Component {
+        constructor(props) {
+          this.props = props
+          this.state = {}
+        }
+
+        setState(next) {
+          this.state = Object.assign({}, this.state, typeof next === 'function' ? next(this.state) : next)
+        }
+      }
+
+    /**
+     * Copy block for a view that failed to render.
+     * @param props - copy function.
+     * @returns the fallback element tree.
+     */
+    function RenderErrorBlock(props) {
+      const t = props.t
+      return jsx.jsx('div', {
+        className: 'dshwd-root',
+        'data-workspace-download': 'render-error',
+        role: 'alert',
+        children: jsx.jsx('div', {
+          className: 'dshwd-status',
+          children: jsx.jsx('p', {
+            className: 'dshwd-statusLine dshwd-error',
+            children: t('error.renderFailed'),
+          }),
+        }),
+      })
+    }
+
+    /**
+     * Last line of defence for a rendered surface.
+     *
+     * The shipped shell has no product-level error boundary around
+     * `sidebar.right.pane.tab`, so an exception thrown while rendering a pane unmounts the
+     * whole React tree and leaves a blank page. Catching it here keeps the blast radius
+     * inside this plugin's own view: the pane shows a readable notice instead, and the rest of
+     * the product keeps rendering. React needs a class with `getDerivedStateFromError` for
+     * this; there is no hook equivalent.
+     */
+    class RenderBoundary extends ReactComponent {
+      /**
+       * @param props - children to render and the fallback element.
+       */
+      constructor(props) {
+        super(props)
+        this.state = { failed: false }
+      }
+
+      /**
+       * React's first response to a render error: switch to the fallback.
+       * @returns the next state.
+       */
+      static getDerivedStateFromError() {
+        return { failed: true }
+      }
+
+      /**
+       * Report the caught error once, without leaking a stack into the UI.
+       * @param error - the caught value.
+       */
+      componentDidCatch(error) {
+        warn(`render failed: ${messageOf(error)}`)
+      }
+
+      /**
+       * @returns the children, or the fallback once rendering has failed.
+       */
+      render() {
+        if (this.state !== undefined && this.state !== null && this.state.failed === true) {
+          return this.props.fallback
+        }
+        return this.props.children
+      }
+    }
+
+    /**
+     * The taken-over tree body, wrapped in the render boundary.
+     * @param props - the slot props.
+     * @returns the guarded tree.
+     */
+    function FilesTreeBodyGuarded(props) {
+      const t = react.useMemo(() => slotCopy(props.t), [props.t])
+      return jsx.jsx(RenderBoundary, {
+        fallback: jsx.jsx(RenderErrorBlock, { t }),
+        children: jsx.jsx(FilesTreeBody, props),
+      })
+    }
+
+    /**
+     * The download page body, wrapped in the render boundary.
+     * @param props - the slot props.
+     * @returns the guarded page.
+     */
+    function DownloadPaneGuarded(props) {
+      const t = react.useMemo(() => slotCopy(props.t), [props.t])
+      return jsx.jsx(RenderBoundary, {
+        fallback: jsx.jsx(RenderErrorBlock, { t }),
+        children: jsx.jsx(DownloadPane, props),
+      })
     }
 
     /**
@@ -2232,7 +2364,7 @@ window.__ModuleLoader__.load({
         key: TAB_ID,
         locale: NS,
         inject: () => ({ listWorkspace }),
-      }, DownloadPane, 'workspace-download: pane body')
+      }, DownloadPaneGuarded, 'workspace-download: pane body')
       registerSeat(ctx, slots, {
         name: 'sidebar.right.pane.tab.title',
         key: TAB_ID,
@@ -2265,7 +2397,7 @@ window.__ModuleLoader__.load({
         key: FILES_ID,
         locale: NS,
         inject: () => ({ listWorkspace, watchWorkspace }),
-      }, FilesTreeBody, 'workspace-download: files body')
+      }, FilesTreeBodyGuarded, 'workspace-download: files body')
       registerSeat(ctx, slots, {
         name: 'sidebar.right.pane.tab.title',
         key: FILES_ID,
@@ -2377,12 +2509,16 @@ window.__ModuleLoader__.load({
       DownloadPaneView,
       FilesTreeView,
       FilesTreeBody,
+      FilesTreeBodyGuarded,
+      DownloadPaneGuarded,
+      RenderBoundary,
+      RenderErrorBlock,
+      isListingEntry,
+      sanitizeEntries,
       DirectoryTree,
-      treeCacheFor,
       filesDefinition,
       fileAddressFor,
       sessionFileAddress,
-      orderEntries,
       injectStyles,
       CSS,
     }

@@ -35,7 +35,21 @@ export const jsxRuntime = {
  * @returns the stand-in module.
  */
 export function createReact() {
+  /** Minimal class-component base so error boundaries can be instantiated. */
+  class Component {
+    constructor(props) {
+      this.props = props
+      this.state = {}
+    }
+
+    setState(next) {
+      const patch = typeof next === 'function' ? next(this.state) : next
+      this.state = { ...this.state, ...patch }
+    }
+  }
+  Component.prototype.isReactComponent = {}
   return {
+    Component,
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: (initial) => [initial, () => {}],
     useMemo: (factory) => factory(),
@@ -80,6 +94,11 @@ export function render(element, depth = 0) {
     return render(element.props !== undefined ? element.props.children : undefined, depth + 1)
   }
   if (typeof element.type === 'function') {
+    const prototype = element.type.prototype
+    if (prototype !== undefined && prototype !== null && typeof prototype.render === 'function') {
+      // A class component (the render boundary): construct it and render its output.
+      return render(new element.type(element.props).render(), depth + 1)
+    }
     return render(element.type(element.props), depth + 1)
   }
   const props = { ...element.props }

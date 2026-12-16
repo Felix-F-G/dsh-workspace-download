@@ -206,7 +206,7 @@ test('the listing states are readable and the failure is retryable', () => {
   }))
   const alert = findByProp(failed, 'data-workspace-download', 'failed')[0]
   assert.equal(alert.props.role, 'alert')
-  assert.equal(alert.props.children[0].props.children, '目标不是目录，无法打包下载。')
+  assert.equal(alert.props.children[0].props.children, '目标不是目录。符号链接等特殊文件不能直接打包下载。')
   const retry = alert.props.children[1]
   assert.equal(retry.type, 'Button')
   assert.equal(retry.props.children, '重试')
