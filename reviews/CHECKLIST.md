@@ -369,9 +369,9 @@ react, react/jsx-runtime, react-dom, react-dom/client,
 - [x] 摸清官方对照实现（§4 全部事实已核实，含 §4.9 运行时语义、§4.10 profile 挂载）
 - [x] 建立本清单
 - [x] 基线：`node --test 'test/**/*.test.mjs'` 3/3 绿（阶段 0 客户端契约测试）
-- [ ] 等 task-1 / task-2 / task-3 完成 → 正式评审
-- [ ] 写 `reviews/REVIEW.md`
-- [ ] P0/P1 复评并记录
+- [x] 等 task-1 / task-2 / task-3 完成 → 正式评审（已完成，见 REVIEW.md）
+- [x] 写 `reviews/REVIEW.md`
+- [ ] P1-1 复评并记录
 
 ### 准备阶段已识别的「实现前风险」（已同步 lead，供 owner 预防）
 

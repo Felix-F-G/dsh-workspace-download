@@ -18,6 +18,20 @@ export QA_ARTIFACTS="$ROOT/.qa/e2e-artifacts"
 LOG="$ROOT/.qa/e2e.log"
 REPORT="$ROOT/.qa/e2e-report.md"
 mkdir -p "$ROOT/.qa"
+
+# One e2e run at a time: the suite owns port 46050 and .qa/cookies.txt, so a
+# concurrent run would fight over both and produce a misleading FAIL. Refuse instead
+# of waiting: the lock holder prints its own report when it finishes.
+E2E_LOCK="$ROOT/.qa/e2e.lock"
+# fd 9 is inherited by every child, so close it for the worker: otherwise the
+# long-lived `dsh web` server (or a `dsh headless` fixture run) would keep the lock
+# held after this script exits.
+exec 9>"$E2E_LOCK"
+if ! flock -n 9; then
+  echo "another e2e run holds $E2E_LOCK; refusing to start (port $PORT is single-owner)" >&2
+  exit 1
+fi
+
 : > "$LOG"
 
 STATUS=0
@@ -26,7 +40,7 @@ PHASE_RESULTS=()
 log() { printf '%s\n' "$*" | tee -a "$LOG"; }
 step() { printf '\n== %s ==\n' "$*" | tee -a "$LOG"; }
 
-stop_instance() { "$ROOT/scripts/qa-boot.sh" stop >>"$LOG" 2>&1 || true; }
+stop_instance() { "$ROOT/scripts/qa-boot.sh" stop 9>&- >>"$LOG" 2>&1 || true; }
 trap stop_instance EXIT
 
 fail_phase() {
@@ -41,7 +55,7 @@ pass_phase() {
 # --- phase 0: fixtures (stale instance stopped first) -------------------------
 step "phase 0/5: fixtures (scripts/qa-fixtures.mjs)"
 stop_instance
-if node "$ROOT/scripts/qa-fixtures.mjs" 2>&1 | tee -a "$LOG"; then
+if node "$ROOT/scripts/qa-fixtures.mjs" 9>&- 2>&1 | tee -a "$LOG"; then
   pass_phase "fixtures" "sessions + workspaces ready"
 else
   fail_phase "fixtures" "fixture script failed"
@@ -51,7 +65,7 @@ fi
 
 # --- phase 1: start the isolated instance -----------------------------------
 step "phase 1/5: start isolated instance (DSH_HOME=$DSH_HOME, port $PORT)"
-if "$ROOT/scripts/qa-boot.sh" start 2>&1 | tee -a "$LOG"; then
+if "$ROOT/scripts/qa-boot.sh" start 9>&- 2>&1 | tee -a "$LOG"; then
   pass_phase "boot" "instance up on $QA_BASE_URL"
 else
   fail_phase "boot" "instance failed to start"
@@ -60,7 +74,7 @@ fi
 
 # --- phase 2: exchange the launch token for the auth cookie ------------------
 step "phase 2/5: launch-token -> HttpOnly cookie"
-LAUNCH_URL=$("$ROOT/scripts/qa-boot.sh" url)
+LAUNCH_URL=$("$ROOT/scripts/qa-boot.sh" url 9>&-)
 COOKIE_CODE=$(curl -sS -c "$QA_COOKIE_JAR" -o /dev/null -w '%{http_code}' "$LAUNCH_URL")
 log "launch-token exchange: HTTP $COOKIE_CODE"
 if [ "$COOKIE_CODE" = "303" ]; then
@@ -72,7 +86,7 @@ fi
 
 # --- phase 3: download suite (cases 1-8) -----------------------------------
 step "phase 3/5: download suite (test/e2e/download.e2e.test.mjs)"
-node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 2>&1 | tee -a "$LOG"
+node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 DOWNLOAD_STATUS=${PIPESTATUS[0]}
 if [ "$DOWNLOAD_STATUS" -eq 0 ]; then
   pass_phase "download suite" "all cases green"
@@ -81,9 +95,13 @@ else
   STATUS=1
 fi
 
+# Preserve the download-phase server log: the persistence phase restarts the
+# instance, and a crash during the download suite must stay inspectable.
+cp "$ROOT/.qa/dsh.log" "$ROOT/.qa/dsh-download-phase.log" 2>/dev/null || true
+
 # --- phase 4: restart + persistence suite (case 9) ---------------------------
 step "phase 4/5: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
-node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 2>&1 | tee -a "$LOG"
+node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 PERSISTENCE_STATUS=${PIPESTATUS[0]}
 if [ "$PERSISTENCE_STATUS" -eq 0 ]; then
   pass_phase "persistence suite" "plugin reloads after restart"
@@ -96,6 +114,13 @@ fi
 step "phase 5/5: stop isolated instance"
 stop_instance
 log "instance stopped"
+
+MANY_READY=$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo false)
+if [ "$MANY_READY" = "true" ]; then
+  MANY_STATE="executed (20001-entry fixture present)"
+else
+  MANY_STATE="skipped (fixture not built; rerun with QA_E2E_MANY=1 to include it)"
+fi
 
 # Counts come from the spec reporter summary lines (ℹ pass N / ℹ fail N).
 PASS_COUNT=$(grep -Eo 'ℹ pass [0-9]+' "$LOG" | awk '{s+=$3} END {print s+0}')
@@ -115,6 +140,8 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
     "$(node -e 'process.stdout.write(require(process.argv[1]).limits.sessionId)' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')" \
     "$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')"
   printf -- '- full log: `.qa/e2e.log`; downloaded artifacts: `.qa/e2e-artifacts/`\n'
+  printf -- '- single-owner lock: `.qa/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n'
+  printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
   printf -- '- totals: pass=%s fail=%s skipped=%s cases=%s\n\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf '| phase | result | detail |\n|---|---|---|\n'
   for row in "${PHASE_RESULTS[@]}"; do printf '%s\n' "$row"; done

@@ -12,11 +12,12 @@
 import assert from 'node:assert/strict'
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { test } from 'node:test'
+import { test as nodeTest } from 'node:test'
 
 import {
   ARTIFACTS,
   BASE_URL,
+  ROOT,
   LIMITS,
   downloadUrl,
   extractZip,
@@ -31,14 +32,28 @@ import {
   bootGraph,
 } from './lib/harness.mjs'
 
-const fx = fixtures()
+// `node --test 'test/**'` pulls this file in without a running instance. Skip the
+// whole suite there instead of failing: the suite needs `scripts/qa-e2e.sh` (or a
+// manual `qa-boot.sh start`) to provide the instance and the cookie jar.
+const INSTANCE_ENV = 'QA_BASE_URL'
+const skipReason = process.env[INSTANCE_ENV]
+  ? false
+  : 'e2e needs a running isolated instance: run ./scripts/qa-e2e.sh (sets QA_BASE_URL)'
+
+const INSTANCE = Boolean(process.env[INSTANCE_ENV])
+const fx = INSTANCE ? fixtures() : { root: ROOT, workspace: {}, main: {}, limits: {}, files: {}, symlinksInTree: 0, limitsFixture: {} }
 const MAIN = fx.main.sessionId
 const LIMITS_SESSION = fx.limits.sessionId
 const WORKSPACE = fx.workspace.main
 const LIMITS_WORKSPACE = fx.workspace.limits
 const FILES = fx.files
 
-mkdirSync(ARTIFACTS, { recursive: true })
+// Every case is skipped (not failed) when no instance is configured.
+const test = (name, fn) => nodeTest(name, skipReason ? { skip: skipReason } : {}, fn)
+const testWithOptions = (name, options, fn) =>
+  nodeTest(name, skipReason ? { skip: skipReason } : options, fn)
+
+if (INSTANCE) mkdirSync(ARTIFACTS, { recursive: true })
 
 /** A curl command that reproduces one case by hand. */
 function repro(params, { cookies = true, method = 'GET', headers = {} } = {}) {
@@ -291,7 +306,7 @@ test('[5] a file over MAX_FILE_BYTES answers 413 too-large', async () => {
   console.log(`[evidence] 413 sparse file: body=${JSON.stringify(body)}`)
 })
 
-test('[5b] a directory over MAX_ENTRIES answers 413 too-large', { skip: fx.limitsFixture.manyReady ? false : 'MAX_ENTRIES fixture not built (opt-in: QA_E2E_MANY=1 ./scripts/qa-e2e.sh; this FS needs minutes for 20001 files)' }, async () => {
+testWithOptions('[5b] a directory over MAX_ENTRIES answers 413 too-large', { skip: !skipReason && !fx.limitsFixture.manyReady ? 'MAX_ENTRIES fixture not built (opt-in: QA_E2E_MANY=1 ./scripts/qa-e2e.sh; one-time multi-minute build on this FS)' : false }, async () => {
   const params = { sessionId: LIMITS_SESSION, path: path.join(LIMITS_WORKSPACE, 'many'), kind: 'zip' }
   const body = assertError(await request(downloadUrl(params)), 413, 'too-large', params)
   assert.ok('limit' in body, `413 body must carry "limit": ${JSON.stringify(body)}`)

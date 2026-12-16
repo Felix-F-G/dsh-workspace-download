@@ -42,7 +42,7 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 若 live 或 stored 命中 → root = 命中的 cwd，sessionsVerified = true
 若两者都可用但都查不到   → 404 session-not-found
 若两者都不可用（未挂载） → root = ctx.get('sandboxPolicy')?.workspaceRoot，sessionsVerified = false
-若 workspaceRoot 也没有   → 503 read-failed
+若 workspaceRoot 也没有   → 404 session-not-found（与 2.6 一致；2.6 无 503 码）
 ```
 
 降级模式（`sessionsVerified = false`）只影响**目录围栏的根**，不授予额外权限：root 与调用者身份无关，任何已认证 owner 本来就能读工作区根下的目录。

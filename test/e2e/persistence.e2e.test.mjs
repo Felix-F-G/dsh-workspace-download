@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { test } from 'node:test'
+import { test as nodeTest } from 'node:test'
 
 import {
   BASE_URL,
@@ -25,7 +25,16 @@ import {
   sha256,
 } from './lib/harness.mjs'
 
-const fx = fixtures()
+// `node --test 'test/**'` pulls this file in without a running instance: skip.
+const skipReason = process.env.QA_BASE_URL
+  ? false
+  : 'e2e needs a running isolated instance: run ./scripts/qa-e2e.sh (sets QA_BASE_URL)'
+
+const fx = process.env.QA_BASE_URL
+  ? fixtures()
+  : { root: ROOT, workspace: {}, main: {}, limits: {}, files: {}, symlinksInTree: 0, limitsFixture: {} }
+const test = (name, fn) => nodeTest(name, skipReason ? { skip: skipReason } : {}, fn)
+
 const MAIN = fx.main.sessionId
 const FILES = fx.files
 
