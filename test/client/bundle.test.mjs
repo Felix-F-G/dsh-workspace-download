@@ -98,8 +98,14 @@ test('applying the plugin takes the file tree over from the shipped type', () =>
   // The extension band shadows the shipped builtin and hands it back on unregister.
   assert.equal(definition.priority, 'extension')
   assert.equal(definition.title(), '文件')
-  // The shipped guide entry already opens `files`, so the takeover adds none.
-  assert.equal(definition.guide, undefined)
+  // The registry lists only the in-force type's guide entries, so shadowing the
+  // shipped type would drop its "workspace" entry unless we restate it.
+  assert.equal(definition.guide.length, 1)
+  const [entry] = definition.guide
+  assert.equal(entry.id, 'workspace')
+  assert.equal(entry.commandId, 'workspace.files')
+  assert.equal(entry.order, 10)
+  assert.equal(entry.title(), '工作区文件')
   assert.equal(definition.patterns, undefined)
 
   const body = registrations.slots

@@ -81,8 +81,10 @@ test('the takeover definition names the shipped kind with the extension band', (
   assert.equal(definition.priority, 'extension')
   assert.equal(definition.id, 'dsh-workspace-download/files')
   assert.equal(definition.title(), '文件')
-  // The shipped guide entry already opens `files`; no second entry is contributed.
-  assert.equal(definition.guide, undefined)
+  // Restated because the registry only lists the in-force type's guide entries.
+  assert.equal(definition.guide.length, 1)
+  assert.equal(definition.guide[0].id, 'workspace')
+  assert.equal(definition.guide[0].commandId, 'workspace.files')
   assert.equal(definition.patterns, undefined)
 })
 

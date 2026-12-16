@@ -82,6 +82,8 @@ window.__ModuleLoader__.load({
       'action.refresh': '重新读取',
       'action.retry': '重试',
       'tree.title': '文件',
+      'tree.guideTitle': '工作区文件',
+      'tree.guideDescription': '浏览工作区文件，逐行下载文件或文件夹',
       'tree.downloadSelected': '下载选中文件夹（ZIP）',
       'tree.downloadWorkspace': '下载工作区（ZIP）',
       'tree.selectFolder': '选择文件夹 {name}',
@@ -132,6 +134,8 @@ window.__ModuleLoader__.load({
       'action.refresh': 'Reload',
       'action.retry': 'Retry',
       'tree.title': 'Files',
+      'tree.guideTitle': 'Workspace files',
+      'tree.guideDescription': 'Browse workspace files and download a file or folder per row',
       'tree.downloadSelected': 'Download the selected folder (ZIP)',
       'tree.downloadWorkspace': 'Download the workspace (ZIP)',
       'tree.selectFolder': 'Select folder {name}',
@@ -2122,8 +2126,14 @@ window.__ModuleLoader__.load({
     /**
      * The taken-over file tree's static definition. It names the shipped `files` kind
      * with the highest band, so the registry resolves that kind to this implementation
-     * and restores the shipped one when this registration ends. The shipped guide entry
-     * keeps opening `files`, so no second guide entry is contributed.
+     * and restores the shipped one when this registration ends.
+     *
+     * The guide entry is restated here on purpose: the registry lists only the guide
+     * entries of the type in force, so shadowing the shipped type would otherwise drop
+     * the shipped "workspace" entry from the guide page and its `workspace.files`
+     * shortcut (verified against the registry: `guide()` returns the in-force type's
+     * entries only). The id, order, command id and glyph therefore match the shipped
+     * entry exactly.
      * @param t - copy function.
      * @returns the registry definition to register.
      */
@@ -2133,6 +2143,14 @@ window.__ModuleLoader__.load({
         kind: 'files',
         priority: 'extension',
         title: () => t('tree.title'),
+        guide: [{
+          id: 'workspace',
+          commandId: 'workspace.files',
+          order: 10,
+          title: () => t('tree.guideTitle'),
+          description: () => t('tree.guideDescription'),
+          icon: primitives.GuideArtworkFiles,
+        }],
       }
     }
 
@@ -2205,9 +2223,11 @@ window.__ModuleLoader__.load({
      * @param t - registration-time copy.
      */
     function registerFilesTree(ctx, tabs, slots, t) {
-      hold(ctx, () => tabs.register(filesDefinition(t)), 'workspace-download: files type')
       const listWorkspace = createListWorkspace(ctx)
       const watchWorkspace = createWatchWorkspace(ctx)
+      // Seats first, the type last: taking the kind over before its body exists would
+      // shadow the shipped tree with a pane that cannot render (the kit shows its
+      // "unavailable tab" fallback instead of falling back to the shipped type).
       registerSeat(ctx, slots, {
         name: 'sidebar.right.pane.tab',
         key: FILES_ID,
@@ -2220,6 +2240,7 @@ window.__ModuleLoader__.load({
         key: FILES_ID,
         locale: NS,
       }, FilesTitle, 'workspace-download: files title')
+      hold(ctx, () => tabs.register(filesDefinition(t)), 'workspace-download: files type')
     }
 
     /**
