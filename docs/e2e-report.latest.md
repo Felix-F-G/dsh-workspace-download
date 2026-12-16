@@ -1,6 +1,6 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-16T11:16:29Z
+- generated: 2026-12-16T11:46:53Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
@@ -25,8 +25,8 @@
 
 | gate | result | output |
 |---|---|---|
-| host units (node --test test/host) | PASS | ℹ tests 66 ℹ pass 66 ℹ fail 0 ℹ skipped 0 |
-| client units (node --test test/client) | PASS | ℹ tests 63 ℹ pass 63 ℹ fail 0 ℹ skipped 0 |
+| host units (node --test test/host) | PASS | ℹ tests 72 ℹ pass 72 ℹ fail 0 ℹ skipped 0 |
+| client units (node --test test/client) | PASS | ℹ tests 72 ℹ pass 72 ℹ fail 0 ℹ skipped 0 |
 | real-runtime boot smoke (test/client/boot-smoke.mjs) | PASS | ALL ACTIVATED |
 - 完整 preflight 输出：`/tmp/dsh-wd-qa/preflight/`（host.out / client.out / boot-smoke.out）。
 
@@ -66,12 +66,12 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
 [evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=864, bytes=1353275, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=929, bytes=1531779, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=4199481ba2e9","rev":"4199481ba2e9"}
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b","rev":"6d7988bf3c1b"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=4199481ba2e9 200, 102132 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b 200, 107572 bytes, files-kind marker present
 [evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
 ```
 

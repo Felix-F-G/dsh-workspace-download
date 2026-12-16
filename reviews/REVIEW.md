@@ -1002,9 +1002,9 @@ FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "si
 
 ## 十一、增量评审：P2-2/3/4/5 修复与灰度开放 takeover
 
-> 评审对象：`eb4b595`（client-dev 的 P2-2/3/4/5 修复）。
-> 方式：只读复核 + 独立探针（不复用 owner 结论）+ 门禁负向自检。
-> 结论：**可以灰度开放 takeover**（条件与步骤见 §11.6）。
+> 评审对象：`eb4b595`（client-dev 的 P2-2/3/4/5 修复）+ `3bff7be`（`filesTree` 开关可达性调研）。
+> 方式：只读复核 + 独立探针（不复用 owner 结论）+ 门禁负向自检 + 隔离实例实测。
+> 结论：**代码侧可以灰度开放 takeover；但灰度前必须先把 `filesTree` 开关真正接到客户端**（§11.7 前置 0 / §11.7.1）。
 
 ### 11.1 结论
 
@@ -1016,9 +1016,10 @@ FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "si
 | P2-5 符号链接文案 | ✅ 已改，中英双语 |
 | 门禁负向自检 | ✅ 两条都独立复现为红色 |
 | P2-H2（§10 遗留） | ✅ 已顺手修掉 |
-| **是否放行灰度** | **放行**，但按 §11.6 的步骤与检查清单来 |
+| `filesTree` 开关可达性 | ⚠️ **当前是空操作**（已独立复核：boot 图无 config、`apply(ctx,config)` 只对动态加载有效、`settings/describe` 无我们）→ 修复 b' 落地并复验前**不能开始灰度**（§11.7 / §11.7.1） |
+| **是否放行灰度** | **放行（有前置）**：先完成 `filesTree` 可达性修复并过 §11.7.1 的 8 条复验，再按 §11.7 步骤走 |
 
-**没有新的 P0/P1。** 唯一需要你注意的是一条**评审事实更正**（§11.3）：我此前说「shell 没有产品级 error boundary」是错的。
+**没有新的 P0/P1。** 两件需要你注意的事：①一条**评审事实更正**（§11.3）：我此前说「shell 没有产品级 error boundary」是错的；②`filesTree` 开关**到不了客户端**（lead 已同步、我已独立复核），灰度前必须先修好并复验——**否则灰度是空转，且会误判成「takeover 没效果」**。
 
 ### 11.2 P2-2：keepMounted 的真实语义（读源码，不是读注释）
 
@@ -1135,8 +1136,38 @@ after dispose: all streams aborted = true
 
 **放行结论：可以灰度。** 建议按下面的步骤，**不要**直接写进默认 patch。
 
+> ⚠️ **2026-12-16 追加更正：`filesTree` 开关目前到不了客户端，下面的「改一行」在修复落地前是空操作。**
+> 依据 `reviews/TREE-CONFIG-SPIKE.md`（client-dev 调研），我独立复核了三条事实：
+> 1. **boot 图不带 config**：`dsh-client-modules/lib/index.js:402-410` 的 `graphRow()` 只写
+>    `id/url/rev/inject?/immediately?/external?`；我在隔离实例实测页面 `__DSH_BOOT__` 的
+>    **71 条 entry、0 条带 `config`**，我们那条只有 `id/url/rev`。
+> 2. **客户端 `apply(ctx, config)` 拿不到**：`dsh-cordis-client-runner/lib/client.js:627` 的
+>    `apply(ctx, config)` 只对**动态加载**的包有意义，而动态加载走 `loader.create({ name })`（`:564`）
+>    也不传 config；boot 图插件走的是模块系统，不经过这条。
+> 3. **官方 settings 路也不通**：`dsh-settings/lib/index.js:122` 的 `volatileForm(schema)` 要求
+>    **至少一个 `.volatile()` 字段**，我们宿主没有 `Config` schema → 实测 `/api/settings/describe`
+>    的 21 个命名空间里**没有 `workspace-download`**（`ui-theme` 在），`ctx.configForms.get` 只会
+>    得到 `unavailable`。
+>
+> → **修复方案（b'，待实现）**：宿主 `apply(ctx, config)` 读到值后用 `webserver/index-inject`
+> 注入 `globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = { filesTree: ... }`（`ui-theme` 同机制），
+> 客户端 `apply` 同步读取。**在修复提交并复验之前，灰度步骤 3 的「改一行」不会生效——照做只会误判成
+> 「开了没效果」。** 修复后我会按 §11.7.1 复验。
+
 #### 灰度步骤（由 lead 在真实 profile 执行）
 
+0. **前置条件（新增，缺一不可）：确认 `filesTree` 开关真正到达客户端**
+   - 开启后，页面里 `__DSH_WORKSPACE_DOWNLOAD_STATE__`（客户端只读标记）必须是 `{ filesTree: 'takeover', takeover: true }`；
+     或最简单地，**看右侧栏文件树是不是变成了我们的样式**（PathLabel + 刷新/自动刷新/下载按钮）。
+   - 如果「改了 patch、刷新后文件树还是官方的」→ 不是灰度失败，而是**开关没到达客户端**（b' 未实现/未生效）——
+     先查 `TREE-CONFIG-SPIKE.md` 与宿主注入，**不要**误判为「takeover 有问题」。
+   - 命令行取证（无需浏览器，页面 HTML 里就能看）：
+     ```sh
+     curl -s -b <cookie> "$BASE/" -o /tmp/page.html
+     grep -o '__DSH_WORKSPACE_DOWNLOAD__[^<]*' /tmp/page.html   # 修复后：应出现 {"filesTree":"takeover"}
+     grep -o '__DSH_WORKSPACE_DOWNLOAD_STATE__[^<]*' /tmp/page.html   # 客户端标记（若注入在 boot 后则看 bundle/浏览器）
+     ```
+     （修复落地前这两条都 grep 不到——那正是「开关没生效」的信号，**不要**据此判 takeover 故障。）
 1. **前置（缺一不可）**
    - `node --test 'test/client/**/*.test.mjs'` → 63/63；
    - `node test/client/boot-smoke.mjs` → `RESULT: ALL ACTIVATED`；
@@ -1154,6 +1185,7 @@ after dispose: all streams aborted = true
 4. **开启后立刻抓的证据**（按顺序，任一条不对就停）
    | # | 抓什么 | 期望 |
    |---|---|---|
+   | 0 | **开关是否到达客户端**：`__DSH_WORKSPACE_DOWNLOAD_STATE__.filesTree`（或文件树是否变成我们的样式） | **`takeover`**；若仍是 `safe`/官方树 → 开关没生效（见前置 0），**先别往下判** |
    | 1 | 页面能否加载（不是 `Failed to load plugins`） | 能 |
    | 2 | `~/.dsh/logs/` 或启动日志 grep `did not activate` / `workspace-download` 的 error 行 | **0 命中** |
    | 3 | 右侧栏文件树是否显示（点 guide 页「工作区文件」） | 显示我们树的样式（PathLabel + 刷新/自动刷新/下载） |
@@ -1168,6 +1200,9 @@ after dispose: all streams aborted = true
 #### 失败时怎么回退（**不依赖 GUI**）
 
 > 关键：`Failed to load plugins` 发生时**页面什么都点不了**，所以回滚必须是**命令行**的。
+
+> 注：在 b' 修复落地前，`filesTree` 开关是空操作 → **「回滚」不需要做任何事**（官方树本来就没被替换）。
+> 修复落地后，回滚按下面走。
 
 ```bash
 # 1) 最快：把它改回 safe（或删掉 config 行）
@@ -1201,6 +1236,27 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 
 - 不要同时切换其它 profile 配置或升级插件版本——一次只改一个变量，否则回滚时无法归因；
 - 不要把灰度结论直接写进默认 patch / `docs/configuration.md` 的推荐值（保持默认 `safe`），等观察窗口过后再定。
+
+### 11.7.1 `filesTree` 开关可达性 —— 复验计划（待 client-dev 实现 b' 后执行）
+
+> 这是灰度能否开始的**硬前提**。开关到不了客户端 → 灰度是空转，且会误判成「takeover 没效果」。
+
+**复验清单（实现提交后我来跑）**：
+
+| # | 检查 | 期望 |
+|---|---|---|
+| 1 | **宿主读 config**：`lib/index.js` 的 `apply(ctx, config)` 读 `config.filesTree`，非法值静默回退 `safe` | 代码 + 单测 |
+| 2 | **注入行**：开启 takeover 后页面 HTML 出现 `globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"takeover"}`（safe 时也注入 `{"filesTree":"safe"}` 便于断言） | curl 页面 HTML grep |
+| 3 | **注入早于客户端 bundle**：注入是 `kind:'global'`（head 经典内联脚本），早于 deferred 的 shell module | 页面 HTML 顺序 |
+| 4 | **客户端读标记**：`filesTreeMode` 优先读 `globalThis.__DSH_WORKSPACE_DOWNLOAD__`，仍兼容 `apply(ctx, config)`（单测/动态路径） | 单测 |
+| 5 | **客户端标记**：`__DSH_WORKSPACE_DOWNLOAD_STATE__ = { filesTree, takeover }` 可被 e2e/浏览器断言 | 页面/浏览器 |
+| 6 | **boot-smoke**：takeover 标记下 in-force files 定义是我们的且 `keepMounted`；两种顺序 × 两种模式仍 ALL ACTIVATED | `node test/client/boot-smoke.mjs` |
+| 7 | **e2e**：不配 config → 页面无 takeover 标记 / 客户端状态 safe；配 `filesTree: takeover` → 页面含注入脚本、客户端注册 files 类型 | `./scripts/qa-e2e.sh` |
+| 8 | **回归**：safe 默认下页面 HTML 与今天一致（注入 safe 值也无害） | 对比 |
+
+**判据**：以上 8 条全过 → 灰度的前置条件成立，按 §11.7 步骤走；任一不过 → 不开灰度。
+
+**不引入的新风险**（实现时注意）：`kind:'global'` 行是 JSON 值赋值，不拼 script 文本 → 无 `</script>` 转义问题；值是固定枚举（`safe`/`takeover`），不含路径/密钥；监听器在 try/catch 内注册，`webserver` 不存在时只是不 emit，不抛错。
 
 ### 11.8 本轮剩余 P2（均不阻断灰度，建议排期）
 
