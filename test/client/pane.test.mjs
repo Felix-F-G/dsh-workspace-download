@@ -51,6 +51,25 @@ test('the breadcrumb walks from the workspace root to the current directory', ()
   ])
 })
 
+test('a sibling named with the root as a prefix is not a descendant', () => {
+  const { seam } = loadPlugin()
+  // `/a/bc` is a sibling of `/a/b`, not a child of it.
+  assert.deepEqual(seam.breadcrumb('/a/b', '/a/bc'), [{ label: 'b', path: '/a/b' }])
+  assert.deepEqual(seam.breadcrumb('/a/b', '/a/bc/d'), [{ label: 'b', path: '/a/b' }])
+  // A trailing separator on the root does not break the walk.
+  assert.deepEqual(seam.breadcrumb('/a/b/', '/a/b/c'), [
+    { label: 'b', path: '/a/b/' },
+    { label: 'c', path: '/a/b/c' },
+  ])
+  // The filesystem root still walks down.
+  assert.deepEqual(seam.breadcrumb('/', '/a/b').map((crumb) => crumb.path), ['/', '/a', '/a/b'])
+  // Windows roots are accepted, and the child path is joined with `/`.
+  assert.deepEqual(seam.breadcrumb('C:\\work', 'C:\\work\\a').map((crumb) => crumb.path), [
+    'C:\\work',
+    'C:\\work/a',
+  ])
+})
+
 test('the page lists directories first, each with a ZIP control', () => {
   const { seam, t } = loadPlugin()
   const navigations = []

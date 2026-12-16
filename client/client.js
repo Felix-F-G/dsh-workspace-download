@@ -21,6 +21,12 @@
  * `sidebarRightTabs`, `remote`) are probed through `ctx.get`, never declared in
  * the exported `inject` list: the two action buttons must keep working when the
  * workspace files service is missing (SPEC 4.4).
+ *
+ * The module also exports `__test`, which is NOT part of the plugin contract. The
+ * shell reads only `name`, `inject` and `apply` (plus `Config` when a plugin
+ * declares one), so nothing in the product observes that export: it exists solely for
+ * the fake-loader contract tests under `test/client/`, which drive the pure helpers
+ * and views directly instead of re-evaluating the bundle.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-workspace-download',
@@ -341,6 +347,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether one path is the root itself or a descendant of it. Compared by path
+     * segments, not by string prefix: `/a/b` does not contain `/a/bc`.
+     * @param root - absolute workspace root, separators normalized by the caller.
+     * @param path - absolute candidate path.
+     * @returns true for the root itself and its descendants.
+     */
+    function isWithin(root, path) {
+      if (typeof root !== 'string' || typeof path !== 'string') return false
+      if (path === root) return true
+      const trimmed = root.replace(/[/\\]+$/, '')
+      if (trimmed === '') return path.startsWith('/') || path.startsWith('\\')
+      return path.startsWith(`${trimmed}/`) || path.startsWith(`${trimmed}\\`)
+    }
+
+    /**
      * Breadcrumb trail from the workspace root to the current directory.
      * @param root - absolute workspace root.
      * @param current - absolute current directory.
@@ -348,12 +369,14 @@ window.__ModuleLoader__.load({
      */
     function breadcrumb(root, current) {
       if (typeof root !== 'string' || root === '') return []
+      const base = root.replace(/[/\\]+$/, '') || root
       const crumbs = [{ label: basename(root), path: root }]
-      if (typeof current !== 'string' || current === '' || current === root) return crumbs
-      if (!current.startsWith(root)) return crumbs
-      const relative = current.slice(root.length).replace(/^[/\\]+/, '')
+      if (typeof current !== 'string' || current === '') return crumbs
+      if (current === root || current === base) return crumbs
+      if (!isWithin(base, current)) return crumbs
+      const relative = current.slice(base.length).replace(/^[/\\]+/, '')
       if (relative === '') return crumbs
-      let accumulated = root
+      let accumulated = base
       for (const part of relative.split(/[/\\]+/)) {
         if (part === '') continue
         accumulated = joinPath(accumulated, part)
@@ -1257,8 +1280,10 @@ window.__ModuleLoader__.load({
     exports.inject = inject
     exports.apply = apply
     /**
-     * Test seam: internals the fake-loader contract tests drive directly. The
-     * shell ignores exports it does not know, and nothing here runs at load time.
+     * Non-contract test seam: pure helpers and views the fake-loader tests under
+     * `test/client/` drive directly. The shell reads only `name`, `inject` and
+     * `apply`, so this export is not part of the plugin's public surface, and no
+     * runtime path depends on it.
      */
     exports.__test = {
       NS,
