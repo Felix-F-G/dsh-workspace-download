@@ -3,9 +3,24 @@
 主仓库推 **Gitee**；GitHub 因本 Pod 网络受限（代理拦截 github.com:443，实测 `git ls-remote` 502），
 需要在你本地网络推或走 Gitee 的仓库镜像。
 
-## 一、Gitee（主仓库）
+## 一、Gitee（主仓库，已建好）
 
-### 准备
+- 仓库：`https://gitee.com/felix-f-g/dsh-file-download`（**私有**）
+- 本地已配远程 `gitee`（不含凭据），分支 `master` → 远端 `main`
+- 首次推送已完成（27 提交 / 50 文件）
+
+### 日常推送（令牌用完即可删）
+
+令牌不落盘，每次推送临时传入：
+
+```sh
+GITEE_REPO="https://felix-f-g:<令牌>@gitee.com/felix-f-g/dsh-file-download.git" \
+  ./scripts/push.sh gitee
+```
+
+推完检查：`grep -c '<令牌>' .git/config` 应为 `0`（脚本会重置 remote，但 `push -u` 可能写入带令牌的 upstream，需要时手动 `git config --unset branch.master.remote`）。
+
+### 首次建仓的做法（留档）
 
 仓库已是干净的可推送状态：
 
