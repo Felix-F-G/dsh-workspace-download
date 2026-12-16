@@ -516,3 +516,129 @@ test('the handler does not read file content for HEAD', async () => {
   assert.equal(reads, 0)
   assert.equal(workspace.length > 0, true)
 })
+
+test('a backslash file name stays one archive entry instead of becoming a directory', async () => {
+  // Linux allows a literal backslash in a file name. Rewriting it to `/` would
+  // silently turn one file into a nested path (the P1-1 defect), so the route
+  // substitutes it and the archive must contain exactly one entry.
+  const base = await mkdtemp(join(tmpdir(), 'backslash-'))
+  const workspace = join(base, 'ws')
+  await mkdir(workspace, { recursive: true })
+  await writeFile(join(workspace, 'a\\b.txt'), 'one file\n')
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  const response = await handler(requestFor({ sessionId: 's', path: workspace }))
+  assert.equal(response.status, 200)
+  const bytes = await bodyOf(response)
+  const archive = parseZip(bytes)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['a_b.txt'],
+    'one file maps to one entry; a backslash never becomes a separator',
+  )
+  assert.equal(archive.entries[0].content.toString('utf8'), 'one file\n')
+  assert.equal(archive.endOffset + 22, bytes.length, 'the archive ends with a complete EOCD record')
+})
+
+test('a backslash traversal name is sanitized at scan time, never truncated mid-body', async () => {
+  // `x\..\evil.txt` used to normalize into a `..` segment and throw only after the
+  // 200 status and a partial body had been written.
+  const base = await mkdtemp(join(tmpdir(), 'traversal-'))
+  const workspace = join(base, 'ws')
+  await mkdir(workspace, { recursive: true })
+  await writeFile(join(workspace, 'x\\..\\evil.txt'), 'traversed\n')
+  await writeFile(join(workspace, 'plain.txt'), 'plain\n')
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  const response = await handler(requestFor({ sessionId: 's', path: workspace }))
+  assert.equal(response.status, 200)
+  const bytes = await bodyOf(response)
+  const archive = parseZip(bytes)
+  assert.deepEqual(archive.entries.map((entry) => entry.name), ['plain.txt', 'x_.._evil.txt'])
+  assert.equal(archive.entries.some((entry) => entry.name.split('/').includes('..')), false)
+  assert.equal(archive.endOffset + 22, bytes.length)
+  assert.equal(archive.entries[1].content.toString('utf8'), 'traversed\n')
+})
+
+test('an entry name above the 16-bit limit is refused before the response body', async () => {
+  // A real UTF-8 name this long needs a 65536-byte file name, which most
+  // filesystems refuse; the route-level guarantee is what matters, so the virtual
+  // backend supplies the name and the response must not be a 200 + no EOCD.
+  const overlong = '中'.repeat(Math.floor(0xffff / 3) + 1)
+  assert.ok(overlong.length < 0xffff, 'the code-unit count alone would fit')
+  const fs = virtualFs({
+    type: 'directory',
+    children: {
+      [overlong]: { type: 'file', size: 4, content: 'data' },
+      'ok.txt': { type: 'file', size: 2, content: 'ok' },
+    },
+  })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const handler = createDownloadHandler(ctx)
+  const head = await handler(requestFor({ sessionId: 's', path: '/virtual' }, 'HEAD'))
+  const response = await handler(requestFor({ sessionId: 's', path: '/virtual' }))
+  // The scan rejects the name before a response exists: a clean JSON refusal, never
+  // a 200 whose body is a truncated archive.
+  assert.equal(response.status, 500)
+  const body = await errorBodyOf(response)
+  assert.equal(body.error, 'read-failed')
+  assert.equal(head.status, 500)
+  assert.equal(head.body, null)
+})
+
+test('two entries sanitizing to one archive name are refused before the body', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'collision-'))
+  const workspace = join(base, 'ws')
+  await mkdir(workspace, { recursive: true })
+  await writeFile(join(workspace, 'a\\b.txt'), 'backslash\n')
+  await writeFile(join(workspace, 'a_b.txt'), 'underscore\n')
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  const response = await handler(requestFor({ sessionId: 's', path: workspace }))
+  assert.equal(response.status, 500)
+  const body = await errorBodyOf(response)
+  assert.equal(body.error, 'read-failed')
+  assert.match(body.message, /same archive name/u)
+})
+
+test('a file whose size the backend cannot report is refused fail-closed', async () => {
+  // FsInfo.size is optional; without it the route cannot prove the cap, so it must
+  // refuse instead of reading to EOF unbounded (SPEC.md §2.5, P2-3).
+  const workspace = await mkdtemp(join(tmpdir(), 'nosize-'))
+  await writeFile(join(workspace, 'a.txt'), 'alpha\n')
+  const localFs = createLocalFs({ cwd: workspace })
+  const fs = {
+    ...localFs,
+    async stat(target) {
+      const info = await localFs.stat(target)
+      return info === undefined ? undefined : { version: info.version, type: info.type }
+    },
+  }
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  const response = await handler(requestFor({ sessionId: 's', path: 'a.txt' }))
+  assert.equal(response.status, 413)
+  const body = await errorBodyOf(response)
+  assert.equal(body.error, 'too-large')
+  assert.equal(body.limit, MAX_FILE_BYTES)
+})

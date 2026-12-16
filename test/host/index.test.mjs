@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { apply, DOWNLOAD_PATH, inject, name } from '../../lib/index.js'
+import { serviceOf } from '../../lib/services.js'
 import { createFakeContext, createLocalFs } from './support/local-fs.mjs'
 
 /**
@@ -118,18 +119,48 @@ test('a missing fetch registry only warns', () => {
   assert.match(warnings[0], /fetch registry is unavailable/u)
 })
 
-test('a missing filesystem service only warns and registers nothing', () => {
-  const { ctx, warnings, registrations } = fakeHost()
+test('apply registers even without a filesystem service', async () => {
+  // Registration is decoupled from activation order: a deployment that mounts `fs`
+  // after this plugin still gets a working route, and a request without `fs`
+  // answers a clean 500 instead of a missing route.
+  const { ctx, registrations, warnings } = fakeHost()
   assert.doesNotThrow(() => apply(ctx))
-  assert.equal(registrations.length, 0)
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /filesystem service is unavailable/u)
+  assert.equal(registrations.length, 1)
+  assert.equal(warnings.length, 0)
+  const handler = registrations[0].fetch
+  const url = new URL(`http://127.0.0.1${DOWNLOAD_PATH}`)
+  url.searchParams.set('sessionId', 'session-1')
+  url.searchParams.set('path', 'a.txt')
+  const response = await handler(new Request(url))
+  assert.equal(response.status, 500)
+  assert.equal((await response.json()).error, 'read-failed')
 })
 
 test('apply never throws without any context at all', () => {
   assert.doesNotThrow(() => apply(undefined))
   assert.doesNotThrow(() => apply({}))
   assert.doesNotThrow(() => apply({ logger: { warn: () => { throw new Error('logger exploded') } } }))
+})
+
+test('serviceOf returns undefined for a context without get', () => {
+  // Cordis always exposes `get`, so the guard only protects against a broken or
+  // partial context; it must degrade instead of throwing.
+  assert.equal(serviceOf(undefined, 'fs'), undefined)
+  assert.equal(serviceOf(null, 'fs'), undefined)
+  assert.equal(serviceOf({}, 'fs'), undefined)
+  assert.equal(serviceOf({ get: () => undefined }, 'fs'), undefined)
+  assert.equal(serviceOf({ get: () => ({ name: 'fs' }) }, 'fs').name, 'fs')
+  assert.equal(
+    serviceOf(
+      {
+        get: () => {
+          throw new Error('service lookup exploded')
+        },
+      },
+      'fs',
+    ),
+    undefined,
+  )
 })
 
 test('a throwing logger does not break startup', () => {

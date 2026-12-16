@@ -24,6 +24,7 @@ import {
   dosDateTime,
   normalizeEntryName,
   zipChunks,
+  MAX_ARCHIVE_NAME_BYTES,
   MAX_ZIP_ENTRIES,
   ZIP_FLAG_DATA_DESCRIPTOR,
   ZIP_LOCAL_FILE_SIGNATURE,
@@ -175,14 +176,38 @@ test('entries are written in the order supplied, and the comparator is locale in
   assert.deepEqual([...names].sort(compareEntryNames), ['A', 'B', 'a', 'aa', 'b', 'ä', '中'])
 })
 
-test('normalizeEntryName enforces POSIX relative names', () => {
-  assert.equal(normalizeEntryName('a\\b\\c.txt', false), 'a/b/c.txt')
+test('normalizeEntryName keeps one file as one entry and sanitizes its name', () => {
+  // A backslash is a character inside a ZIP path segment, not a separator: it is
+  // replaced, so `a\b.txt` stays ONE entry named `a_b.txt` instead of silently
+  // becoming the nested file `a/b.txt`.
+  assert.equal(normalizeEntryName('a\\b.txt', false), 'a_b.txt')
+  assert.equal(normalizeEntryName('a\\b\\c.txt', false), 'a_b_c.txt')
+  assert.equal(normalizeEntryName('x\\..\\evil.txt', false), 'x_.._evil.txt')
+  assert.equal(normalizeEntryName('tab\there.txt', false), 'tab_here.txt')
+  assert.equal(normalizeEntryName('a/b.txt', false), 'a/b.txt', 'a real POSIX separator still nests')
   assert.equal(normalizeEntryName('/leading/slash.txt', false), 'leading/slash.txt')
   assert.equal(normalizeEntryName('dir', true), 'dir/')
   assert.equal(normalizeEntryName('dir/', true), 'dir/')
-  assert.throws(() => normalizeEntryName('../escape.txt', false), /must stay relative/u)
-  assert.throws(() => normalizeEntryName('a/../../b', false), /must stay relative/u)
+  // A segment that sanitizes to nothing representable is refused, not guessed.
+  assert.throws(() => normalizeEntryName('..', false), /cannot be represented/u)
+  assert.throws(() => normalizeEntryName('a/../b', false), /cannot be represented/u)
   assert.throws(() => normalizeEntryName('', false), /must not be empty/u)
+})
+
+test('normalizeEntryName refuses a name above the 16-bit length field', () => {
+  // 65535 is the field limit; four-byte UTF-8 characters push the byte count over
+  // it while the code-unit count stays lower, which is exactly the truncation bug.
+  // 65533 ASCII characters plus one 3-byte character is exactly 65536 bytes: one
+  // byte over the field, while the code-unit count still fits.
+  const under = 'a'.repeat(MAX_ARCHIVE_NAME_BYTES - 3) + '中'
+  assert.ok(Buffer.byteLength(normalizeEntryName(under, false), 'utf8') <= MAX_ARCHIVE_NAME_BYTES)
+  const over = '中'.repeat(Math.floor(MAX_ARCHIVE_NAME_BYTES / 3) + 1)
+  assert.ok(over.length < MAX_ARCHIVE_NAME_BYTES, 'the code-unit count stays under the limit')
+  assert.ok(Buffer.byteLength(over, 'utf8') > MAX_ARCHIVE_NAME_BYTES)
+  assert.throws(() => normalizeEntryName(over, false), /65535/u)
+  // An array is validated before stream creation, so no byte is ever emitted.
+  assert.throws(() => createZipStream([{ type: 'file', name: over, open: async function* () {} }]), /65535/u)
+  assert.throws(() => createZipStream([{ type: 'directory', name: '..' }]), /cannot be represented/u)
 })
 
 test('dosDateTime clamps outside the encodable range', () => {
