@@ -28,9 +28,9 @@ afterEach(() => {
 })
 
 /**
- * Register the two toolbar entries and return their rendered Button elements.
+ * Register the preview toolbar entry and return its rendered Button.
  * @param options - optional context services.
- * @returns the plugin's test seam, the context and the two elements.
+ * @returns the plugin's test seam, the context and the control.
  */
 function mountToolbar(options = {}) {
   const { plugin } = loadBundle()
@@ -38,16 +38,13 @@ function mountToolbar(options = {}) {
   plugin.apply(browser.ctx)
   const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
   const standard = { sessionId: 'session-1', t, useSessions: () => undefined }
-  const files = browser.registrations.slots
-    .find(({ registration }) => registration.name === 'sidebar.right.tab.files.actions')
-  const document = browser.registrations.slots
+  const documentAction = browser.registrations.slots
     .find(({ registration }) => registration.name === 'sidebar.right.tab.document.actions')
   return {
     plugin,
     browser,
     t,
-    files: findAll(render(files.component({ ...standard, absolutePath: '/workspace/demo' })), 'Button')[0],
-    document: findAll(render(document.component({
+    document: findAll(render(documentAction.component({
       ...standard,
       absolutePath: '/workspace/demo/notes.md',
     })), 'Button')[0],
@@ -124,7 +121,11 @@ test('a non-2xx preflight shows the error and never triggers a download', async 
   await document.props.onClick()
   assert.equal(fetchImpl.calls.length, 1)
   assert.equal(fakeDocument.clicked().length, 0, 'no anchor may be clicked')
-  assert.equal(fakeDocument.created.length, 0, 'no anchor is even created')
+  assert.equal(
+    fakeDocument.created.filter((node) => node.tagName === 'a').length,
+    0,
+    'no anchor is even created',
+  )
 })
 
 test('a failed preflight is retryable and settles the failure for copy', async () => {
@@ -209,7 +210,7 @@ test('the download filename prefers the encoded content-disposition', async () =
   assert.equal(zip.filename, 'demo.zip')
 })
 
-test('the two toolbar entries request the right kind', async () => {
+test('the preview entry requests the previewed file', async () => {
   const fakeDocument = installFakeDocument()
   restores.push(() => fakeDocument.restore())
   const fetchImpl = createFetch(() => headResponse(200))
@@ -219,14 +220,54 @@ test('the two toolbar entries request the right kind', async () => {
     if (previousFetch === undefined) delete globalThis.fetch
     else globalThis.fetch = previousFetch
   })
-  const { files, document } = mountToolbar()
-  await files.props.onClick()
+  const { document } = mountToolbar()
   await document.props.onClick()
+  assert.equal(fetchImpl.calls.length, 1)
+  const query = new URL(fetchImpl.calls[0].url).searchParams
+  assert.equal(query.get('kind'), 'file')
+  assert.equal(query.get('path'), '/workspace/demo/notes.md')
+})
+
+test('the tree header downloads the selected folder, or the workspace root', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => headResponse(200))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { plugin } = loadBundle()
+  const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  const translate = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  const base = {
+    root: '/workspace/demo',
+    levels: {
+      '/workspace/demo': { kind: 'ready', entries: [], truncated: false },
+    },
+    expanded: ['/workspace/demo'],
+    autoRefresh: true,
+    scrollTop: 0,
+  }
+  const rootButton = findAll(render(plugin.__test.FilesTreeView({
+    snapshot: { ...base, selected: undefined },
+    t: translate,
+    sessionId: 'session-1',
+  })), 'Button')[0]
+  await rootButton.props.onClick()
+  const selectedButton = findAll(render(plugin.__test.FilesTreeView({
+    snapshot: { ...base, selected: '/workspace/demo/docs' },
+    t: translate,
+    sessionId: 'session-1',
+  })), 'Button')[0]
+  await selectedButton.props.onClick()
   assert.equal(fetchImpl.calls.length, 2)
   const kinds = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('kind'))
-  assert.deepEqual(kinds, ['zip', 'file'])
+  assert.deepEqual(kinds, ['zip', 'zip'])
   const paths = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('path'))
-  assert.deepEqual(paths, ['/workspace/demo', '/workspace/demo/notes.md'])
+  assert.deepEqual(paths, ['/workspace/demo', '/workspace/demo/docs'])
+  assert.equal(t('tree.downloadWorkspace'), 'tree.downloadWorkspace')
 })
 
 test('the failure copy maps known codes, statuses and unknown messages', () => {

@@ -1,6 +1,6 @@
 /**
- * Download-page contract test: the page type, its breadcrumb, its listing states
- * and the per-row controls.
+ * Download-page contract test: the page type, its path header, its breadcrumb chips,
+ * its listing states and the per-row controls.
  *
  * The page is a keyed slot body, so its registrations are addressed by `key`; the
  * views themselves are pure projections of the state the container settles, which is
@@ -12,6 +12,7 @@ import {
   createBrowserContext,
   createTranslator,
   findByProp,
+  findAll,
   loadBundle,
   render,
 } from './harness.mjs'
@@ -70,6 +71,30 @@ test('a sibling named with the root as a prefix is not a descendant', () => {
   ])
 })
 
+test('the page header names the current directory and reloads it', () => {
+  const { seam, t } = loadPlugin()
+  const reloads = []
+  const tree = render(seam.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: LISTING,
+    t,
+    sessionId: 'session-1',
+    onReload: () => reloads.push(1),
+  }))
+  assert.equal(tree.props['data-workspace-download'], 'pane')
+  assert.equal(tree.props['data-state'], 'ready')
+  assert.equal(tree.props['data-path'], '/workspace/demo')
+  const path = findByProp(tree, 'data-workspace-download', 'path')[0]
+  assert.equal(path.type, 'PathLabel')
+  assert.equal(path.props.path, '/workspace/demo')
+  const reload = findByProp(tree, 'data-workspace-download', 'reload')[0]
+  assert.equal(reload.props['aria-label'], '重新读取')
+  assert.equal(reload.props.title, '重新读取')
+  reload.props.onClick()
+  assert.equal(reloads.length, 1)
+})
+
 test('the page lists directories first, each with a ZIP control', () => {
   const { seam, t } = loadPlugin()
   const navigations = []
@@ -83,6 +108,7 @@ test('the page lists directories first, each with a ZIP control', () => {
     onReload: () => {},
   }))
   const rows = findByProp(tree, 'data-workspace-download', 'row')
+    .filter((row) => row.type === 'li')
   assert.deepEqual(rows.map((row) => row.props['data-kind']), [
     'directory',
     'directory',
@@ -96,20 +122,21 @@ test('the page lists directories first, each with a ZIP control', () => {
     '/workspace/demo/socket',
   ])
 
-  const open = findByProp(rows[0], 'data-workspace-download', 'open')[0]
+  const open = findByProp(tree, 'data-workspace-download', 'open')[0]
   assert.equal(open.type, 'button')
   assert.equal(open.props['aria-label'], '打开文件夹 archive')
   assert.equal(open.props.title, '打开文件夹 archive')
   open.props.onClick()
   assert.deepEqual(navigations, ['/workspace/demo/archive'])
 
-  const downloads = findByProp(tree, 'data-workspace-download', 'row-download')
+  const downloads = findAll(tree, 'button').filter((node) => node.props['data-workspace-download'] === 'row-download')
   assert.equal(downloads.length, 3, 'two directories and one file are downloadable')
-  assert.equal(downloads[0].props['aria-label'], '下载文件夹 archive（ZIP）')
-  assert.equal(downloads[1].props['aria-label'], '下载文件夹 中文 目录（ZIP）')
-  assert.equal(downloads[2].props['aria-label'], '下载文件 notes.md')
+  assert.deepEqual(downloads.map((node) => node.props['aria-label']), [
+    '下载文件夹 archive（ZIP）',
+    '下载文件夹 中文 目录（ZIP）',
+    '下载文件 notes.md',
+  ])
   for (const control of downloads) {
-    assert.equal(control.type, 'button')
     assert.equal(control.props.title, control.props['aria-label'], 'title repeats the label')
     assert.equal(control.props['aria-busy'], 'false')
   }
@@ -120,7 +147,7 @@ test('the page lists directories first, each with a ZIP control', () => {
   assert.equal(unsupported[0].props.title, '这不是普通文件或目录，无法下载。')
 })
 
-test('the breadcrumb navigates back to an ancestor and to the root', () => {
+test('the breadcrumb chips navigate back to an ancestor and to the root', () => {
   const { seam, t } = loadPlugin()
   const navigations = []
   const tree = render(seam.DownloadPaneView({
@@ -132,17 +159,23 @@ test('the breadcrumb navigates back to an ancestor and to the root', () => {
     onNavigate: (path) => navigations.push(path),
     onReload: () => {},
   }))
+  const trail = findByProp(tree, 'data-workspace-download', 'breadcrumb')[0]
+  assert.equal(trail.type, 'ol')
+  assert.equal(trail.props['aria-label'], '当前位置')
   const crumbs = findByProp(tree, 'data-workspace-download', 'crumb')
   assert.deepEqual(crumbs.map((crumb) => crumb.props.children), ['demo', 'archive'])
-  const current = findByProp(tree, 'data-workspace-download', 'crumb-current')
-  assert.equal(current.length, 1)
-  assert.equal(current[0].props.children, '2024')
-  assert.equal(current[0].props['aria-current'], 'page')
   for (const crumb of crumbs) {
     assert.equal(crumb.type, 'button')
     assert.equal(crumb.props.title, crumb.props.children)
     assert.equal(crumb.props['aria-label'], crumb.props.children)
   }
+  const current = findByProp(tree, 'data-workspace-download', 'crumb-current')
+  assert.equal(current.length, 1)
+  assert.equal(current[0].props.children, '2024')
+  assert.equal(current[0].props['aria-current'], 'page')
+  const separators = findByProp(tree, 'aria-hidden', 'true')
+    .filter((node) => node.props.className === 'dshwd-crumbSeparator')
+  assert.equal(separators.length, 2)
   crumbs[0].props.onClick()
   crumbs[1].props.onClick()
   assert.deepEqual(navigations, ['/workspace/demo', '/workspace/demo/archive'])
@@ -161,7 +194,7 @@ test('the listing states are readable and the failure is retryable', () => {
     onReload,
   }))
   assert.equal(loading.props['data-state'], 'loading')
-  assert.equal(findByProp(loading, 'data-workspace-download', 'loading')[0].props.children, '正在读取…')
+  assert.equal(findByProp(loading, 'data-workspace-download', 'loading')[0].props.role, 'status')
 
   const failed = render(seam.DownloadPaneView({
     root: '/workspace/demo',
@@ -171,10 +204,10 @@ test('the listing states are readable and the failure is retryable', () => {
     onNavigate: () => {},
     onReload,
   }))
-  const alert = findByProp(failed, 'role', 'alert')[0]
-  assert.equal(alert.props['data-workspace-download'], 'failed')
-  const [message, retry] = alert.props.children
-  assert.equal(message.props.children, '目标不是目录，无法打包下载。')
+  const alert = findByProp(failed, 'data-workspace-download', 'failed')[0]
+  assert.equal(alert.props.role, 'alert')
+  assert.equal(alert.props.children[0].props.children, '目标不是目录，无法打包下载。')
+  const retry = alert.props.children[1]
   assert.equal(retry.type, 'Button')
   assert.equal(retry.props.children, '重试')
   retry.props.onClick()
@@ -189,7 +222,7 @@ test('the listing states are readable and the failure is retryable', () => {
     onReload,
   }))
   assert.equal(
-    findByProp(unavailable, 'role', 'alert')[0].props.children[0].props.children,
+    findByProp(unavailable, 'data-workspace-download', 'failed')[0].props.children[0].props.children,
     '下载页暂时不可用：会话工作区服务未就绪。',
   )
 
@@ -201,20 +234,17 @@ test('the listing states are readable and the failure is retryable', () => {
     onNavigate: () => {},
     onReload,
   }))
-  assert.equal(findByProp(empty, 'data-workspace-download', 'empty')[0].props.children, '空目录')
+  assert.equal(findByProp(empty, 'data-workspace-download', 'empty')[0].props.children.props.children, '空目录')
 
   const truncated = render(seam.DownloadPaneView({
     root: '/workspace/demo',
     path: '/workspace/demo',
-    listing: { status: 'ready', entries: [], truncated: true },
+    listing: { status: 'ready', entries: [{ name: 'notes.md', type: 'file', size: 1 }], truncated: true },
     t,
     onNavigate: () => {},
     onReload,
   }))
-  assert.equal(
-    findByProp(truncated, 'data-workspace-download', 'truncated')[0].props.children,
-    '条目太多，只显示了一部分。',
-  )
+  assert.equal(findByProp(truncated, 'data-workspace-download', 'truncated')[0].props.children, '条目太多，只显示了一部分。')
 
   const noWorkspace = render(seam.DownloadPaneView({
     root: undefined,
@@ -225,7 +255,7 @@ test('the listing states are readable and the failure is retryable', () => {
     onReload,
   }))
   assert.equal(noWorkspace.props['data-state'], 'no-workspace')
-  assert.equal(noWorkspace.props.children.props.children, '这个会话没有工作区目录。')
+  assert.equal(findByProp(noWorkspace, 'className', 'dshwd-statusLine')[0].props.children, '这个会话没有工作区目录。')
 })
 
 test('the toolbar control reports busy and error states accessibly', () => {
@@ -234,13 +264,13 @@ test('the toolbar control reports busy and error states accessibly', () => {
     state: { status: 'idle' },
     t,
     label: '下载',
-    ariaLabel: '下载当前文件夹',
+    ariaLabel: '下载当前文件',
     run: () => {},
     dismiss: () => {},
   }))
   const [button, toast] = idle
   assert.equal(button.type, 'Button')
-  assert.equal(button.props['aria-label'], '下载当前文件夹')
+  assert.equal(button.props['aria-label'], '下载当前文件')
   assert.equal(button.props['aria-busy'], 'false')
   assert.equal(button.props.disabled, false)
   assert.equal(button.props.children, '下载')
@@ -276,13 +306,25 @@ test('the toolbar control reports busy and error states accessibly', () => {
   assert.equal(failed[1].props.text, '目标太大，超过下载上限。')
   failed[1].props.onDone()
   assert.equal(dismissed, 1)
+
+  const notice = render(seam.ToolbarDownloadView({
+    state: { status: 'idle', notice: '已跳过 2 个符号链接。' },
+    t,
+    label: '下载',
+    ariaLabel: '下载当前文件',
+    run: () => {},
+    dismiss: () => {},
+  }))
+  const noticeToast = findAll(notice, 'Toast')[0]
+  assert.equal(noticeToast.type, 'Toast')
+  assert.equal(noticeToast.props.text, '已跳过 2 个符号链接。')
+  assert.equal(noticeToast.props.tone, 'success')
 })
 
 test('a row control reports busy and its inline failure accessibly', () => {
   const { seam, t } = loadPlugin()
   const idle = render(seam.RowDownloadView({
     state: { status: 'idle' },
-    t,
     label: '下载文件 notes.md',
     run: () => {},
   }))
@@ -295,7 +337,6 @@ test('a row control reports busy and its inline failure accessibly', () => {
 
   const busy = render(seam.RowDownloadView({
     state: { status: 'downloading' },
-    t,
     label: '下载文件 notes.md',
     run: () => {},
   }))
@@ -305,7 +346,6 @@ test('a row control reports busy and its inline failure accessibly', () => {
 
   const failed = render(seam.RowDownloadView({
     state: { status: 'error', message: '网络请求失败。' },
-    t,
     label: '下载文件 notes.md',
     run: () => {},
   }))
@@ -324,7 +364,8 @@ test('the page container renders its listing state from the tab props', () => {
   const browser = createBrowserContext()
   plugin.apply(browser.ctx)
   const seat = browser.registrations.slots
-    .find(({ registration }) => registration.name === 'sidebar.right.pane.tab')
+    .find(({ registration }) => registration.name === 'sidebar.right.pane.tab'
+      && registration.key === 'dsh-workspace-download')
   const t = createTranslator(plugin.__test.zh)
   const tree = render(seat.component({
     sessionId: 'session-1',

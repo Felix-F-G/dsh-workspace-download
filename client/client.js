@@ -58,6 +58,12 @@ window.__ModuleLoader__.load({
     /** The page type discriminator this plugin owns. */
     const TAB_KIND = 'workspaceDownload'
     /**
+     * This implementation's identity as the file tree, and the key its body and chip
+     * register under. `extension` rank takes the `files` kind over from the shipped
+     * type; unregistering this plugin hands the kind back.
+     */
+    const FILES_ID = 'dsh-workspace-download/files'
+    /**
      * Browser-relative download route. Kept slash-less so the route resolves
      * against the document base URI and survives sub-path mounting.
      */
@@ -72,10 +78,23 @@ window.__ModuleLoader__.load({
       'guide.description': '从会话工作区下载文件或文件夹',
       'action.download': '下载',
       'action.downloading': '正在下载…',
-      'action.downloadWorkspace': '下载整个工作区（ZIP）',
       'action.downloadFile': '下载当前文件',
       'action.refresh': '重新读取',
       'action.retry': '重试',
+      'tree.title': '文件',
+      'tree.downloadSelected': '下载选中文件夹（ZIP）',
+      'tree.downloadWorkspace': '下载工作区（ZIP）',
+      'tree.selectFolder': '选择文件夹 {name}',
+      'tree.expand': '展开 {name}',
+      'tree.collapse': '收起 {name}',
+      'tree.autoRefresh.enable': '开启自动刷新',
+      'tree.autoRefresh.disable': '关闭自动刷新',
+      'tree.empty': '空目录',
+      'tree.truncated': '条目太多，只显示了一部分。',
+      'tree.error': '读取失败：{message}',
+      'tree.retry': '重试',
+      'tree.noWorkspace': '这个会话没有工作区目录。',
+      'tree.skippedLinks': '已跳过 {count} 个符号链接。',
       'pane.breadcrumb': '当前位置',
       'pane.root': '工作区',
       'pane.loading': '正在读取…',
@@ -109,10 +128,23 @@ window.__ModuleLoader__.load({
       'guide.description': 'Download files and folders from the session workspace',
       'action.download': 'Download',
       'action.downloading': 'Downloading…',
-      'action.downloadWorkspace': 'Download the whole workspace (ZIP)',
       'action.downloadFile': 'Download the current file',
       'action.refresh': 'Reload',
       'action.retry': 'Retry',
+      'tree.title': 'Files',
+      'tree.downloadSelected': 'Download the selected folder (ZIP)',
+      'tree.downloadWorkspace': 'Download the workspace (ZIP)',
+      'tree.selectFolder': 'Select folder {name}',
+      'tree.expand': 'Expand {name}',
+      'tree.collapse': 'Collapse {name}',
+      'tree.autoRefresh.enable': 'Turn automatic refresh on',
+      'tree.autoRefresh.disable': 'Turn automatic refresh off',
+      'tree.empty': 'Empty folder',
+      'tree.truncated': 'Too many entries; only some are shown.',
+      'tree.error': 'Could not read: {message}',
+      'tree.retry': 'Retry',
+      'tree.noWorkspace': 'This session has no workspace folder.',
+      'tree.skippedLinks': 'Skipped {count} symbolic links.',
       'pane.breadcrumb': 'Location',
       'pane.root': 'Workspace',
       'pane.loading': 'Loading…',
@@ -164,6 +196,83 @@ window.__ModuleLoader__.load({
       409: 'error.notDownloadable',
       413: 'error.tooLarge',
       500: 'error.readFailed',
+    }
+
+    /** Identifier of the one style element this plugin injects. */
+    const CSS_TAG_ID = 'dsh-workspace-download/ui.css'
+    /**
+     * Component styles as one injected sheet.
+     *
+     * A client bundle has no build-time CSS modules, so the sheet is injected once
+     * from the factory (the same approach the shell's own plugins take). Every class
+     * carries the `dshwd-` prefix so nothing can collide with the product's hashed
+     * CSS-module names, and every value is a theme token or the geometry the
+     * official file tree uses: only tokens adapt to the dark theme, hard-coded colors
+     * do not. Reproduced from `@deepseek-ai/dsh-client-ui-sidebar-files`.
+     */
+    const CSS = [
+      '.dshwd-root{height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);flex-direction:column;flex:auto;line-height:1.5;display:flex}',
+      '.dshwd-header{box-sizing:border-box;border-bottom:.5px solid var(--dsw-alias-border-l3);flex:none;align-items:center;gap:4px;height:38px;padding:0 6px 0 16px;display:flex}',
+      '.dshwd-path{margin-right:12px;min-width:0}',
+      '.dshwd-body{scrollbar-gutter:stable;flex:auto;min-height:0;margin-right:2px;padding:8px 0 8px 8px;overflow:auto}',
+      '.dshwd-breadcrumb{margin:0 0 6px;padding:0 8px;gap:2px;align-items:center;display:flex;flex-wrap:wrap;list-style:none}',
+      '.dshwd-crumb{color:var(--dsw-alias-label-secondary);font:inherit;background:0 0;border:0;border-radius:var(--dsw-radius-sm);cursor:pointer;padding:2px 6px;max-width:14em;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}',
+      '.dshwd-crumb:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}',
+      '.dshwd-crumbCurrent{color:var(--dsw-alias-label-primary);font:inherit;padding:2px 6px;max-width:14em;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}',
+      '.dshwd-crumbSeparator{color:var(--dsw-alias-label-tertiary);flex:none}',
+      '.dshwd-level{margin:0;padding:0;list-style:none}',
+      '.dshwd-level .dshwd-level{padding-left:18px}',
+      '.dshwd-item{margin:0;padding:0}',
+      '.dshwd-row{width:100%;min-width:0;color:inherit;font:inherit;text-align:left;border-radius:var(--dsw-radius-md);cursor:pointer;background:0 0;border:0;align-items:center;gap:6px;padding:5px 10px;display:flex}',
+      '.dshwd-row:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.dshwd-row[aria-selected=true]{background:var(--dsw-alias-interactive-bg-active)}',
+      '.dshwd-rowWrap{position:relative;align-items:center;display:flex;gap:2px}',
+      '.dshwd-rowWrap>.dshwd-row{padding-right:2px}',
+      '.dshwd-rowWrap>.dshwd-rowAction{opacity:0;transition:opacity .12s ease}',
+      '.dshwd-rowWrap:hover>.dshwd-rowAction,.dshwd-rowWrap:focus-within>.dshwd-rowAction{opacity:1}',
+      '.dshwd-rowWrapAlways>.dshwd-rowAction{opacity:1}',
+      '.dshwd-rowName{width:100%;min-width:0;color:inherit;font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;align-items:center;gap:6px;padding:0;display:flex;flex:1}',
+      '.dshwd-rowStatic{width:100%;min-width:0;color:var(--dsw-alias-label-tertiary);font:inherit;text-align:left;border-radius:var(--dsw-radius-md);align-items:center;gap:6px;padding:5px 10px;display:flex}',
+      '.dshwd-caret{color:var(--dsw-alias-label-tertiary);flex:none;transition:transform .12s ease;align-items:center;display:inline-flex}',
+      '.dshwd-caret[data-expanded=true]{transform:rotate(90deg)}',
+      '.dshwd-icon{color:var(--dsw-alias-label-tertiary);flex:none}',
+      '.dshwd-fileIcon{flex:none}',
+      '.dshwd-name{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}',
+      '.dshwd-size{color:var(--dsw-alias-label-tertiary);flex:none;font-size:12px}',
+      '.dshwd-rowAction{flex:none;align-items:center;display:inline-flex}',
+      '.dshwd-note{color:var(--dsw-alias-label-tertiary);margin:0;padding:3px 10px;font-size:12px}',
+      '.dshwd-error{color:var(--dsw-alias-label-error);margin:0;padding:3px 10px;font-size:12px}',
+      '.dshwd-status{flex-direction:column;gap:8px;padding:12px 10px;display:flex;align-items:flex-start}',
+      '.dshwd-statusLine{color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);margin:0;line-height:1.6}',
+      '.dshwd-tool{width:28px;height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm);cursor:pointer;background:0 0;border:none;flex:none;justify-content:center;align-items:center;padding:6px;line-height:1;display:inline-flex}',
+      '.dshwd-tool svg{width:15px;height:15px}',
+      '.dshwd-tool:hover,.dshwd-tool[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}',
+      '.dshwd-tool:disabled{cursor:default;opacity:.6}',
+      '.dshwd-tool:disabled:hover{background:0 0;color:var(--dsw-alias-label-secondary)}',
+      '.dshwd-titleIcon{flex:none}',
+      '.dshwd-spacer{flex:1}',
+    ].join('')
+
+    /**
+     * Inject the component sheet once per document, by the same scheme the product's
+     * own plugins use: one tagged style element, matched on load so a reload never
+     * stacks duplicates.
+     * @param doc - document to inject into.
+     * @returns true when a sheet is (or already was) present.
+     */
+    function injectStyles(doc) {
+      if (doc === undefined || doc === null || typeof doc.createElement !== 'function') return false
+      const head = doc.head !== undefined && doc.head !== null ? doc.head : doc.documentElement
+      if (head === undefined || head === null || typeof head.appendChild !== 'function') return false
+      const selector = 'style[data-plugin-css=' + JSON.stringify(CSS_TAG_ID) + ']'
+      if (typeof doc.querySelector === 'function' && doc.querySelector(selector) !== null) return true
+      const tag = doc.createElement('style')
+      if (tag.dataset === undefined) tag.dataset = {}
+      tag.dataset.plugin = 'dsh-workspace-download'
+      tag.dataset.pluginCss = CSS_TAG_ID
+      tag.textContent = CSS
+      head.appendChild(tag)
+      return true
     }
 
     /**
@@ -468,6 +577,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * How many symbolic links the archive skipped, from the HEAD reply's header.
+     * @param response - HEAD reply carrying the computed headers.
+     * @returns the count, or 0 when the header is absent or unreadable.
+     */
+    function skippedLinksFor(response) {
+      const header = response !== undefined && response !== null && response.headers !== undefined
+        && typeof response.headers.get === 'function'
+        ? response.headers.get('x-workspace-download-skipped-symlinks')
+        : undefined
+      if (typeof header !== 'string' || header === '') return 0
+      const count = Number.parseInt(header, 10)
+      return Number.isSafeInteger(count) && count > 0 ? count : 0
+    }
+
+    /**
      * Name the browser should save the target under.
      * @param response - HEAD reply carrying the computed headers.
      * @param path - target path.
@@ -585,7 +709,12 @@ window.__ModuleLoader__.load({
         ? response.ok
         : status >= 200 && status < 300
       if (ok === true) {
-        return { ok: true, url: href, filename: filenameFor(response, source.path, source.kind) }
+        return {
+          ok: true,
+          url: href,
+          filename: filenameFor(response, source.path, source.kind),
+          skipped: skippedLinksFor(response),
+        }
       }
       const failure = await readFailure(response)
       return { ok: false, status: failure.status, code: failure.code, message: failure.message }
@@ -648,7 +777,10 @@ window.__ModuleLoader__.load({
         if (controller !== undefined && controller.signal.aborted === true) return
         if (result.ok === true) {
           triggerBrowserDownload(result.url, result.filename)
-          setState({ status: 'idle' })
+          const skipped = typeof result.skipped === 'number' ? result.skipped : 0
+          setState(skipped > 0
+            ? { status: 'idle', notice: options.t('tree.skippedLinks', { count: skipped }) }
+            : { status: 'idle' })
           return
         }
         setState({ status: 'error', message: failureText(options.t, result) })
@@ -702,49 +834,44 @@ window.__ModuleLoader__.load({
             onDone: () => props.dismiss(),
           })
           : null,
+        props.state.status === 'idle' && typeof props.state.notice === 'string'
+          ? jsx.jsx(primitives.Toast, {
+            text: props.state.notice,
+            tone: 'success',
+            holdMs: 6000,
+            onDone: () => props.dismiss(),
+          })
+          : null,
       ] })
     }
 
     /**
-     * Toolbar download control: the file tree header and the preview toolbar.
-     * @param props - owner `absolutePath`, standard `sessionId`, `t`, and the
-     *   kind/labels the registering entry adds.
+     * Toolbar download control: the preview toolbar's entry, and the taken-over tree's
+     * header button.
+     * @param props - `sessionId`, target `path`, `kind`, copy and either explicit
+     *   `label`/`ariaLabel` or the `labelKey`/`ariaKey` a registering entry names.
      * @returns the control, or null without a target.
      */
     function ToolbarDownloadButton(props) {
       const t = react.useMemo(() => slotCopy(props.t), [props.t])
-      const absolutePath = typeof props.absolutePath === 'string' ? props.absolutePath : ''
+      const path = typeof props.path === 'string' ? props.path : ''
       const kind = props.kind === 'file' ? 'file' : 'zip'
       const labelKey = props.labelKey !== undefined ? props.labelKey : 'action.download'
-      const ariaKey = props.ariaKey !== undefined ? props.ariaKey : 'action.download'
+      const ariaKey = props.ariaKey !== undefined ? props.ariaKey : labelKey
       const action = useDownloadAction({
         sessionId: props.sessionId,
-        path: absolutePath,
+        path,
         kind,
         t,
       })
-      if (absolutePath === '') return null
+      if (path === '') return null
       return jsx.jsx(ToolbarDownloadView, {
         state: action.state,
         t,
-        label: t(labelKey),
-        ariaLabel: t(ariaKey),
+        label: typeof props.label === 'string' ? props.label : t(labelKey),
+        ariaLabel: typeof props.ariaLabel === 'string' ? props.ariaLabel : t(ariaKey),
         run: action.run,
         dismiss: action.dismiss,
-      })
-    }
-
-    /**
-     * File tree header entry: download the directory the tree shows as a ZIP.
-     * @param props - owner `absolutePath` plus standard slot props.
-     * @returns the download control.
-     */
-    function FilesDownloadAction(props) {
-      return jsx.jsx(ToolbarDownloadButton, {
-        ...props,
-        kind: 'zip',
-        labelKey: 'action.downloadWorkspace',
-        ariaKey: 'action.downloadWorkspace',
       })
     }
 
@@ -755,9 +882,11 @@ window.__ModuleLoader__.load({
      */
     function DocumentDownloadAction(props) {
       return jsx.jsx(ToolbarDownloadButton, {
-        ...props,
+        sessionId: props.sessionId,
+        path: props.absolutePath,
         kind: 'file',
-        labelKey: 'action.download',
+        t: props.t,
+        labelKey: 'action.downloadFile',
         ariaKey: 'action.downloadFile',
       })
     }
@@ -770,6 +899,7 @@ window.__ModuleLoader__.load({
     function RowDownloadView(props) {
       const busy = props.state.status === 'downloading'
       return jsx.jsxs('span', {
+        className: 'dshwd-rowAction',
         'data-workspace-download': 'row-action',
         'data-status': props.state.status,
         children: [
@@ -779,6 +909,7 @@ window.__ModuleLoader__.load({
             delayMs: 500,
             children: jsx.jsx('button', {
               type: 'button',
+              className: 'dshwd-tool',
               'data-workspace-download': 'row-download',
               'aria-label': props.label,
               'aria-busy': busy ? 'true' : 'false',
@@ -793,6 +924,7 @@ window.__ModuleLoader__.load({
           props.state.status === 'error'
             ? jsx.jsx('span', {
               role: 'alert',
+              className: 'dshwd-error',
               'data-workspace-download': 'row-error',
               children: props.state.message,
             })
@@ -823,33 +955,80 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Render one listing row: an openable directory, a file, or an unsupported
-     * target, each with its own download control.
-     * @param props - parent directory, entry, copy, session and navigation.
+     * One icon control with its tooltip, as both surfaces draw them.
+     * @param props - label, icon, pressed state, disabled state and the gesture.
+     * @returns the tool control.
+     */
+    function toolButton(props) {
+      return jsx.jsx(primitives.Tooltip, {
+        label: props.label,
+        side: 'bottom',
+        delayMs: 500,
+        children: jsx.jsx('button', {
+          type: 'button',
+          className: 'dshwd-tool',
+          'data-workspace-download': props.kind,
+          'aria-label': props.label,
+          'aria-pressed': props.pressed === undefined ? undefined : props.pressed,
+          title: props.label,
+          disabled: props.disabled === true,
+          onClick: () => props.onClick(),
+          children: props.icon,
+        }),
+      })
+    }
+
+    /**
+     * The icon one listing entry draws with.
+     * @param entry - listing entry.
+     * @param isDirectory - whether the entry is a directory.
+     * @returns the icon element.
+     */
+    function entryIcon(entry, isDirectory) {
+      if (isDirectory) return jsx.jsx(primitives.IconFolderCloseRegular, { className: 'dshwd-icon' })
+      return jsx.jsx(primitives.FileTypeIcon, {
+        kind: entry.type === 'file' ? primitives.classifyFileType(entry.name) : 'file',
+        size: 16,
+        className: 'dshwd-fileIcon',
+      })
+    }
+
+    /**
+     * One entry's row content: icon, name and, for files, the byte size.
+     * @param props - entry and the directory flag.
+     * @returns the content elements.
+     */
+    function entryNameContent(props) {
+      const sizeText = typeof props.entry.size === 'number'
+        ? jsx.jsx('span', { className: 'dshwd-size', 'data-workspace-download': 'size', children: primitives.fileSizeText(props.entry.size) })
+        : null
+      return jsx.jsxs(jsx.Fragment, { children: [
+        entryIcon(props.entry, props.isDirectory),
+        jsx.jsx('span', { className: 'dshwd-name', children: props.entry.name }),
+        sizeText,
+      ] })
+    }
+
+    /**
+     * One row of the download page: a directory the reader can enter, a file, or a
+     * target that cannot be downloaded.
+     * @param props - parent, entry, copy, session and navigation.
      * @returns the row element.
      */
-    function DownloadRow(props) {
+    function DownloadPaneRow(props) {
       const entry = props.entry
       const t = props.t
       const path = joinPath(props.parent, entry.name)
       const isDirectory = entry.type === 'directory'
       const isFile = entry.type === 'file'
-      const icon = isDirectory
-        ? jsx.jsx(primitives.IconFolderCloseRegular, {})
-        : jsx.jsx(primitives.FileTypeIcon, {
-          kind: isFile ? primitives.classifyFileType(entry.name) : 'file',
-          size: 16,
-        })
-      const sizeText = typeof entry.size === 'number'
-        ? jsx.jsx('span', { 'data-workspace-download': 'size', children: primitives.fileSizeText(entry.size) })
-        : null
-      const nameContent = jsx.jsxs('span', {
-        'data-workspace-download': 'name',
-        children: [icon, jsx.jsx('span', { children: entry.name }), sizeText],
-      })
-      const name = isDirectory
+      const nameContent = entryNameContent({ entry, isDirectory })
+      const downloadLabel = isFile
+        ? t('row.downloadFile', { name: entry.name })
+        : t('row.downloadDir', { name: entry.name })
+      const main = isDirectory
         ? jsx.jsx('button', {
           type: 'button',
+          className: 'dshwd-row',
           'data-workspace-download': 'open',
           'aria-label': t('row.openDir', { name: entry.name }),
           title: t('row.openDir', { name: entry.name }),
@@ -858,39 +1037,40 @@ window.__ModuleLoader__.load({
           },
           children: nameContent,
         })
-        : nameContent
-      const action = isFile
+        : jsx.jsx('span', {
+          className: 'dshwd-row',
+          'data-workspace-download': 'row',
+          children: nameContent,
+        })
+      const action = isFile || isDirectory
         ? jsx.jsx(RowDownloadButton, {
           sessionId: props.sessionId,
           path,
-          kind: 'file',
+          kind: isFile ? 'file' : 'zip',
           t,
-          label: t('row.downloadFile', { name: entry.name }),
+          label: downloadLabel,
         })
-        : isDirectory
-          ? jsx.jsx(RowDownloadButton, {
-            sessionId: props.sessionId,
-            path,
-            kind: 'zip',
-            t,
-            label: t('row.downloadDir', { name: entry.name }),
-          })
-          : jsx.jsx('span', {
-            'data-workspace-download': 'row-unsupported',
-            'aria-disabled': 'true',
-            title: t('row.unsupported'),
-            children: jsx.jsx(primitives.IconDownloadOutlineRegular, {}),
-          })
+        : jsx.jsx('span', {
+          className: 'dshwd-tool',
+          'data-workspace-download': 'row-unsupported',
+          'aria-disabled': 'true',
+          title: t('row.unsupported'),
+          children: jsx.jsx(primitives.IconDownloadOutlineRegular, {}),
+        })
       return jsx.jsxs('li', {
+        className: 'dshwd-item',
         'data-workspace-download': 'row',
         'data-kind': entry.type,
         'data-path': path,
-        children: [name, action],
+        children: [
+          jsx.jsx('div', { className: 'dshwd-rowWrap dshwd-rowWrapAlways', children: [main, action] }),
+        ],
       })
     }
 
     /**
-     * Render the download page: breadcrumb, listing state and one control per row.
+     * Render the download page: path header, breadcrumb chips, the listing and its
+     * state blocks.
      * @param props - workspace root, current path, listing state, copy and gestures.
      * @returns the page element tree.
      */
@@ -899,9 +1079,14 @@ window.__ModuleLoader__.load({
       const root = props.root
       if (typeof root !== 'string' || root === '') {
         return jsx.jsx('div', {
+          className: 'dshwd-root',
           'data-workspace-download': 'pane',
           'data-state': 'no-workspace',
-          children: jsx.jsx('p', { role: 'status', children: t('pane.noWorkspace') }),
+          children: jsx.jsx('div', {
+            className: 'dshwd-status',
+            role: 'status',
+            children: jsx.jsx('p', { className: 'dshwd-statusLine', children: t('pane.noWorkspace') }),
+          }),
         })
       }
       const listing = props.listing !== undefined && props.listing !== null
@@ -912,58 +1097,76 @@ window.__ModuleLoader__.load({
       const rootLabel = basename(root) !== '' ? basename(root) : t('pane.root')
       const onNavigate = typeof props.onNavigate === 'function' ? props.onNavigate : () => {}
       const onReload = typeof props.onReload === 'function' ? props.onReload : () => {}
-      const trail = jsx.jsx('nav', {
-        'aria-label': t('pane.breadcrumb'),
-        'data-workspace-download': 'breadcrumb',
-        children: crumbs.map((crumb, index) => {
-          const label = index === 0 ? rootLabel : crumb.label
-          if (index === crumbs.length - 1) {
-            return jsx.jsx('span', {
-              key: crumb.path,
-              'aria-current': 'page',
-              'data-workspace-download': 'crumb-current',
-              children: label,
-            })
-          }
-          return jsx.jsx('button', {
-            key: crumb.path,
-            type: 'button',
-            'data-workspace-download': 'crumb',
-            title: label,
-            'aria-label': label,
-            onClick: () => onNavigate(crumb.path),
-            children: label,
-          })
-        }),
+      const header = jsx.jsxs('div', {
+        className: 'dshwd-header',
+        'data-workspace-download': 'header',
+        children: [
+          jsx.jsx(primitives.PathLabel, {
+            path: current,
+            className: 'dshwd-path',
+            'data-workspace-download': 'path',
+          }),
+          toolButton({
+            kind: 'reload',
+            label: t('action.refresh'),
+            icon: jsx.jsx(primitives.IconRefreshOutlineRegular, {}),
+            onClick: () => onReload(),
+          }),
+        ],
       })
-      const reload = jsx.jsx(primitives.Tooltip, {
-        label: t('action.refresh'),
-        side: 'bottom',
-        delayMs: 500,
-        children: jsx.jsx('button', {
-          type: 'button',
-          'data-workspace-download': 'reload',
-          'aria-label': t('action.refresh'),
-          title: t('action.refresh'),
-          onClick: () => onReload(),
-          children: jsx.jsx(primitives.IconRefreshOutlineRegular, {}),
-        }),
-      })
+      const trail = crumbs.length === 0
+        ? null
+        : jsx.jsx('ol', {
+          className: 'dshwd-breadcrumb',
+          'aria-label': t('pane.breadcrumb'),
+          'data-workspace-download': 'breadcrumb',
+          children: crumbs.flatMap((crumb, index) => {
+            const label = index === 0 ? rootLabel : crumb.label
+            const item = index === crumbs.length - 1
+              ? jsx.jsx('span', {
+                className: 'dshwd-crumbCurrent',
+                'aria-current': 'page',
+                'data-workspace-download': 'crumb-current',
+                children: label,
+              })
+              : jsx.jsx('button', {
+                type: 'button',
+                className: 'dshwd-crumb',
+                'data-workspace-download': 'crumb',
+                title: label,
+                'aria-label': label,
+                onClick: () => onNavigate(crumb.path),
+                children: label,
+              })
+            const nodes = [jsx.jsx('li', { key: crumb.path, className: 'dshwd-item', children: item })]
+            if (index > 0) {
+              nodes.unshift(jsx.jsx('li', {
+                key: `${crumb.path}-separator`,
+                className: 'dshwd-crumbSeparator',
+                'aria-hidden': 'true',
+                children: '/',
+              }))
+            }
+            return nodes
+          }),
+        })
       const body = []
       if (listing.status === 'loading') {
-        body.push(jsx.jsx('p', {
+        body.push(jsx.jsx('div', {
           key: 'loading',
+          className: 'dshwd-status',
           role: 'status',
           'data-workspace-download': 'loading',
-          children: t('pane.loading'),
+          children: jsx.jsx('p', { className: 'dshwd-statusLine', children: t('pane.loading') }),
         }))
       } else if (listing.status === 'failed') {
         body.push(jsx.jsxs('div', {
           key: 'failed',
+          className: 'dshwd-status',
           role: 'alert',
           'data-workspace-download': 'failed',
           children: [
-            jsx.jsx('span', { children: failureText(t, listing.failure) }),
+            jsx.jsx('p', { className: 'dshwd-statusLine dshwd-error', children: failureText(t, listing.failure) }),
             jsx.jsx(primitives.Button, {
               size: 'sm',
               onClick: () => onReload(),
@@ -973,13 +1176,16 @@ window.__ModuleLoader__.load({
         }))
       } else if (listing.status === 'ready') {
         const entries = orderEntries(listing.entries)
-        const rows = entries.length === 0
-          ? [jsx.jsx('li', {
+        if (entries.length === 0) {
+          body.push(jsx.jsx('div', {
             key: 'empty',
+            className: 'dshwd-status',
+            role: 'status',
             'data-workspace-download': 'empty',
-            children: t('pane.empty'),
-          })]
-          : entries.map((entry) => jsx.jsx(DownloadRow, {
+            children: jsx.jsx('p', { className: 'dshwd-statusLine', children: t('pane.empty') }),
+          }))
+        } else {
+          const rows = entries.map((entry) => jsx.jsx(DownloadPaneRow, {
             key: entry.name,
             parent: current,
             entry,
@@ -987,31 +1193,706 @@ window.__ModuleLoader__.load({
             sessionId: props.sessionId,
             onNavigate,
           }))
-        if (listing.truncated === true) {
-          rows.push(jsx.jsx('li', {
-            key: 'truncated',
-            'data-workspace-download': 'truncated',
-            children: t('pane.truncated'),
+          if (listing.truncated === true) {
+            rows.push(jsx.jsx('li', {
+              key: 'truncated',
+              className: 'dshwd-note',
+              'data-workspace-download': 'truncated',
+              children: t('pane.truncated'),
+            }))
+          }
+          body.push(jsx.jsx('ul', {
+            key: 'entries',
+            className: 'dshwd-level',
+            'data-workspace-download': 'entries',
+            children: rows,
           }))
         }
-        body.push(jsx.jsx('ul', {
-          key: 'entries',
-          'data-workspace-download': 'entries',
-          children: rows,
-        }))
       }
       return jsx.jsxs('div', {
+        className: 'dshwd-root',
         'data-workspace-download': 'pane',
         'data-state': listing.status,
         'data-path': current,
         children: [
+          header,
           jsx.jsxs('div', {
-            'data-workspace-download': 'header',
-            children: [trail, reload],
+            className: 'dshwd-body',
+            'data-workspace-download': 'body',
+            children: [trail, ...body],
           }),
-          ...body,
         ],
       })
+    }
+
+    /** Scheme and type every file address opens with. */
+    const FILE_ADDRESS_PREFIX = 'dsh-resource://file/'
+
+    /**
+     * Encode one id or path segment for a file address, keeping `:` literal for
+     * Windows drive letters.
+     * @param segment - raw segment.
+     * @returns the encoded segment.
+     */
+    function encodeSegment(segment) {
+      return encodeURIComponent(segment).replace(/%3A/gi, ':')
+    }
+
+    /**
+     * Encode a `/`-separated path segment by segment.
+     * @param path - normalized path.
+     * @returns the encoded path.
+     */
+    function encodePath(path) {
+      return path.split('/').map(encodeSegment).join('/')
+    }
+
+    /**
+     * The address of a file read through one Session.
+     * @param sessionId - the Session whose Host workspace resolves the path.
+     * @param path - workspace-relative path.
+     * @returns the `dsh-resource://file/session/<id>/<path>` address.
+     */
+    function sessionFileAddress(sessionId, path) {
+      const normalized = String(path).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
+      return `${FILE_ADDRESS_PREFIX}session/${encodeSegment(sessionId)}/${encodePath(normalized)}`
+    }
+
+    /**
+     * Whether a path is absolute in the Host's execution world.
+     * @param path - path in either separator spelling.
+     * @returns true for POSIX and Windows absolute paths.
+     */
+    function isAbsolutePath(path) {
+      return path.startsWith('/') || /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\')
+    }
+
+    /**
+     * The address for a path as a caller holds it: an absolute path inside the
+     * Session's workspace becomes a `session`-scoped address.
+     * @param sessionId - the Session the path is read in.
+     * @param cwd - that Session's workspace root, when known.
+     * @param path - absolute or workspace-relative path, in either separator spelling.
+     * @returns the `dsh-resource://file/…` address.
+     */
+    function fileAddressFor(sessionId, cwd, path) {
+      const normalized = String(path).replace(/\\/g, '/')
+      if (!isAbsolutePath(normalized)) return sessionFileAddress(sessionId, normalized)
+      const root = typeof cwd === 'string' ? cwd.replace(/\\/g, '/').replace(/\/+$/, '') : ''
+      if (root !== '' && normalized === root) return sessionFileAddress(sessionId, '')
+      if (root !== '' && normalized.startsWith(`${root}/`)) {
+        return sessionFileAddress(sessionId, normalized.slice(root.length + 1))
+      }
+      return sessionFileAddress(sessionId, normalized)
+    }
+
+    /** Per-tab tree view state, kept outside React so a remount restores it. */
+    const TREE_CACHE = new Map()
+
+    /**
+     * Read (or seed) one tab's tree view state.
+     * @param tabId - owning tab.
+     * @returns the mutable cache row.
+     */
+    function treeCacheFor(tabId) {
+      let cache = TREE_CACHE.get(tabId)
+      if (cache === undefined) {
+        cache = { expanded: undefined, selected: undefined, autoRefresh: true, scrollTop: 0 }
+        TREE_CACHE.set(tabId, cache)
+      }
+      return cache
+    }
+
+    /**
+     * One tab's directory tree: lazy listings, expansion, selection, watches and the
+     * refresh gesture.
+     *
+     * React renders whatever `snapshot()` says and every mutation notifies the
+     * subscribers, so listing state never lives in a component that a remount would
+     * recreate.
+     */
+    class DirectoryTree {
+      /**
+       * @param options - session, root, faces, cache and owning tab.
+       */
+      constructor(options) {
+        this.tabId = options.tabId
+        this.sessionId = options.sessionId
+        this.root = options.root
+        this.list = options.list
+        this.watch = options.watch
+        this.cache = options.cache
+        this.levels = new Map()
+        this.expanded = new Set(Array.isArray(options.cache.expanded) ? options.cache.expanded : [])
+        this.expanded.add(this.root)
+        this.selected = typeof options.cache.selected === 'string' ? options.cache.selected : undefined
+        this.autoRefresh = options.cache.autoRefresh !== false
+        this.listeners = new Set()
+        this.reads = new Map()
+        this.watches = new Map()
+        this.disposed = false
+      }
+
+      /** @returns the current view state as plain data. */
+      snapshot() {
+        const levels = {}
+        for (const [path, level] of this.levels) levels[path] = level
+        return {
+          root: this.root,
+          levels,
+          expanded: [...this.expanded],
+          selected: this.selected,
+          autoRefresh: this.autoRefresh,
+          scrollTop: this.cache.scrollTop,
+        }
+      }
+
+      /**
+       * Observe this tree's mutations.
+       * @param listener - synchronous invalidation callback.
+       * @returns unsubscribe callback.
+       */
+      subscribe(listener) {
+        this.listeners.add(listener)
+        return () => {
+          this.listeners.delete(listener)
+        }
+      }
+
+      /** Publish one mutation and persist the view state for a remount. */
+      emit() {
+        this.cache.expanded = [...this.expanded]
+        this.cache.selected = this.selected
+        this.cache.autoRefresh = this.autoRefresh
+        if (this.disposed) return
+        for (const listener of [...this.listeners]) listener()
+      }
+
+      /** Start the root level and its watch. */
+      start() {
+        this.load(this.root)
+        this.observe(this.root)
+      }
+
+      /**
+       * Load one directory into its level slot; one read in force per path.
+       * @param path - absolute directory path.
+       */
+      load(path) {
+        if (this.disposed) return
+        const previous = this.reads.get(path)
+        if (previous !== undefined) previous.abort()
+        const controller = typeof AbortController === 'function' ? new AbortController() : undefined
+        if (controller !== undefined) this.reads.set(path, controller)
+        this.levels.set(path, { kind: 'loading' })
+        this.emit()
+        const signal = controller !== undefined ? controller.signal : undefined
+        const list = this.list
+        Promise.resolve()
+          .then(() => (typeof list === 'function' ? list(this.sessionId, path, signal) : undefined))
+          .then((result) => {
+            if (this.disposed) return
+            if (controller !== undefined && controller.signal.aborted) return
+            if (result !== undefined && result !== null && result.ok === true
+              && result.value !== undefined && result.value !== null) {
+              this.levels.set(path, {
+                kind: 'ready',
+                entries: Array.isArray(result.value.entries) ? result.value.entries : [],
+                truncated: result.value.truncated === true,
+              })
+              this.emit()
+              return
+            }
+            const failure = result !== undefined && result !== null && result.error !== undefined
+              ? result.error
+              : { code: UNAVAILABLE, message: '' }
+            this.levels.set(path, { kind: 'failed', failure })
+            this.emit()
+          })
+          .catch((error) => {
+            if (this.disposed) return
+            if (controller !== undefined && controller.signal.aborted) return
+            this.levels.set(path, {
+              kind: 'failed',
+              failure: { code: 'workspace-download/read-failed', message: messageOf(error) },
+            })
+            this.emit()
+          })
+      }
+
+      /**
+       * Observe one directory for changes, when the face offers a watch.
+       * @param path - absolute directory path.
+       */
+      observe(path) {
+        if (this.disposed || typeof this.watch !== 'function') return
+        const previous = this.watches.get(path)
+        if (previous !== undefined) previous.abort()
+        const controller = typeof AbortController === 'function' ? new AbortController() : undefined
+        if (controller === undefined) return
+        this.watches.set(path, controller)
+        const signal = controller.signal
+        const watch = this.watch
+        const follow = async () => {
+          for await (const event of watch(this.sessionId, path, signal)) {
+            if (this.disposed || signal.aborted) return
+            if (event === 'ready') continue
+            if (event === 'change' && this.autoRefresh) this.load(path)
+          }
+        }
+        follow().catch((error) => {
+          if (this.disposed || signal.aborted) return
+          const code = error !== undefined && error !== null && typeof error === 'object' && 'code' in error
+            ? error.code
+            : undefined
+          if (code === 'workspace-file/watch-unsupported') return
+          const level = this.levels.get(path)
+          if (level === undefined || level.kind === 'loading') {
+            this.levels.set(path, {
+              kind: 'failed',
+              failure: { code: 'workspace-download/read-failed', message: messageOf(error) },
+            })
+            this.emit()
+          }
+        })
+      }
+
+      /**
+       * Stop observing one directory.
+       * @param path - absolute directory path.
+       */
+      unobserve(path) {
+        const controller = this.watches.get(path)
+        if (controller === undefined) return
+        controller.abort()
+        this.watches.delete(path)
+      }
+
+      /**
+       * Open or close one directory, selecting it either way.
+       * @param path - absolute directory path.
+       */
+      toggle(path) {
+        if (this.expanded.has(path)) {
+          this.expanded.delete(path)
+          this.unobserve(path)
+        } else {
+          this.expanded.add(path)
+          this.load(path)
+          this.observe(path)
+        }
+        this.selected = path
+        this.emit()
+      }
+
+      /** Reload every open directory. */
+      refresh() {
+        for (const path of this.expanded) this.load(path)
+      }
+
+      /**
+       * Turn automatic refresh on or off, reloading once when it comes back.
+       * @param enabled - the new preference.
+       */
+      setAutoRefresh(enabled) {
+        this.autoRefresh = enabled
+        if (enabled) this.refresh()
+        this.emit()
+      }
+
+      /**
+       * Record the body's scroll offset for a remount.
+       * @param scrollTop - offset in px.
+       */
+      scrolled(scrollTop) {
+        this.cache.scrollTop = scrollTop
+      }
+
+      /** End every read and watch this tree owns. */
+      dispose() {
+        if (this.disposed) return
+        this.disposed = true
+        for (const controller of this.reads.values()) controller.abort()
+        this.reads.clear()
+        for (const controller of this.watches.values()) controller.abort()
+        this.watches.clear()
+        this.listeners.clear()
+        TREE_CACHE.delete(this.tabId)
+      }
+    }
+
+    /**
+     * One row of the taken-over file tree: a directory with its expander, a file
+     * that opens in the preview, or a target that cannot be opened.
+     * @param props - entry, parent path, snapshot, copy, session and gestures.
+     * @returns the row element.
+     */
+    function TreeRow(props) {
+      const entry = props.entry
+      const t = props.t
+      const path = joinPath(props.parent, entry.name)
+      const isDirectory = entry.type === 'directory'
+      const isFile = entry.type === 'file'
+      const expanded = props.snapshot.expanded.includes(path)
+      const selected = props.snapshot.selected === path
+      const nameContent = jsx.jsxs(jsx.Fragment, { children: [
+        jsx.jsx('span', {
+          className: 'dshwd-caret',
+          'data-expanded': expanded ? 'true' : 'false',
+          'aria-hidden': 'true',
+          children: isDirectory ? jsx.jsx(primitives.IconChevronRightOutlineRegular, {}) : null,
+        }),
+        entryIcon(entry, isDirectory),
+        jsx.jsx('span', { className: 'dshwd-name', children: entry.name }),
+        typeof entry.size === 'number'
+          ? jsx.jsx('span', { className: 'dshwd-size', children: primitives.fileSizeText(entry.size) })
+          : null,
+      ] })
+      const downloadLabel = isFile
+        ? t('row.downloadFile', { name: entry.name })
+        : t('row.downloadDir', { name: entry.name })
+      let row
+      if (isDirectory) {
+        row = jsx.jsx('button', {
+          type: 'button',
+          className: 'dshwd-row',
+          'data-files-entry': 'directory',
+          'data-files-path': path,
+          'aria-expanded': expanded ? 'true' : 'false',
+          'aria-selected': selected ? 'true' : undefined,
+          'aria-label': t('tree.selectFolder', { name: entry.name }),
+          title: expanded ? t('tree.collapse', { name: entry.name }) : t('tree.expand', { name: entry.name }),
+          onClick: () => {
+            if (typeof props.onToggle === 'function') props.onToggle(path)
+          },
+          children: nameContent,
+        })
+      } else if (isFile) {
+        row = jsx.jsx('button', {
+          type: 'button',
+          className: 'dshwd-row',
+          'data-files-entry': 'file',
+          'data-files-path': path,
+          onClick: () => {
+            if (typeof props.onOpen === 'function') props.onOpen(path)
+          },
+          children: nameContent,
+        })
+      } else {
+        return jsx.jsx('li', {
+          className: 'dshwd-item',
+          'data-files-entry': 'other',
+          'data-files-path': path,
+          children: jsx.jsx('span', {
+            className: 'dshwd-rowStatic',
+            'data-files-entry': 'other',
+            'data-files-path': path,
+            'aria-disabled': 'true',
+            title: t('row.unsupported'),
+            children: nameContent,
+          }),
+        })
+      }
+      const action = isFile || isDirectory
+        ? jsx.jsx(RowDownloadButton, {
+          sessionId: props.sessionId,
+          path,
+          kind: isFile ? 'file' : 'zip',
+          t,
+          label: downloadLabel,
+        })
+        : null
+      return jsx.jsxs('li', {
+        className: 'dshwd-item',
+        'data-files-entry': entry.type,
+        'data-files-path': path,
+        children: [
+          jsx.jsx('div', { className: 'dshwd-rowWrap', children: [row, action] }),
+          expanded && isDirectory
+            ? jsx.jsx('ul', { className: 'dshwd-level', children: treeRows({ ...props, path, parent: path }) })
+            : null,
+        ],
+      })
+    }
+
+    /**
+     * One directory's rows: its state while listing, its entries once listed.
+     * @param props - absolute path, snapshot, copy, session and gestures.
+     * @returns the row elements.
+     */
+    function treeRows(props) {
+      const level = props.snapshot.levels[props.path]
+      if (level === undefined || level.kind === 'loading') {
+        return [jsx.jsx('li', { key: 'loading', className: 'dshwd-note', 'data-files-row': 'loading', children: props.t('pane.loading') })]
+      }
+      if (level.kind === 'failed') {
+        return [jsx.jsxs('li', {
+          key: 'failed',
+          className: 'dshwd-note dshwd-error',
+          'data-files-row': 'failed',
+          'data-files-code': level.failure !== undefined && level.failure !== null ? level.failure.code : undefined,
+          children: [
+            jsx.jsx('span', { role: 'alert', children: treeFailureLine(props.t, level.failure) }),
+            jsx.jsx(primitives.Button, {
+              size: 'sm',
+              onClick: () => {
+                if (typeof props.onRetry === 'function') props.onRetry(props.path)
+              },
+              children: props.t('tree.retry'),
+            }),
+          ],
+        })]
+      }
+      const entries = orderEntries(level.entries)
+      const rows = []
+      if (entries.length === 0) {
+        rows.push(jsx.jsx('li', { key: 'empty', className: 'dshwd-note', 'data-files-row': 'empty', children: props.t('tree.empty') }))
+      }
+      for (const entry of entries) {
+        rows.push(jsx.jsx(TreeRow, { key: entry.name, ...props, entry }))
+      }
+      if (level.truncated === true) {
+        rows.push(jsx.jsx('li', { key: 'truncated', className: 'dshwd-note', 'data-files-row': 'truncated', children: props.t('tree.truncated') }))
+      }
+      return rows
+    }
+
+    /**
+     * Say why one directory could not be listed.
+     * @param t - copy function.
+     * @param failure - settled listing failure.
+     * @returns the line to show under the directory.
+     */
+    function treeFailureLine(t, failure) {
+      const code = failure !== undefined && failure !== null ? failure.code : undefined
+      if (code === 'workspace-file/not-found') return t('error.notFound')
+      if (code === 'workspace-file/outside-workspace') return t('error.outsideWorkspace')
+      if (code === 'workspace-file/not-directory') return t('error.notDirectory')
+      return t('tree.error', { message: failureText(t, failure) })
+    }
+
+    /**
+     * Render the taken-over file tree: path header with its tools and the lazily
+     * loaded levels below it.
+     * @param props - snapshot, copy, session, gestures and the header's extension slot.
+     * @returns the tree element tree.
+     */
+    function FilesTreeView(props) {
+      const t = props.t
+      const snapshot = props.snapshot
+      const root = snapshot !== undefined && snapshot !== null ? snapshot.root : undefined
+      if (typeof root !== 'string' || root === '') {
+        return jsx.jsx('div', {
+          className: 'dshwd-root',
+          'data-files-state': 'no-workspace',
+          children: jsx.jsx('div', {
+            className: 'dshwd-status',
+            role: 'status',
+            children: jsx.jsx('p', { className: 'dshwd-statusLine', children: t('tree.noWorkspace') }),
+          }),
+        })
+      }
+      const selected = typeof snapshot.selected === 'string' ? snapshot.selected : undefined
+      const current = selected !== undefined ? selected : root
+      const downloadLabel = selected !== undefined ? t('tree.downloadSelected') : t('tree.downloadWorkspace')
+      const header = jsx.jsxs('div', {
+        className: 'dshwd-header',
+        'data-files-header': true,
+        children: [
+          jsx.jsx(primitives.PathLabel, {
+            path: current,
+            className: 'dshwd-path',
+            'data-files-path': true,
+          }),
+          toolButton({
+            kind: 'auto-refresh',
+            label: snapshot.autoRefresh ? t('tree.autoRefresh.disable') : t('tree.autoRefresh.enable'),
+            pressed: snapshot.autoRefresh ? 'true' : 'false',
+            icon: snapshot.autoRefresh
+              ? jsx.jsx(primitives.IconPauseOutlineRegular, {})
+              : jsx.jsx(primitives.IconPlayOutlineRegular, {}),
+            onClick: () => {
+              if (typeof props.onAutoRefresh === 'function') props.onAutoRefresh(!snapshot.autoRefresh)
+            },
+          }),
+          toolButton({
+            kind: 'reload',
+            label: t('action.refresh'),
+            icon: jsx.jsx(primitives.IconRefreshOutlineRegular, {}),
+            onClick: () => {
+              if (typeof props.onRefresh === 'function') props.onRefresh()
+            },
+          }),
+          jsx.jsx(ToolbarDownloadButton, {
+            sessionId: props.sessionId,
+            path: current,
+            kind: 'zip',
+            label: downloadLabel,
+            ariaLabel: downloadLabel,
+            t,
+          }),
+          typeof props.renderActions === 'function' ? props.renderActions(current) : null,
+        ],
+      })
+      return jsx.jsxs('div', {
+        className: 'dshwd-root',
+        'data-files-state': 'tree',
+        'data-files-root': root,
+        children: [
+          header,
+          jsx.jsx('div', {
+            ref: props.bodyRef,
+            className: 'dshwd-body',
+            'data-files-body': true,
+            onScroll: (event) => {
+              if (typeof props.onScrolled === 'function') props.onScrolled(event.currentTarget.scrollTop)
+            },
+            children: jsx.jsx('ul', {
+              className: 'dshwd-level',
+              children: treeRows({
+                path: root,
+                parent: root,
+                snapshot,
+                t,
+                sessionId: props.sessionId,
+                onToggle: props.onToggle,
+                onOpen: props.onOpen,
+                onRetry: props.onRetry,
+              }),
+            }),
+          }),
+        ],
+      })
+    }
+
+    /**
+     * The taken-over file tree body: owns the tree controller, restores the
+     * scroll offset and forwards the tab's refresh command.
+     * @param props - tab hook, session props, copy, faces and the header slot.
+     * @returns the tree element tree.
+     */
+    function FilesTreeBody(props) {
+      const t = react.useMemo(() => slotCopy(props.t), [props.t])
+      const tabInfo = readTabInfo(props.useTabInfo)
+      const tab = tabInfo !== undefined ? tabInfo.tab : undefined
+      const tabId = tab !== undefined ? tab.id : undefined
+      const lifetime = tab !== undefined ? tab.signal : undefined
+      const sessionId = props.sessionId
+      const cwd = typeof props.useSessions === 'function'
+        ? props.useSessions((sessions) => {
+          const row = sessions !== undefined && sessions !== null && sessions.byId !== undefined
+            ? sessions.byId[sessionId]
+            : undefined
+          return row !== undefined && row !== null ? row.cwd : undefined
+        })
+        : undefined
+      const listRef = react.useRef(props.listWorkspace)
+      const watchRef = react.useRef(props.watchWorkspace)
+      react.useEffect(() => {
+        listRef.current = props.listWorkspace
+        watchRef.current = props.watchWorkspace
+      }, [props.listWorkspace, props.watchWorkspace])
+      const bodyRef = react.useRef(null)
+      const tree = react.useMemo(() => {
+        if (typeof cwd !== 'string' || cwd === '' || tabId === undefined) return undefined
+        return new DirectoryTree({
+          tabId,
+          sessionId,
+          root: cwd,
+          cache: treeCacheFor(tabId),
+          list: (ownerSession, path, signal) => {
+            const list = listRef.current
+            return typeof list === 'function'
+              ? list(ownerSession, path, signal)
+              : Promise.resolve({ ok: false, error: { code: UNAVAILABLE, message: '' } })
+          },
+          watch: (ownerSession, path, signal) => {
+            const watch = watchRef.current
+            if (typeof watch !== 'function') {
+              return (async function* empty() {})()
+            }
+            return watch(ownerSession, path, signal)
+          },
+        })
+      }, [sessionId, cwd, tabId])
+      const [, setVersion] = react.useState(0)
+      react.useEffect(() => {
+        if (tree === undefined) return undefined
+        const unsubscribe = tree.subscribe(() => setVersion((value) => value + 1))
+        tree.start()
+        const dispose = () => {
+          unsubscribe()
+          tree.dispose()
+        }
+        const listens = lifetime !== undefined && typeof lifetime.addEventListener === 'function'
+        if (listens) {
+          if (lifetime.aborted === true) dispose()
+          else lifetime.addEventListener('abort', dispose, { once: true })
+        }
+        return () => {
+          if (listens) lifetime.removeEventListener('abort', dispose)
+          dispose()
+        }
+      }, [tree, lifetime])
+      react.useEffect(() => {
+        const body = bodyRef.current
+        if (tree === undefined || body === null || body === undefined) return
+        body.scrollTop = tree.cache.scrollTop
+      })
+      react.useEffect(() => {
+        if (tab === undefined || tab.actions === undefined || typeof tab.actions.bindCommands !== 'function') return undefined
+        return tab.actions.bindCommands({
+          refresh: () => {
+            if (tree !== undefined) tree.refresh()
+          },
+        })
+      }, [tab, tree])
+      const snapshot = tree !== undefined
+        ? tree.snapshot()
+        : { root: cwd, levels: {}, expanded: [], selected: undefined, autoRefresh: true, scrollTop: 0 }
+      return jsx.jsx(FilesTreeView, {
+        snapshot,
+        t,
+        sessionId,
+        bodyRef,
+        onToggle: (path) => {
+          if (tree !== undefined) tree.toggle(path)
+        },
+        onOpen: (path) => {
+          if (tab === undefined || tab.actions === undefined || typeof tab.actions.openResource !== 'function') return
+          tab.actions.openResource(fileAddressFor(sessionId, cwd, path))
+        },
+        onRefresh: () => {
+          if (tree !== undefined) tree.refresh()
+        },
+        onRetry: (path) => {
+          if (tree !== undefined) tree.load(path)
+        },
+        onAutoRefresh: (enabled) => {
+          if (tree !== undefined) tree.setAutoRefresh(enabled)
+        },
+        onScrolled: (scrollTop) => {
+          if (tree !== undefined) tree.scrolled(scrollTop)
+        },
+        renderActions: (absolutePath) => (typeof props.renderSlot === 'function'
+          ? props.renderSlot('sidebar.right.tab.files.actions', { absolutePath })
+          : null),
+      })
+    }
+
+    /**
+     * The taken-over tree's chip: the folder glyph followed by the title the
+     * registry captured when the tab opened.
+     * @param props - tab hook.
+     * @returns the chip contents.
+     */
+    function FilesTitle(props) {
+      const tabInfo = readTabInfo(props.useTabInfo)
+      const title = tabInfo !== undefined && tabInfo.tab !== undefined ? tabInfo.tab.title : ''
+      return jsx.jsxs(jsx.Fragment, { children: [
+        jsx.jsx(primitives.FileTypeIcon, { kind: 'folder', size: 16, className: 'dshwd-titleIcon' }),
+        title,
+      ] })
     }
 
     /**
@@ -1046,6 +1927,53 @@ window.__ModuleLoader__.load({
             ok: false,
             error: { code: 'workspace-download/read-failed', message: messageOf(error) },
           })
+        }
+      }
+    }
+
+    /**
+     * Bind directory observation to the workspace files Remote namespace.
+     *
+     * The scope that registers the tree declared `remote.workspaceFiles`, so the
+     * namespace is readable here. The stream reports `ready` once watching starts
+     * and `change` for every invalidation; a provider that cannot watch at all
+     * (`workspace-file/watch-unsupported`) simply ends the stream, which leaves the
+     * tree readable but not self-refreshing.
+     * @param ctx - the tree's scope, which declared the Remote services.
+     * @returns the watcher the tree follows.
+     */
+    function createWatchWorkspace(ctx) {
+      return async function* watchWorkspace(sessionId, path, signal) {
+        let workspaceFiles
+        try {
+          const remote = ctx.remote
+          workspaceFiles = remote !== undefined && remote !== null ? remote.workspaceFiles : undefined
+        } catch (error) {
+          workspaceFiles = serviceOf(ctx, 'remote.workspaceFiles')
+        }
+        if (workspaceFiles === undefined || workspaceFiles === null
+          || typeof workspaceFiles.changes !== 'function') return
+        let stream
+        try {
+          stream = workspaceFiles.changes(sessionId, path, signal)
+        } catch (error) {
+          return
+        }
+        try {
+          for await (const frame of stream) {
+            if (signal !== undefined && signal.aborted === true) return
+            const kind = frame !== undefined && frame !== null ? frame.kind : undefined
+            if (kind === 'ready' || kind === 'change') yield kind
+          }
+        } catch (error) {
+          if (signal !== undefined && signal.aborted === true) return
+          const code = error !== undefined && error !== null && typeof error === 'object' && 'code' in error
+            ? error.code
+            : undefined
+          if (code === 'workspace-file/watch-unsupported') return
+          throw error
+        } finally {
+          if (stream !== undefined && typeof stream.dispose === 'function') stream.dispose()
         }
       }
     }
@@ -1192,6 +2120,23 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The taken-over file tree's static definition. It names the shipped `files` kind
+     * with the highest band, so the registry resolves that kind to this implementation
+     * and restores the shipped one when this registration ends. The shipped guide entry
+     * keeps opening `files`, so no second guide entry is contributed.
+     * @param t - copy function.
+     * @returns the registry definition to register.
+     */
+    function filesDefinition(t) {
+      return {
+        id: FILES_ID,
+        kind: 'files',
+        priority: 'extension',
+        title: () => t('tree.title'),
+      }
+    }
+
+    /**
      * Register one slot entry, waiting for the seat's declaration when the slot
      * runtime offers that wait, and registering directly otherwise.
      * @param ctx - browser context owning the registration.
@@ -1208,19 +2153,14 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Register the two action seats, each waiting for the seat's declaration.
-     * @param ctx - browser context owning the registrations.
+     * Register the preview toolbar's download entry. The file tree header draws its own
+     * download control, because that seat always hands the workspace root; the tree's
+     * header control follows the reader's selection instead.
+     * @param ctx - browser context owning the registration.
      * @param slots - slot registry.
      * @param t - registration-time copy.
      */
-    function registerActions(ctx, slots, t) {
-      registerSeat(ctx, slots, {
-        name: 'sidebar.right.tab.files.actions',
-        id: TAB_ID,
-        order: 100,
-        label: () => t('action.downloadWorkspace'),
-        locale: NS,
-      }, FilesDownloadAction, 'workspace-download: files action')
+    function registerDocumentAction(ctx, slots, t) {
       registerSeat(ctx, slots, {
         name: 'sidebar.right.tab.document.actions',
         id: TAB_ID,
@@ -1231,17 +2171,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Register the page type, its body and its chip title.
+     * Register the standalone download page: its type, its body and its chip title.
      * @param ctx - child scope declaring `sidebarRightTabs` and the Remote services.
      * @param tabs - tab registry.
+     * @param slots - slot registry.
      * @param t - registration-time copy.
      */
-    function registerPage(ctx, tabs, t) {
-      const slots = serviceOf(ctx, 'slots')
-      if (slots === undefined || typeof slots.register !== 'function') {
-        warn('slot registry unavailable; download page body not registered')
-        return
-      }
+    function registerDownloadPage(ctx, tabs, slots, t) {
       hold(ctx, () => tabs.register(tabDefinition(t)), 'workspace-download: tab type')
       const listWorkspace = createListWorkspace(ctx)
       registerSeat(ctx, slots, {
@@ -1255,6 +2191,35 @@ window.__ModuleLoader__.load({
         key: TAB_ID,
         locale: NS,
       }, DownloadTabTitle, 'workspace-download: pane title')
+    }
+
+    /**
+     * Take the shipped file tree over: its type, its body and its chip title.
+     *
+     * The body declares the `sidebar.right.tab.files.actions` seat, so entries other
+     * plugins contributed there keep rendering in the header. Failing to register any of
+     * this leaves the shipped tree in place, which is the intended degradation.
+     * @param ctx - child scope declaring `sidebarRightTabs` and the Remote services.
+     * @param tabs - tab registry.
+     * @param slots - slot registry.
+     * @param t - registration-time copy.
+     */
+    function registerFilesTree(ctx, tabs, slots, t) {
+      hold(ctx, () => tabs.register(filesDefinition(t)), 'workspace-download: files type')
+      const listWorkspace = createListWorkspace(ctx)
+      const watchWorkspace = createWatchWorkspace(ctx)
+      registerSeat(ctx, slots, {
+        name: 'sidebar.right.pane.tab',
+        key: FILES_ID,
+        locale: NS,
+        children: { 'sidebar.right.tab.files.actions': { kind: 'list', scope: 'session' } },
+        inject: () => ({ listWorkspace, watchWorkspace }),
+      }, FilesTreeBody, 'workspace-download: files body')
+      registerSeat(ctx, slots, {
+        name: 'sidebar.right.pane.tab.title',
+        key: FILES_ID,
+        locale: NS,
+      }, FilesTitle, 'workspace-download: files title')
     }
 
     /**
@@ -1279,20 +2244,27 @@ window.__ModuleLoader__.load({
           warn('slot registry unavailable; nothing registered')
           return
         }
-        const t = contextCopy(ctx)
+        injectStyles(typeof document !== 'undefined' ? document : undefined)
         whenAvailable(ctx, 'locale', (scope) => {
           const locale = serviceOf(scope, 'locale')
           if (locale === undefined || typeof locale.register !== 'function') return
           hold(scope, () => locale.register(NS, { zh, en }), 'workspace-download: dictionaries')
         })
-        registerActions(ctx, slots, t)
+        registerDocumentAction(ctx, slots, contextCopy(ctx))
         whenAvailable(ctx, ['sidebarRightTabs', 'remote', 'remote.workspaceFiles'], (scope) => {
           const tabs = serviceOf(scope, 'sidebarRightTabs')
           if (tabs === undefined || typeof tabs.register !== 'function') {
-            warn('tab registry unavailable; download page not registered')
+            warn('tab registry unavailable; download page and file tree not registered')
             return
           }
-          registerPage(scope, tabs, contextCopy(scope))
+          const pageSlots = serviceOf(scope, 'slots')
+          if (pageSlots === undefined || typeof pageSlots.register !== 'function') {
+            warn('slot registry unavailable; download page and file tree not registered')
+            return
+          }
+          const pageCopy = contextCopy(scope)
+          registerDownloadPage(scope, tabs, pageSlots, pageCopy)
+          registerFilesTree(scope, tabs, pageSlots, pageCopy)
         })
       } catch (error) {
         warn(`apply failed: ${messageOf(error)}`)
@@ -1330,6 +2302,16 @@ window.__ModuleLoader__.load({
       ToolbarDownloadView,
       RowDownloadView,
       DownloadPaneView,
+      FilesTreeView,
+      FilesTreeBody,
+      DirectoryTree,
+      treeCacheFor,
+      filesDefinition,
+      fileAddressFor,
+      sessionFileAddress,
+      orderEntries,
+      injectStyles,
+      CSS,
     }
     return module.exports
   },
