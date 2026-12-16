@@ -8,8 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Safe-by-default composition: the shipped workspace file tree is left untouched unless
+  `config.filesTree: takeover` opts into the tree takeover (see `docs/configuration.md`).
+- Opt-in tree takeover: per-row downloads for files and folders, plus a header button that
+  downloads the selected folder (or the workspace root when nothing is selected).
+- Cross-package composition test (`test/client/compat.test.mjs`): our bundle and the shipped
+  `ui-sidebar-files` bundle must both activate, in either load order.
 - Host download route `GET|HEAD /api/workspace.download` on the shared, authenticated `/api` channel.
 - Streamed single-file downloads and streamed directory ZIP archives with a pre-scan for size and entry caps.
 - Session-workspace fencing for directory targets; symlinks inside archives are skipped and reported.
-- Three browser entry points: workspace file tree header action, document preview toolbar action, and a dedicated **下载** page in the right sidebar with breadcrumbs and per-row downloads.
+- Browser entry points: the document preview toolbar action and a dedicated **下载** page in the right sidebar with breadcrumbs and per-row downloads; the workspace file tree header action exists only in takeover mode.
 - Isolated QA harness (`scripts/qa-boot.sh`, `scripts/qa-e2e.sh`) and client-bundle contract tests.
