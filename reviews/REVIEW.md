@@ -631,7 +631,7 @@ CHECK no truncation (EOCD complete): true
 
 - **实测**：`FilesTreeView` 传入 `entries: [null]` → `Cannot read properties of null (reading 'type')`。
 - **可达性**：`workspaceFiles.list` 的返回被 zod 校验（`name`/`type` 必填），今天不可达；但 `load()` 只做了 `Array.isArray(entries)`，没有过滤元素。
-- **放大因素**：我在 shell bundle 里只找到 React 自身的 `getDerivedStateFromError`，**没有产品级 error boundary** 包住 `sidebar.right.pane.tab`；渲染期抛错会把整棵 React 树卸载 → 白屏。
+- **放大因素（⚠️ 此判断已被 §11.3 更正）**：我当时只 grep 了 `dsh-web-frontend` 的 shell bundle，得出「没有产品级 error boundary」——**这是错的**：`@deepseek-ai/dsh-client-ui-renderer`（web profile 内的 `ui-renderer`）为每个 session 作用域条目包了 `SlotErrorBoundary`。真实失败形态是「裸 crash face + 条目被 abdicate」，不是白屏。详见 §11.3。
 - **建议**：在 `load()` 收敛时过滤（`entry !== null && typeof entry === 'object' && typeof entry.name === 'string'`），代价一行；这是接管官方 UI 后唯一「我们的 bug 会拖垮整个界面」的放大路径，值得加。
 
 #### P2-5 符号链接行看起来可下载，点下载得到 409
@@ -708,10 +708,10 @@ CHECK no truncation (EOCD complete): true
 | 缺 primitives 导致渲染崩 | ✅ 不成立 | 所用 14 个 primitives **全部**存在于 shell 的 primitives 模块导出（逐个在 `dsh-web-frontend` bundle 中确认）；且 `primitives.X` 都是渲染期解引用，factory 期不解引用 → 即使缺失也不会在加载期炸 |
 | factory 加载期抛错 | ✅ 不成立 | `loadBundle({primitives:{}})`（空 primitives）仍能返回 `{name,inject,apply}`，`filesDefinition` 可调用 |
 | 无工作区 / 无 tab / 无 `useSessions` | ✅ 安全 | 三种降级都渲染 `no-workspace` 状态块，不抛 |
-| listing 元素畸形 | ⚠️ **P2-4** | `entries:[null]` 渲染抛 `Cannot read properties of null`；zod 校验下不可达，但无 error boundary 放大 |
+| listing 元素畸形 | ✅ 已修（§11） | 控制器/页面/排序三处过滤 `sanitizeEntries`；另有 `RenderBoundary` 兜底 |
 | `remote.workspaceFiles` 缺失 | ✅ 安全 | 作用域 inject 未满足 → 整块不注册，**官方树保留**（不会接管后无法渲染） |
 | `apply` 内注册抛错 | ✅ 安全（修复版） | `whenAvailable` 的 `run` 有 try/catch；修复版顺序保证 body 失败时官方树仍在 |
-| 渲染期抛错 | ⚠️ 无产品级 error boundary | shell 内只有 React 自身 `getDerivedStateFromError`；这是 P2-4 被放大的原因 |
+| 渲染期抛错 | ✅ 有产品级兜底（§11.3 更正） | `dsh-client-ui-renderer` 的 `SlotErrorBoundary` 包住每个 session 条目；我们另加 `RenderBoundary` 是纵深防御 |
 
 ### 8.9 e2e 回归（`./scripts/qa-e2e.sh`，数据根已迁到 `/tmp/dsh-wd-qa`）
 
@@ -997,3 +997,217 @@ FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "si
 | P2-H2 | `connection?.fetch` 读取在 try 之外 | P2 | 一行挪进 try |
 | §8.4 P2-2 | 树状态缓存（滚动/展开）实为死代码，恢复后子目录永久「加载中」 | P2 | takeover 模式下才有意义，随 takeover 评估一起处理 |
 | §8.4 P2-3 / P2-4 / P2-5 / P2-6 | autoRefresh 关闭后 watch 仍跑 / 畸形 listing 无 error boundary / 软链行看起来可下载 / SPEC 4.1 描述过时 | P2 | 记录在案，不阻断 |
+
+---
+
+## 十一、增量评审：P2-2/3/4/5 修复与灰度开放 takeover
+
+> 评审对象：`eb4b595`（client-dev 的 P2-2/3/4/5 修复）。
+> 方式：只读复核 + 独立探针（不复用 owner 结论）+ 门禁负向自检。
+> 结论：**可以灰度开放 takeover**（条件与步骤见 §11.6）。
+
+### 11.1 结论
+
+| 项 | 结论 |
+|---|---|
+| P2-2 keepMounted 方案 | ✅ 成立；官方语义核实为「**首次可见后保活，隐藏时 `hidden`+`inert`**」 |
+| P2-3 watch 生命周期 | ✅ 关闭即 abort、关闭期不新开、重开重新 observe 且无重复流 |
+| P2-4 error boundary + sanitize | ✅ 成立；**并且更正了我此前一条错误判断**（官方有产品级 boundary） |
+| P2-5 符号链接文案 | ✅ 已改，中英双语 |
+| 门禁负向自检 | ✅ 两条都独立复现为红色 |
+| P2-H2（§10 遗留） | ✅ 已顺手修掉 |
+| **是否放行灰度** | **放行**，但按 §11.6 的步骤与检查清单来 |
+
+**没有新的 P0/P1。** 唯一需要你注意的是一条**评审事实更正**（§11.3）：我此前说「shell 没有产品级 error boundary」是错的。
+
+### 11.2 P2-2：keepMounted 的真实语义（读源码，不是读注释）
+
+**官方注册表**（`dsh-client-ui-sidebar-right/lib/client.js:1371`）：
+
+```js
+const retained = seat === "sidebar.right.pane.tab" && definition?.keepMounted === true;
+useLayoutEffect(() => retained ? retainTab(tab.id, signal) : void 0, [...])
+```
+
+`retainTab`（`:1779-1796`）按 `tabId` 计数并挂在 `tab.signal` 上，`tab.signal` 结束时释放。而**真正的保活逻辑**在 dockkit 的 tab host（shell bundle `index-BXV-oxvX.js` 的 `_Z` 函数）：
+
+```js
+const _ = p && y && (g || e.expanded)          // 当前是否可见
+const w = h?.(i) ?? false                       // keepMounted
+const [k, S] = useState(_); _ && !k && S(true)  // 一旦可见过就记住（"once mounted, stays mounted"）
+...
+children: [ k && (w || p && y) ? t.renderTab(i) : null, ... ]
+... section 属性: hidden: !y, aria-hidden: !_ || undefined, O.inert = !_
+```
+
+**语义结论（三点，都与注释一致）**：
+1. **首次可见后才保活**（`_ && !k` 才置 `k`）——不会预先挂载从未打开的 tab；
+2. **隐藏时保留 DOM**：不是卸载，而是 `hidden` + `aria-hidden` + `inert` + 失焦（还把焦点从隐藏区 blur 掉）；
+3. 官方 `files` 类型没有 `keepMounted`，所以**这是我们自己开的开关**，语义由官方 dockkit 实现（不是我们自造）。
+
+**「切 tab 再切回状态保留」成立**：body 不卸载 → `DirectoryTree` 实例存活 → `expanded`/`selected`/`autoRefresh`/`scrollTop` 都在实例上；`body.scrollTop` 由 effect 恢复（`client.js` 的 `if (body.scrollTop !== tree.scrollTop) body.scrollTop = tree.scrollTop`）。`TREE_CACHE`/`treeCacheFor` 已删除，**只有一份状态**——这消掉了我 §8.4 P2-2 指出的「死缓存 + 恢复后子目录永久加载中」两个问题。
+
+**多会话/后台影响（我特意查的）**：`SidebarSessionViews.prune()` 的保留条件是 `sessionId === selected || hasRetainedTabs`，而 `hasRetainedTabs = tabs.size > 0`（由 `retainTab` 填充）。所以**带 keepMounted tab 的后台会话不会被 prune**——即「非选中会话里开着 files tab」会让那个会话视图（DOM + store + 订阅）一直留着。这是官方既有行为（官方 `pane.tab` 用 `keepMounted` 的 tab 都一样），不是我们新引入的机制；但**我们让 files tab（最常驻的 tab）进入这个集合**，后台会话的内存足迹会略增。可接受，记录在案。
+
+**一条值得知道的残余**：`keepMounted` 只保活「挂载过」的 body。用户关掉 files tab 再打开 → 新 `tab.signal` → 新 body → 状态重置。这符合「关 tab 即丢状态」的直觉，不是缺陷。
+
+### 11.3 P2-4：RenderBoundary 复核——以及对我此前判断的更正
+
+**先更正**：我在 §8.4 P2-4 和 §8.8 写「shell 没有产品级 error boundary，渲染期抛错会卸载整棵 React 树 → 白屏」。**这是错的。** 我当时只 grep 了 `dsh-web-frontend` 的 shell bundle，没有查 `dsh-client-ui-renderer`。实际上：
+
+- `dsh-client-ui-renderer`（web profile 里就是 `ui-renderer` 行，已核实 `--dump-config`）为**每个 session 作用域条目**包了 `SlotErrorBoundary`（`lib/client.js:631-645`，用于 `StrictSessionEntry` `:1095`）：
+  - `getDerivedStateFromError` → `{ failed: true }`（`SlotAssemblyError` 会 rethrow，这是故意的：装配错误要大声失败）
+  - `componentDidCatch` → `console.error` + `reportEntryError(..., { abdicate: true })` → **该条目被 abdicate**，outlet 重新渲染到该 cell 的下一个幸存者
+  - `render()` → `<Anchor data-slot-error={slotKey} />`：**一个空锚点**（crash face）
+- 所以真实后果不是「白屏」，而是：**crash face（空 div）+ 我们的条目被 abdicate（该 kind 若还有 shadowed 的官方类型，会回退到官方）**。
+
+**因此 RenderBoundary 的价值定位要改**：它**不是**「阻止白屏的最后防线」（官方已有），而是**纵深防御**：
+- 官方兜底的 crash face 是空的（`data-slot-error` 锚点），用户看到的是**空白**且条目被 abdicate；
+- 我们的 `RenderBoundary` 给出**可读的 fallback**（`role="alert"` + 「界面渲染失败，请刷新页面或切换标签页后重试。」），**并且不 abdicate**（条目留在原位，用户刷新/切 tab 即可恢复）。
+
+**逐条回答 lead 的 4 个问题**：
+
+| # | 问题 | 结论 | 证据 |
+|---|---|---|---|
+| ① | boundary 自己渲染失败时会不会二次抛错 | **不会二次抛同一个错**：`getDerivedStateFromError` 只返回 `{failed:true}`（不 throw、不解构 error），`render()` 在 failed 时只 `return this.props.fallback`（不再触碰 children）。fallback 本身是纯静态 JSX（`RenderErrorBlock` 只读 `props.t`），实测可正常渲染出 `role="alert"` 块与文案。**唯一残余**：若 fallback 自身抛错（`props.t` 被改成抛错函数），异常会冒到官方 `SlotErrorBoundary` 被它接住（不白屏）——不会回到 React 根 | 探针：`render()` 前=CHILDREN、后=FALLBACK；fallback 渲染出 zh/en 文案；`componentDidCatch` 只 `warn(message)` 无堆栈 |
+| ② | fallback 的 `role=alert` 与文案可读 | ✅ | 实测渲染 `RenderErrorBlock`：`role="alert"` 存在；zh「界面渲染失败，请刷新页面或切换标签页后重试。」/ en「This view failed to render. Refresh the page or switch tabs and try again.」；`componentDidCatch` 的 warn 用 `messageOf(error)`——**只取 message，无堆栈**，符合硬约束 6 |
+| ③ | fake loader 无真实 React 会不会炸 | ✅ 不会 | bundle 里 `const ReactComponent = typeof react.Component === 'function' ? react.Component : class Component {...}` 做了回退；我用**不含 `Component` 的 react 桩**加载 bundle：factory 正常返回、`RenderBoundary` 可实例化、`render()`/`componentDidCatch` 都正常 |
+| ④ | 是否能阻止异常冒到 React 根 | **不是唯一防线**（官方已有 `SlotErrorBoundary`）；它阻止的是「冒到官方 boundary → 条目被 abdicate + 空 crash face」。**它自己抛错时**异常会被官方 boundary 接住，仍不会冒到根 | 上面 ①③ + 本节开头的 renderer 源码 |
+
+**RenderBoundary 同时包住了两个 body**（`FilesTreeBodyGuarded` / `DownloadPaneGuarded`，注册时替换了原组件）——实测注册的组件是 Guarded 包装，`type === RenderBoundary`，fallback 是 `RenderErrorBlock`。title 组件（`FilesTitle` / `DownloadTabTitle`）**没有**包——但 title 节点在官方 `TabSlot` 的 `titlesFor` 里也同样受 `SlotErrorBoundary` 保护，风险等价于官方自己的 `FilesTitle`（官方也没包），不构成新风险。**不算问题。**
+
+**另外**：`sanitizeEntries` 现在在**控制器、下载页容器、排序函数**三处都过滤了（`isListingEntry` = 非 null 对象 + 字符串 name）。我实测 `entries:[null]` 渲染不再抛（从前 `Cannot read properties of null (reading 'type')`）。这条比 boundary 更根本——它把畸形数据挡在视图之外。
+
+### 11.4 P2-3：watch 生命周期（实测）
+
+用 `__test.DirectoryTree` 直连跑（watch 脸记录每次开流与 signal）：
+
+```
+after start: open streams = 1 (root)
+after expand sub: open streams = 2
+--- turn autoRefresh OFF ---
+watches map size = 0 | every stream aborted = true    (/w:aborted, /w/sub:aborted)
+expand while OFF -> new streams = 0                    ✓（关闭期开目录不开流）
+--- turn autoRefresh back ON ---
+re-observe: new streams = 3 (paths = /w, /w/sub, /w/sub2)
+reload once: list calls added = 3
+duplicate streams for same path? []                    ✓（无重复开流）
+--- toggle ON again (idempotent) ---
+no new streams = true
+after dispose: all streams aborted = true
+```
+
+- `setAutoRefresh(false)` → 遍历 `watches` 全部 `unobserve`（abort）✓
+- 关闭期间 `toggle()` 展开目录 → `load()` 但**不** `observe()` ✓
+- 重新打开 → 对每个 `expanded` 目录 `observe()` 一次 + `refresh()` 一次 ✓，无重复 ✓
+- 幂等：重复设同一个值不重开流 ✓（代码里 `if (next === this.autoRefresh) { emit(); return }`）
+- `dispose()` 收尾 ✓
+
+**附带一处行为变更值得知道**：`setAutoRefresh(true)` 会重载所有展开目录（因为关闭期间可能错过变更）——这是一次 `load()`，界面上会短暂显示「加载中」。可接受，符合注释。
+
+### 11.5 P2-5 与 P2-H2
+
+- **P2-5**：三条 409 文案都补了「符号链接等特殊文件不能直接下载」，中英双语对齐（`zh`/`en` 各 4 条新文案，locale 键集仍 48/48 对齐）。
+- **P2-H2 已修**：`lib/index.js` 的 `apply` 现在**整体**包进 try（含 `serviceOf(ctx,'connection')` 与 `connection?.fetch` 读取）。我重跑 §10.3 的探针：
+  ```
+  ✓ survived: fetch is a throwing getter   [warn] cannot get property "fetch" without inject
+  ✓ survived: connection is a throwing proxy [warn] proxy trap exploded
+  ```
+  §10.3 记的那条残留边界消除了。
+
+### 11.6 门禁复核与负向自检（任务 4）
+
+**正向**：`node test/client/boot-smoke.mjs` → **4/4 PASS，`RESULT: ALL ACTIVATED`**（两顺序 × 两模式，且新断言检查了 in-force files definition 的 `keepMounted`）。
+
+**负向自检（我独立做的，两条都红）**：
+
+| 变体 | 门禁结果 | 命中点 |
+|---|---|---|
+| 去掉 `keepMounted: true` | **exit 1** | `FAIL order=shipped-first filesTree=takeover  files definition: {"id":"dsh-workspace-download/files"} (expected our takeover with keepMounted)` + `ours-first` 同 |
+| 加回 `children: { 'sidebar.right.tab.files.actions': … }` | **exit 1** | `FAIL order=ours-first filesTree=takeover  shipped ui-sidebar-files: slot "…" is already declared … ^ the SHIPPED package failed` |
+
+- 两者都在**正确的位置**变红（takeover 模式 / `ours-first` 顺序），说明门禁**既没被 keepMounted 的新断言搞坏，也没被 guard 吞掉**。
+- `keepMounted` 那条尤其值得留：它证明「我们接管的文件类型**必须**带 keepMounted」这个约束现在有自动化兜底——去掉就红。
+
+**测试基线**（我独立跑）：client **63/63**、host **66/66**、boot-smoke 4/4；e2e 报告 `pass=26 fail=0`（QA 在跑，我未重复跑）。
+
+### 11.7 灰度开放 takeover：步骤与回滚检查清单
+
+**放行结论：可以灰度。** 建议按下面的步骤，**不要**直接写进默认 patch。
+
+#### 灰度步骤（由 lead 在真实 profile 执行）
+
+1. **前置（缺一不可）**
+   - `node --test 'test/client/**/*.test.mjs'` → 63/63；
+   - `node test/client/boot-smoke.mjs` → `RESULT: ALL ACTIVATED`；
+   - `./scripts/install-local.sh status` 显示当前 profile 已装本插件，且**最近一份备份存在**（`.backups/<stamp>/` 里有 `cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`）。
+2. **备份（开启前强制）**
+   - 手动 `cp` 一份 `~/.dsh/profiles/web/cordis.patch.yml` 到仓库 `.backups/<date>-pretakeover/`（脚本已有备份机制，但**不要只依赖自动备份里的 patch**，它可能和你即将改的内容同名覆盖）。
+3. **改一行开启**
+   ```yaml
+   # ~/.dsh/profiles/web/cordis.patch.yml
+   - id: workspace-download
+     config:
+       filesTree: takeover
+   ```
+   保存后 HMR 会重载插件行；**刷新浏览器页面**后生效。
+4. **开启后立刻抓的证据**（按顺序，任一条不对就停）
+   | # | 抓什么 | 期望 |
+   |---|---|---|
+   | 1 | 页面能否加载（不是 `Failed to load plugins`） | 能 |
+   | 2 | `~/.dsh/logs/` 或启动日志 grep `did not activate` / `workspace-download` 的 error 行 | **0 命中** |
+   | 3 | 右侧栏文件树是否显示（点 guide 页「工作区文件」） | 显示我们树的样式（PathLabel + 刷新/自动刷新/下载） |
+   | 4 | 展开两层目录、点一个文件 | 展开正常、文件在预览打开 |
+   | 5 | 点目录行选中 → 头部按钮文案 | 变成「下载选中文件夹（ZIP）」 |
+   | 6 | 头部下载按钮 → 下载 ZIP | 200 且能被 `unzip -t` 通过 |
+   | 7 | 切到别的 tab 再切回 | 展开/选中/滚动位置还在（keepMounted 生效） |
+   | 8 | 关掉自动刷新 → 改一个文件 → 再打开自动刷新 | 关闭期间树不自动刷新；打开后刷新一次 |
+   | 9 | `./scripts/install-local.sh status` | 组合仍含 workspace-download |
+5. **观察窗口**：至少用一天，期间若出现「页面白屏 / 文件树空白 / 树不可用」，按下面的回滚走。
+
+#### 失败时怎么回退（**不依赖 GUI**）
+
+> 关键：`Failed to load plugins` 发生时**页面什么都点不了**，所以回滚必须是**命令行**的。
+
+```bash
+# 1) 最快：把它改回 safe（或删掉 config 行）
+#    编辑 ~/.dsh/profiles/web/cordis.patch.yml：
+#      - id: workspace-download
+#        config: { filesTree: safe }     # 或整段删掉
+#    保存即可——文件系统改动不依赖页面，HMR 重新读取后刷新页面即可恢复
+# 2) 如果页面仍起不来：用脚本回滚到最近一份备份
+./scripts/install-local.sh rollback
+# 3) 还不行：从手动备份恢复 patch
+cp .backups/<date>-pretakeover/cordis.patch.yml ~/.dsh/profiles/web/cordis.patch.yml
+# 4) 终极：从真实 profile 卸载本插件
+#    见 scripts/install-local.sh status 的提示；或 pnpm remove dsh-workspace-download
+#    然后重启 dsh web
+# 5) 每一步之后验证
+grep -c 'did not activate' <启动日志>   # 期望 0
+curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download   # 401（未认证）
+```
+
+#### 回滚检查清单（打印出来照着做）
+
+- [ ] 改 `cordis.patch.yml` 的 `filesTree` 回 `safe` 后**刷新页面**，确认 `Failed to load plugins` 消失
+- [ ] `grep 'did not activate' <启动日志>` → 0
+- [ ] `./scripts/install-local.sh rollback` 可用（备份目录存在且含 `cordis.patch.yml`）
+- [ ] 确认备份目录在 **仓库 `.backups/`**（**不在** `/tmp/dsh-wd-qa`——e2e 每次会清掉它）
+- [ ] 回滚后文件树回到官方样式（不是我们的样式）
+- [ ] 回滚后「下载」页与预览工具栏按钮仍在（safe 模式也有这两个入口）
+- [ ] 记录时间线与现象，按 `docs/lessons.md` 的事故复盘要求补一条（若失败影响 DSH 可用性）
+
+#### 灰度期间不要同时做的事
+
+- 不要同时切换其它 profile 配置或升级插件版本——一次只改一个变量，否则回滚时无法归因；
+- 不要把灰度结论直接写进默认 patch / `docs/configuration.md` 的推荐值（保持默认 `safe`），等观察窗口过后再定。
+
+### 11.8 本轮剩余 P2（均不阻断灰度，建议排期）
+
+| 编号 | 内容 | 级别 | 建议 |
+|---|---|---|---|
+| **P2-11** | `RenderBoundary` 没有重置路径：`state.failed` 一旦为 true 就一直是 fallback；而 `keepMounted` 下**切 tab 不会重新挂载** boundary → fallback 文案里「切换标签页后重试」**不成立**（只有刷新页面才恢复） | P2 | 二选一：(a) fallback 加「重试」按钮，点击 `setState({failed:false})` 重新渲染（推荐，体验最好）；(b) 把文案改成「刷新页面后重试」；(c) 在 `tab.visible` 由 false 变 true 时重置 boundary |
+| **P2-12** | `keepMounted` 让隐藏的 files tab 继续保活：watcher 仍开着（每个展开目录一条 `changes` 流），`change` 到来时即使隐藏也会 `load()`；另外带 keepMounted tab 的后台会话视图不会被 `SidebarSessionViews.prune` 回收 | P2 | 在 `FilesTreeBody` 读 `useTabInfo().tab.visible`，`visible === false` 时暂停 watcher（`unobserve` 全部）、变可见时恢复；或至少接受「隐藏仍刷新」并记录在文档里。灰度期间观察内存/连接数即可 |
+| **P2-13**（观测项） | `RenderBoundary` 只包 body，title（`FilesTitle`/`DownloadTabTitle`）没包；但官方 `TabSlot` 的 title 也受 `SlotErrorBoundary` 保护，且官方 `FilesTitle` 同样没包 → **与官方风险等价，不算缺陷** | — | 无需改；若将来 title 变复杂再考虑包 |
+
+**结论不变**：P2-11 建议在灰度期间顺手改掉文案（一行），P2-12 作为观察项；两者都不阻断灰度。
