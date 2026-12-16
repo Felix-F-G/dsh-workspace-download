@@ -31,7 +31,7 @@ case "${1:-status}" in
     git remote -v || true
     echo
     echo "gitee:"; probe "https://gitee.com/mirrors/git.git" >/dev/null 2>&1 && echo "  https 通道可用" || echo "  https 通道不可用"
-    echo "github:"; probe "https://github.com/git/git.git" >/dev/null 2>&1 && echo "  https 通道可用" || echo "  https 通道不可用（本 Pod 代理拦截）"
+    echo "github:"; probe "https://github.com/git/git.git" >/dev/null 2>&1 && echo "  https 通道可用" || echo "  https 通道不可用（本 Pod 代理拦截；探测偶发成功但实际 clone/push 仍会失败，以实际 push 为准）"
     ;;
   gitee)
     : "${GITEE_REPO:?请设置 GITEE_REPO，例如 git@gitee.com:user/dsh-workspace-download.git}"
