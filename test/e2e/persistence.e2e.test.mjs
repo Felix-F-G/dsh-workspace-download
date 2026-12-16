@@ -1,0 +1,84 @@
+/**
+ * e2e case [9]: the plugin survives a full instance restart.
+ *
+ * `scripts/qa-e2e.sh` runs this file after the download suite because it stops
+ * and starts the isolated instance, which would race the other cases. The
+ * restart also proves the composition (`cordis.patch.yml` + profile bundles)
+ * still loads the plugin from a cold boot, not just from the first boot.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+
+import {
+  BASE_URL,
+  ROOT,
+  downloadUrl,
+  exchangeLaunchToken,
+  fileSha256,
+  fixtures,
+  parseBootGraph,
+  pluginBundle,
+  qaBoot,
+  request,
+  sha256,
+} from './lib/harness.mjs'
+
+const fx = fixtures()
+const MAIN = fx.main.sessionId
+const FILES = fx.files
+
+/** Restart the isolated instance and re-establish the auth cookie. */
+function restartInstance() {
+  qaBoot('stop')
+  const started = qaBoot('start')
+  const token = exchangeLaunchToken()
+  return { started, token }
+}
+
+test('[9] after a restart the plugin is still composed and the route still serves files', async () => {
+  restartInstance()
+
+  // Boot graph: the plugin entry is rebuilt from the profile's bundle patch.
+  const page = await request('/')
+  assert.equal(page.status, 200, `GET / after restart must be 200; got ${page.status}`)
+  const boot = parseBootGraph(page.text())
+  const { entry, status, text } = await pluginBundle(boot)
+  assert.match(entry.url, /^plugins\/\?\?dsh-workspace-download\/client\.js&rev=[0-9a-f]+$/u, `plugin entry missing after restart: ${JSON.stringify(entry)}`)
+  assert.equal(status, 200, `client bundle after restart must be 200; got ${status}`)
+  assert.ok(text.includes('workspaceDownload'), 'client bundle must keep the download tab after restart')
+
+  // The route must still be registered and stream exact bytes.
+  const params = { sessionId: MAIN, path: FILES.hello }
+  const download = await request(downloadUrl(params))
+  assert.equal(download.status, 200, `download after restart must be 200; got ${download.status} body=${download.text().slice(0, 300)}\nrepro: curl -i '${BASE_URL}${downloadUrl(params)}'`)
+  assert.equal(sha256(download.bytes), fileSha256(path.join(fx.workspace.main, FILES.hello)), 'bytes must survive the restart unchanged')
+
+  // Anonymous access stays closed after the restart.
+  const anonymous = await request(downloadUrl(params), { cookies: false })
+  assert.equal(anonymous.status, 401, `anonymous download after restart must be 401; got ${anonymous.status}`)
+})
+
+test('[9b] the boot log reports no plugin activation failure after a restart', () => {
+  const log = readFileSync(path.join(ROOT, '.qa', 'dsh.log'), 'utf8')
+  assert.doesNotMatch(log, /workspace-download[^\n]*(?:Error|error|did not activate)/u, `boot log must not report a workspace-download activation failure:\n${log.slice(-2000)}`)
+  assert.doesNotMatch(log, /1 entry did not activate/u, `boot log must not report a failed plugin entry:\n${log.slice(-2000)}`)
+})
+
+test('[9c] the composed profile still contains the plugin row after a restart', async () => {
+  const dump = await import('node:child_process').then(({ execFileSync }) => {
+    try {
+      return execFileSync('dsh', ['--profile', 'web', '--dump-config'], {
+        cwd: ROOT,
+        env: { ...process.env, DSH_HOME: path.join(ROOT, '.qa', 'home') },
+        encoding: 'utf8',
+        timeout: 120000,
+      })
+    } catch (error) {
+      return String(error.stdout ?? '') + String(error.stderr ?? '')
+    }
+  })
+  assert.match(dump, /workspace-download/u, 'dsh --dump-config must still compose the workspace-download row')
+  assert.doesNotMatch(dump, /workspace-download.*(warn|error)/iu, 'composition must not warn about the plugin row')
+})

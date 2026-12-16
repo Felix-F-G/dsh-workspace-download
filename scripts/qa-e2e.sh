@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# One-command e2e for the isolated QA instance.
+#
+#   ./scripts/qa-e2e.sh
+#
+# Phases: fixtures -> start (DSH_HOME=.qa/home, 127.0.0.1:46050) -> launch-token
+# cookie exchange -> download suite -> restart/persistence suite -> stop.
+# Exit code is non-zero when any phase fails. Never touches the real profile.
+set -uo pipefail
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export DSH_HOME="$ROOT/.qa/home"
+PORT=${QA_PORT:-46050}
+export QA_ROOT="$ROOT"
+export QA_BASE_URL="http://127.0.0.1:$PORT"
+export QA_COOKIE_JAR="$ROOT/.qa/cookies.txt"
+export QA_ARTIFACTS="$ROOT/.qa/e2e-artifacts"
+LOG="$ROOT/.qa/e2e.log"
+REPORT="$ROOT/.qa/e2e-report.md"
+mkdir -p "$ROOT/.qa"
+: > "$LOG"
+
+STATUS=0
+PHASE_RESULTS=()
+
+log() { printf '%s\n' "$*" | tee -a "$LOG"; }
+step() { printf '\n== %s ==\n' "$*" | tee -a "$LOG"; }
+
+stop_instance() { "$ROOT/scripts/qa-boot.sh" stop >>"$LOG" 2>&1 || true; }
+trap stop_instance EXIT
+
+fail_phase() {
+  PHASE_RESULTS+=("| $1 | FAIL | $2 |")
+  STATUS=1
+}
+
+pass_phase() {
+  PHASE_RESULTS+=("| $1 | PASS | $2 |")
+}
+
+# --- phase 0: fixtures (stale instance stopped first) -------------------------
+step "phase 0/5: fixtures (scripts/qa-fixtures.mjs)"
+stop_instance
+if node "$ROOT/scripts/qa-fixtures.mjs" 2>&1 | tee -a "$LOG"; then
+  pass_phase "fixtures" "sessions + workspaces ready"
+else
+  fail_phase "fixtures" "fixture script failed"
+  log "aborting: fixtures are required by every case"
+  exit 1
+fi
+
+# --- phase 1: start the isolated instance -----------------------------------
+step "phase 1/5: start isolated instance (DSH_HOME=$DSH_HOME, port $PORT)"
+if "$ROOT/scripts/qa-boot.sh" start 2>&1 | tee -a "$LOG"; then
+  pass_phase "boot" "instance up on $QA_BASE_URL"
+else
+  fail_phase "boot" "instance failed to start"
+  exit 1
+fi
+
+# --- phase 2: exchange the launch token for the auth cookie ------------------
+step "phase 2/5: launch-token -> HttpOnly cookie"
+LAUNCH_URL=$("$ROOT/scripts/qa-boot.sh" url)
+COOKIE_CODE=$(curl -sS -c "$QA_COOKIE_JAR" -o /dev/null -w '%{http_code}' "$LAUNCH_URL")
+log "launch-token exchange: HTTP $COOKIE_CODE"
+if [ "$COOKIE_CODE" = "303" ]; then
+  pass_phase "auth cookie" "HTTP 303 with set-cookie"
+else
+  fail_phase "auth cookie" "exchange returned HTTP $COOKIE_CODE (expected 303)"
+  exit 1
+fi
+
+# --- phase 3: download suite (cases 1-8) -----------------------------------
+step "phase 3/5: download suite (test/e2e/download.e2e.test.mjs)"
+node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 2>&1 | tee -a "$LOG"
+DOWNLOAD_STATUS=${PIPESTATUS[0]}
+if [ "$DOWNLOAD_STATUS" -eq 0 ]; then
+  pass_phase "download suite" "all cases green"
+else
+  fail_phase "download suite" "exit $DOWNLOAD_STATUS"
+  STATUS=1
+fi
+
+# --- phase 4: restart + persistence suite (case 9) ---------------------------
+step "phase 4/5: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
+node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 2>&1 | tee -a "$LOG"
+PERSISTENCE_STATUS=${PIPESTATUS[0]}
+if [ "$PERSISTENCE_STATUS" -eq 0 ]; then
+  pass_phase "persistence suite" "plugin reloads after restart"
+else
+  fail_phase "persistence suite" "exit $PERSISTENCE_STATUS"
+  STATUS=1
+fi
+
+# --- phase 5: stop and report ------------------------------------------------
+step "phase 5/5: stop isolated instance"
+stop_instance
+log "instance stopped"
+
+# Counts come from the spec reporter summary lines (ℹ pass N / ℹ fail N).
+PASS_COUNT=$(grep -Eo 'ℹ pass [0-9]+' "$LOG" | awk '{s+=$3} END {print s+0}')
+FAIL_COUNT=$(grep -Eo 'ℹ fail [0-9]+' "$LOG" | awk '{s+=$3} END {print s+0}')
+SKIP_COUNT=$(grep -Eo 'ℹ skipped [0-9]+' "$LOG" | awk '{s+=$3} END {print s+0}')
+CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
+
+{
+  printf '# e2e report — dsh-workspace-download\n\n'
+  printf -- '- generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  printf -- '- DSH_HOME: `%s`\n' "$DSH_HOME"
+  printf -- '- base URL: `%s` (isolated instance, real profile untouched)\n' "$QA_BASE_URL"
+  printf -- '- node: `%s`\n' "$(node --version)"
+  printf -- '- command: `./scripts/qa-e2e.sh`\n'
+  printf -- '- fixture manifest: `.qa/fixtures.json` (sessions main=%s limits=%s, MAX_ENTRIES fixture=%s)\n' \
+    "$(node -e 'process.stdout.write(require(process.argv[1]).main.sessionId)' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')" \
+    "$(node -e 'process.stdout.write(require(process.argv[1]).limits.sessionId)' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')" \
+    "$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')"
+  printf -- '- full log: `.qa/e2e.log`; downloaded artifacts: `.qa/e2e-artifacts/`\n'
+  printf -- '- totals: pass=%s fail=%s skipped=%s cases=%s\n\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf '| phase | result | detail |\n|---|---|---|\n'
+  for row in "${PHASE_RESULTS[@]}"; do printf '%s\n' "$row"; done
+  printf '\n## Case coverage\n\n'
+  printf '| # | case | test file |\n|---|---|---|\n'
+  printf '| 1 | anonymous 401, cross-site 403 | `download.e2e.test.mjs` |\n'
+  printf '| 2 | file download: sha256, content-disposition, Chinese filename | `download.e2e.test.mjs` |\n'
+  printf '| 3 | ZIP: unzip -t, entry set, UTF-8 names, empty dir, symlink skip | `download.e2e.test.mjs` |\n'
+  printf '| 4 | workspace fence 403; single file follows preview permission | `download.e2e.test.mjs` |\n'
+  printf '| 5 | limits 413 (file bytes / entries / total bytes) without a crash | `download.e2e.test.mjs` |\n'
+  printf '| 6 | invalid parameters 400 | `download.e2e.test.mjs` |\n'
+  printf '| 7 | unknown session 404, missing target 404 | `download.e2e.test.mjs` |\n'
+  printf '| 8 | boot graph has the plugin + combo bundle has 3 entry points | `download.e2e.test.mjs` |\n'
+  printf '| 9 | HEAD parity; plugin reloads after instance restart | `download.e2e.test.mjs`, `persistence.e2e.test.mjs` |\n'
+  printf '\n## Evidence (captured from this run)\n\n```text\n'
+  grep -F '[evidence]' "$LOG" | sed 's/^ *//' || true
+  printf '```\n'
+  printf '\n## Fixture and environment notes\n\n'
+  printf -- '- **Session fixtures** (verified, see evidence): the on-disk format is v4, one concatenated-zstd header frame per session at `\$DSH_HOME/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`. `scripts/qa-fixtures.mjs` writes that header (`{"type":"session","version":4,...,"cwd":...}`) and proves adoption with `dsh headless --session-id <id>` (an unknown id errors instead). The route resolves these cold sessions through `ctx.sessionPersistence.stat()`, exactly the SPEC §2.2 fallback.\n'
+  printf -- '- **MAX_ENTRIES (20001 files)**: opt-in via `QA_E2E_MANY=1 ./scripts/qa-e2e.sh`; this filesystem needs minutes to create 20001 files (sandboxed overlay), so the default run skips only that one case and still covers the 413 file-bytes and total-bytes paths.\n'
+  printf -- '- **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).\n'
+  printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=<repo>/.qa/home` and port 46050.\n'
+  printf -- '- **No browser in this environment**: the UI itself is covered by the client contract tests (`test/client/`) plus this suite proving the bundle is served, the boot graph registers it, and every API the UI calls answers per SPEC; interactive click-through remains a manual check on a real GUI.\n'
+  printf '\n## Failures\n\n'
+  if [ "$STATUS" -eq 0 ]; then
+    printf 'none\n'
+  else
+    printf 'See `.qa/e2e.log`. Every assertion names its expected value, the actual value, and a `repro: curl ...` line.\n\n```text\n'
+    grep -E '✖|AssertionError|repro:|expected HTTP|must be' "$LOG" | tail -60 || true
+    printf '```\n'
+  fi
+  printf '\n## Reproduce\n\n```bash\n./scripts/qa-e2e.sh                      # full suite\n./scripts/qa-boot.sh start                # manual instance\ncurl -i "$(./scripts/qa-boot.sh url)"      # 303 + set-cookie\n```\n'
+} > "$REPORT"
+
+log ""
+log "report: $REPORT"
+if [ "$STATUS" -eq 0 ]; then
+  log "e2e: PASS (pass=$PASS_COUNT fail=$FAIL_COUNT cases=$CASES)"
+else
+  log "e2e: FAIL (pass=$PASS_COUNT fail=$FAIL_COUNT cases=$CASES) — see $REPORT"
+fi
+exit "$STATUS"

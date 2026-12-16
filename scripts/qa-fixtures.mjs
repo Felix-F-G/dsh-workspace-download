@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+/**
+ * Build every fixture the e2e suite needs, entirely inside the repository's
+ * isolated QA home (`.qa/`). Never touches the real profile or `~/.dsh`.
+ *
+ * Fixtures:
+ * - `.qa/workspace/`      session `main` cwd: normal tree with Chinese names,
+ *                         nested dirs, an empty dir, and two symlinks.
+ * - `.qa/workspace-limits/` session `limits` cwd: sparse files over the byte
+ *                         limits and a directory over MAX_ENTRIES.
+ * - `.qa/outside/`        a directory outside every session workspace (fence test).
+ * - `.qa/home/sessions/`   two persisted session headers (v4 zstd JSONL frames)
+ *                         whose `cwd` points at the workspaces above.
+ * - `.qa/fixtures.json`   manifest consumed by `test/e2e/*.test.mjs`.
+ *
+ * Session fixture choice: the on-disk format is version 4 (header frame first,
+ * one event per row). `ctx.sessions.get()` returns undefined for these
+ * never-opened sessions, so the route must fall back to
+ * `ctx.sessionPersistence.stat()`, which only reads the header frame. Writing a
+ * single checksummed zstd frame with that header is therefore the smallest
+ * artifact the backend accepts — verified with
+ * `dsh headless --session-id <id>`, which adopts the fixture instead of
+ * reporting `session "<id>" does not exist`.
+ */
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import zlib from 'node:zlib'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const QA = path.join(ROOT, '.qa')
+const WORKSPACE = path.join(QA, 'workspace')
+const LIMITS = path.join(QA, 'workspace-limits')
+const OUTSIDE = path.join(QA, 'outside')
+const SESSIONS_ROOT = path.join(QA, 'home', 'sessions')
+
+const MAIN_SESSION_ID = 'session-qa-main-0001'
+const LIMITS_SESSION_ID = 'session-qa-limits-0001'
+
+/** Mebibyte and gibibyte helpers for the sparse limit fixtures. */
+const MiB = 1024 * 1024
+const GiB = 1024 * MiB
+
+/** Write one text file, creating parent directories. */
+function writeText(absolute, text) {
+  mkdirSync(path.dirname(absolute), { recursive: true })
+  writeFileSync(absolute, text)
+}
+
+/** Create an empty sparse file of `bytes` (no disk blocks allocated). */
+function writeSparse(absolute, bytes) {
+  mkdirSync(path.dirname(absolute), { recursive: true })
+  writeFileSync(absolute, '')
+  truncateSync(absolute, bytes)
+}
+
+/** Recreate one symlink unconditionally. */
+function writeSymlink(absolute, target) {
+  mkdirSync(path.dirname(absolute), { recursive: true })
+  rmSync(absolute, { force: true })
+  symlinkSync(target, absolute)
+}
+
+/** True when the expensive opt-in fixture already exists (marker check). */
+function fixtureComplete(dir) {
+  try {
+    return readdirSync(dir).includes('.complete')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Encode a session id as one safe path segment (mirrors the backend's `encodeSegment`).
+ * @param raw - session id.
+ * @returns filesystem-safe segment.
+ */
+function encodeSegment(raw) {
+  if (raw === '.') return '~002E'
+  if (raw === '..') return '~002E~002E'
+  let out = ''
+  for (const ch of raw) {
+    if (ch !== '~' && /^[A-Za-z0-9._-]$/u.test(ch)) out += ch
+    else out += `~${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
+  }
+  return out
+}
+
+/**
+ * Build the readable project directory key for a cwd (mirrors the backend's
+ * `projectKey`).
+ * @param cwd - session working directory.
+ * @returns one project directory name.
+ */
+function projectKey(cwd) {
+  let readable = ''
+  let separatorRun = false
+  for (const ch of cwd) {
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!separatorRun) readable += '-'
+      separatorRun = true
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/u.test(ch)) {
+      readable += ch
+      separatorRun = false
+    } else {
+      readable += `~${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
+      separatorRun = false
+    }
+  }
+  return `--${(readable.replace(/^-+/u, '') || 'root').slice(0, 251)}--`
+}
+
+/**
+ * Materialize one persisted v4 session whose header carries `cwd`.
+ * The backend stores a concatenation of independent zstd frames; a metadata-only
+ * `stat` reads the first frame, so one checksummed header frame is a complete
+ * fixture. Any previous artifact for the same id is replaced to keep the fixture
+ * deterministic.
+ * @param id - session id.
+ * @param cwd - session working directory (the download root).
+ */
+function writeSession(id, cwd) {
+  const dir = path.join(SESSIONS_ROOT, projectKey(cwd), encodeSegment(id))
+  mkdirSync(dir, { recursive: true })
+  rmSync(path.join(dir, 'session.v4.jsonl.zstd'), { force: true })
+  rmSync(path.join(dir, 'session.lock'), { force: true })
+  const header = {
+    type: 'session',
+    version: 4,
+    id,
+    createdAt: 1760000000000,
+    cwd,
+    isSeeded: false,
+    delegationDepth: 0,
+  }
+  const frame = zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(header)}\n`), {
+    params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 },
+  })
+  writeFileSync(path.join(dir, 'session.v4.jsonl.zstd'), frame)
+}
+
+// --- main workspace: the normal download tree ---------------------------------
+mkdirSync(WORKSPACE, { recursive: true })
+writeText(path.join(WORKSPACE, 'tree', 'hello.txt'), 'hello world\n')
+writeText(path.join(WORKSPACE, 'tree', '中文 文件名.txt'), '中文内容\n')
+writeText(path.join(WORKSPACE, 'tree', 'nested', 'a.txt'), 'a\n')
+writeText(path.join(WORKSPACE, 'tree', 'nested', 'deep', 'b.txt'), 'b\n')
+mkdirSync(path.join(WORKSPACE, 'tree', 'empty-dir'), { recursive: true })
+writeSymlink(path.join(WORKSPACE, 'tree', 'link-to-hello.txt'), 'hello.txt')
+writeSymlink(path.join(WORKSPACE, 'tree', 'escape-link.txt'), '../../outside/secret.txt')
+
+// --- outside: never inside a session workspace --------------------------------
+writeText(path.join(OUTSIDE, 'secret.txt'), 'secret\n')
+
+// --- limits workspace: sparse files over the byte caps -------------------------
+writeSparse(path.join(LIMITS, 'huge-sparse.bin'), 600 * MiB)
+for (const name of ['a-1g.bin', 'b-1g.bin', 'c-1g.bin']) {
+  writeSparse(path.join(LIMITS, 'oversize', name), 1 * GiB)
+}
+
+// --- MAX_ENTRIES fixture, opt-in via QA_E2E_MANY=1 ----------------------------
+// A flat directory with 20001 files costs minutes here: this sandboxed overlay
+// slows file creation superlinearly with the directory entry count (~7ms/file at 500
+// entries, ~250ms/file at 7000). Spread over 200 small directories the same 20201
+// entries (200 dirs + 20000 files + marker) stay near ~8ms/file, so the one-time
+// build is a few minutes instead of tens. The default e2e run covers the file-bytes
+// and total-bytes limits (both sparse and instant) and skips this case unless the
+// fixture was built by an explicit `QA_E2E_MANY=1 ./scripts/qa-e2e.sh` run.
+const MANY = path.join(LIMITS, 'many')
+const MANY_GROUPS = 200
+const MANY_FILES_PER_GROUP = 100
+const MANY_ENTRIES = MANY_GROUPS * MANY_FILES_PER_GROUP + MANY_GROUPS + 1
+let manyReady = fixtureComplete(MANY)
+if (process.env.QA_E2E_MANY === '1' && !manyReady) {
+  console.log(`building MAX_ENTRIES fixture (${MANY_ENTRIES} entries, one-time) ...`)
+  rmSync(MANY, { recursive: true, force: true })
+  for (let group = 0; group < MANY_GROUPS; group += 1) {
+    const dir = path.join(MANY, `g-${String(group).padStart(3, '0')}`)
+    mkdirSync(dir, { recursive: true })
+    for (let index = 0; index < MANY_FILES_PER_GROUP; index += 1) {
+      writeFileSync(path.join(dir, `f-${String(index).padStart(3, '0')}.txt`), '')
+    }
+  }
+  writeFileSync(path.join(MANY, '.complete'), '')
+  manyReady = true
+}
+
+// --- persisted sessions ------------------------------------------------------
+mkdirSync(SESSIONS_ROOT, { recursive: true })
+writeSession(MAIN_SESSION_ID, WORKSPACE)
+writeSession(LIMITS_SESSION_ID, LIMITS)
+
+const manifest = {
+  root: ROOT,
+  workspace: { main: WORKSPACE, limits: LIMITS, outside: OUTSIDE },
+  main: { sessionId: MAIN_SESSION_ID, cwd: WORKSPACE },
+  limits: { sessionId: LIMITS_SESSION_ID, cwd: LIMITS },
+  limitsFixture: { fileBytes: 600 * MiB, oversizeBytes: 3 * GiB, entryCount: MANY_ENTRIES, manyReady },
+  files: {
+    hello: 'tree/hello.txt',
+    chinese: 'tree/中文 文件名.txt',
+    chineseBaseName: '中文 文件名.txt',
+    nested: 'tree/nested/deep/b.txt',
+    emptyDir: 'tree/empty-dir',
+    zipTarget: 'tree',
+    zipRoot: '.',
+    symlink: 'tree/link-to-hello.txt',
+    outsideFile: '../outside/secret.txt',
+    outsideDir: '../outside',
+  },
+  symlinksInTree: 2,
+}
+writeFileSync(path.join(QA, 'fixtures.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+
+// --- self-check: the real CLI must adopt the fixture sessions ----------------
+const dshHome = path.join(QA, 'home')
+for (const [label, id] of [
+  ['main', MAIN_SESSION_ID],
+  ['limits', LIMITS_SESSION_ID],
+]) {
+  let output = ''
+  try {
+    output = execFileSync('dsh', ['headless', '--json', '--session-id', id, 'hi'], {
+      cwd: label === 'main' ? WORKSPACE : LIMITS,
+      env: { ...process.env, DSH_HOME: dshHome, DEEPSEEK_API_KEY: '' },
+      encoding: 'utf8',
+      timeout: 60000,
+    })
+  } catch (error) {
+    output = String(error.stdout ?? '') + String(error.stderr ?? '')
+  }
+  if (!output.includes(`"sessionId":"${id}"`)) {
+    throw new Error(`session fixture ${id} was not adopted by dsh:\n${output.slice(0, 2000)}`)
+  }
+  console.log(`[evidence] session fixture adopted by dsh headless --session-id ${id} (cwd=${label === 'main' ? WORKSPACE : LIMITS})`)
+}
+
+console.log(`fixtures ready: main=${MAIN_SESSION_ID} limits=${LIMITS_SESSION_ID}`)
+console.log(`workspace=${WORKSPACE}`)

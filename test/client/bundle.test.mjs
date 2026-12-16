@@ -1,94 +1,259 @@
 /**
  * Client-bundle contract test: the browser half is a DSH client bundle, so it must
- * register a factory through `window.__ModuleLoader__.load`, export the Cordis
- * plugin shape, and register into the sidebar seat when applied.
+ * register one factory through `window.__ModuleLoader__.load`, export the Cordis
+ * plugin shape, and register the three download entries against the right seats.
  *
  * The bundle is executed with a fake loader and a fake `require`, which is enough
  * to prove the module contract without a browser: the real page supplies the same
  * factory/require pair from the shell's module table.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { createBrowserContext, findAll, loadBundle, render } from './harness.mjs'
 
-const BUNDLE = fileURLToPath(new URL('../../client/client.js', import.meta.url))
-
-/** Minimal React stand-ins: elements stay plain data so assertions read them. */
-const jsxRuntime = {
-  jsx: (type, props) => ({ type, props }),
-  jsxs: (type, props) => ({ type, props }),
-  Fragment: 'Fragment',
-}
-
-const react = {
-  createElement: (type, props, ...children) => ({ type, props, children }),
-  useState: (initial) => [initial, () => {}],
-  useMemo: (factory) => factory(),
-  useCallback: (callback) => callback,
-  useRef: (value) => ({ current: value }),
-  useEffect: () => {},
-}
-
-/** Load the bundle and return the plugin object its factory exported. */
-function loadBundle() {
-  const registrations = []
-  globalThis.window = {
-    __ModuleLoader__: {
-      load: (registration) => registrations.push(registration),
-    },
-  }
-  const source = readFileSync(BUNDLE, 'utf8')
-  new Function('window', source)(globalThis.window)
-  assert.equal(registrations.length, 1, 'the bundle registers exactly one factory')
-  const [registration] = registrations
+test('the bundle exports the object-form Cordis plugin', () => {
+  const { registration, plugin, required } = loadBundle()
   assert.equal(registration.id, 'dsh-workspace-download')
-  const require = (specifier) => {
-    if (specifier === 'react') return react
-    if (specifier === 'react/jsx-runtime') return jsxRuntime
-    if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return { Button: 'Button', Menu: 'Menu' }
-    throw new Error(`unexpected require: ${specifier}`)
+  assert.equal(typeof registration.factory, 'function')
+  assert.equal(plugin.name, 'workspace-download')
+  assert.equal(typeof plugin.apply, 'function')
+  // Hard gate only: optional services must never be declared here, because Cordis
+  // parks a plugin whose inject is unmet and every entry would die with it.
+  assert.deepEqual(plugin.inject, ['slots'])
+  for (const specifier of required) {
+    assert.ok(
+      ['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'].includes(specifier),
+      `unexpected require: ${specifier}`,
+    )
   }
-  return registration.factory(require)
-}
+})
 
-/** Apply the plugin against a slot registry that records what it registers. */
-function applyWithFakeSlots(plugin) {
-  const registrations = []
-  const ctx = {
+test('applying the plugin fills both toolbar seats with download controls', () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext()
+  plugin.apply(browser.ctx)
+  const { slots } = browser.registrations
+  const actionSeats = slots.filter(({ registration }) => registration.name.endsWith('.actions'))
+  assert.equal(actionSeats.length, 2)
+  const files = actionSeats.find(({ registration }) => registration.name === 'sidebar.right.tab.files.actions')
+  const document = actionSeats.find(({ registration }) => registration.name === 'sidebar.right.tab.document.actions')
+  assert.ok(files !== undefined, 'file tree header seat')
+  assert.ok(document !== undefined, 'preview toolbar seat')
+  for (const entry of actionSeats) {
+    const { registration } = entry
+    assert.equal(registration.id, 'dsh-workspace-download')
+    assert.equal(typeof registration.order, 'number')
+    assert.equal(registration.locale, 'workspace-download')
+    assert.equal(typeof registration.label, 'function')
+  }
+  assert.equal(files.registration.label(), '下载')
+})
+
+test('applying the plugin registers the workspaceDownload page type', () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext()
+  plugin.apply(browser.ctx)
+  const { tabTypes, slots } = browser.registrations
+  assert.equal(tabTypes.length, 1)
+  const [definition] = tabTypes
+  assert.equal(definition.id, 'dsh-workspace-download')
+  assert.equal(definition.kind, 'workspaceDownload')
+  assert.equal(definition.priority, 'extension')
+  assert.equal(typeof definition.title, 'function')
+  assert.equal(definition.title(), '下载')
+  assert.equal(definition.multiple, undefined, 'one page per kind and pane')
+  assert.ok(Array.isArray(definition.guide) && definition.guide.length === 1)
+  const [entry] = definition.guide
+  assert.equal(entry.id, 'download')
+  assert.equal(typeof entry.order, 'number')
+  assert.equal(typeof entry.title, 'function')
+  assert.equal(typeof entry.description, 'function')
+  assert.equal(entry.title(), '下载文件')
+  assert.equal(entry.description(), '从会话工作区下载文件或文件夹')
+  // A page type recognizes no address.
+  assert.equal(definition.patterns, undefined)
+  assert.equal(definition.canOpen, undefined)
+
+  const body = slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab')
+  const chip = slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab.title')
+  assert.ok(body !== undefined, 'page body seat')
+  assert.ok(chip !== undefined, 'page chip title seat')
+  // Keyed seats are addressed by `key`, never by `id`.
+  assert.equal(body.registration.key, 'dsh-workspace-download')
+  assert.equal(body.registration.id, undefined)
+  assert.equal(chip.registration.key, 'dsh-workspace-download')
+  assert.equal(typeof body.component, 'function')
+  assert.equal(typeof chip.component, 'function')
+})
+
+test('the page body receives its listing face through the seat inject', () => {
+  const { plugin } = loadBundle()
+  const remote = { calls: [], workspaceFiles: { list: async () => ({ ok: true, value: { entries: [], truncated: false } }) } }
+  const browser = createBrowserContext({ remote })
+  plugin.apply(browser.ctx)
+  const body = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab')
+  const injected = body.registration.inject()
+  assert.equal(typeof injected.listWorkspace, 'function')
+})
+
+test('the dictionaries are registered in both languages with identical keys', () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext()
+  plugin.apply(browser.ctx)
+  const { localeRegistrations } = browser.registrations
+  assert.equal(localeRegistrations.length, 1)
+  const [{ namespace, dictionaries }] = localeRegistrations
+  assert.equal(namespace, 'workspace-download')
+  assert.deepEqual(Object.keys(dictionaries).sort(), ['en', 'zh'])
+  const zhKeys = Object.keys(dictionaries.zh).sort()
+  const enKeys = Object.keys(dictionaries.en).sort()
+  assert.deepEqual(enKeys, zhKeys, 'the two dictionaries carry the same keys')
+  for (const dictionary of [dictionaries.zh, dictionaries.en]) {
+    for (const [key, value] of Object.entries(dictionary)) {
+      assert.equal(typeof value, 'string', `${key} is text`)
+      assert.notEqual(value.trim(), '', `${key} is not empty`)
+    }
+  }
+  // Every key the bundle looks up at render time exists in both dictionaries.
+  const lookup = (key) => key
+  const table = {
+    ...dictionaries.zh,
+    ...dictionaries.en,
+  }
+  for (const key of [
+    'tab.title',
+    'guide.title',
+    'guide.description',
+    'action.download',
+    'action.downloading',
+    'action.downloadFolder',
+    'action.downloadFile',
+    'action.refresh',
+    'action.retry',
+    'pane.breadcrumb',
+    'pane.root',
+    'pane.loading',
+    'pane.empty',
+    'pane.truncated',
+    'pane.noWorkspace',
+    'row.openDir',
+    'row.downloadDir',
+    'row.downloadFile',
+    'row.unsupported',
+    'error.invalidParams',
+    'error.sessionNotFound',
+    'error.notFound',
+    'error.outsideWorkspace',
+    'error.notRegularFile',
+    'error.notDirectory',
+    'error.notDownloadable',
+    'error.tooLarge',
+    'error.readFailed',
+    'error.unauthorized',
+    'error.remoteUnavailable',
+    'error.unavailable',
+    'error.network',
+    'error.unknown',
+  ]) {
+    assert.equal(typeof table[lookup(key)], 'string', `missing copy key: ${key}`)
+  }
+})
+
+test('apply never throws and degrades when optional services are missing', () => {
+  const { plugin } = loadBundle()
+  for (const services of [
+    { locale: false },
+    { sidebarRightTabs: false },
+    { remote: false },
+    { locale: false, sidebarRightTabs: false, remote: false },
+  ]) {
+    const browser = createBrowserContext({ services })
+    assert.doesNotThrow(() => plugin.apply(browser.ctx))
+    // The two toolbar entries never depend on the optional services.
+    const toolbarSeats = browser.registrations.slots
+      .map(({ registration }) => registration.name)
+      .filter((name) => name.endsWith('.actions'))
+    assert.deepEqual(toolbarSeats.sort(), [
+      'sidebar.right.tab.document.actions',
+      'sidebar.right.tab.files.actions',
+    ])
+  }
+})
+
+test('apply survives a broken context instead of failing startup', () => {
+  const { plugin } = loadBundle()
+  assert.doesNotThrow(() => plugin.apply(undefined))
+  assert.doesNotThrow(() => plugin.apply({}))
+  assert.doesNotThrow(() => plugin.apply({ slots: null }))
+  assert.doesNotThrow(() => plugin.apply({
     slots: {
-      inject: (name, callback) => callback(),
-      register: (options, component) => {
-        registrations.push({ options, component })
-        return () => {}
+      inject: () => {
+        throw new Error('slot seat is not declared')
+      },
+      register: () => () => {},
+    },
+    get: () => undefined,
+  }))
+})
+
+test('a late remote service is still used by the page listing face', async () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext({ services: { remote: false } })
+  plugin.apply(browser.ctx)
+  const body = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab')
+  const { listWorkspace } = body.registration.inject()
+  const missing = await listWorkspace('session-1', '/workspace', undefined)
+  assert.equal(missing.ok, false)
+  assert.equal(missing.error.code, 'workspace-download/unavailable')
+
+  const calls = []
+  browser.provide('remote', {
+    workspaceFiles: {
+      list: async (sessionId, path, signal) => {
+        calls.push({ sessionId, path, signal })
+        return { ok: true, value: { entries: [], truncated: false } }
       },
     },
-  }
-  plugin.apply(ctx)
-  return registrations
-}
-
-test('the bundle exports the Cordis plugin shape', () => {
-  const plugin = loadBundle()
-  assert.equal(plugin.name, 'workspace-download')
-  assert.deepEqual(plugin.inject, ['slots'])
-  assert.equal(typeof plugin.apply, 'function')
+  })
+  const signal = new AbortController().signal
+  const listed = await listWorkspace('session-1', '/workspace', signal)
+  assert.equal(listed.ok, true)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0], { sessionId: 'session-1', path: '/workspace', signal })
 })
 
-test('applying the plugin fills the file tree header seat', () => {
-  const registrations = applyWithFakeSlots(loadBundle())
-  assert.equal(registrations.length, 1)
-  const [{ options }] = registrations
-  assert.equal(options.name, 'sidebar.right.tab.files.actions')
-  assert.equal(options.id, 'workspace-download')
-  assert.equal(typeof options.order, 'number')
-})
+test('the registered slot components render without a browser', () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext()
+  plugin.apply(browser.ctx)
+  const t = (key) => `copy:${key}`
+  const standard = { sessionId: 'session-1', t, useSessions: () => undefined }
+  const files = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.tab.files.actions')
+  const documentAction = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.tab.document.actions')
+  const filesElement = findAll(render(files.component({ ...standard, absolutePath: '/workspace/demo' })), 'Button')[0]
+  const documentElement = findAll(render(documentAction.component({ ...standard, absolutePath: '/workspace/demo/notes.md' })), 'Button')[0]
+  assert.equal(filesElement.type, 'Button')
+  assert.equal(documentElement.type, 'Button')
+  assert.equal(filesElement.props['data-workspace-download'], 'action')
+  assert.equal(filesElement.props['aria-busy'], 'false')
+  assert.equal(filesElement.props.children, 'copy:action.download')
+  assert.equal(filesElement.props['aria-label'], 'copy:action.downloadFolder')
+  assert.equal(documentElement.props['aria-label'], 'copy:action.downloadFile')
+  assert.equal(typeof filesElement.props.onClick, 'function')
 
-test('the header action renders a labelled download control', () => {
-  const [{ component }] = applyWithFakeSlots(loadBundle())
-  const element = component({ absolutePath: '/workspace/demo', sessionId: 'session-demo' })
-  assert.equal(element.type, 'Button')
-  assert.equal(element.props.children, '下载')
-  assert.equal(element.props['aria-label'], '下载当前文件夹')
-  assert.equal(typeof element.props.onClick, 'function')
+  const body = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab')
+  const pane = render(body.component({
+    ...standard,
+    useSessions: (selector) => selector({ byId: { 'session-1': { cwd: '/workspace/demo' } } }),
+    useTabInfo: () => ({ tab: { signal: new AbortController().signal, title: '下载' } }),
+    listWorkspace: async () => ({ ok: true, value: { entries: [], truncated: false } }),
+  }))
+  assert.equal(pane.type, 'div')
+  assert.equal(pane.props['data-workspace-download'], 'pane')
+  assert.equal(pane.props['data-path'], '/workspace/demo')
+
+  const chip = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab.title')
+  const title = render(chip.component({ ...standard, useTabInfo: () => ({ tab: { title: '下载' } }) }))
+  assert.equal(title[0].type, 'IconDownloadOutlineRegular')
+  assert.equal(title[1], '下载')
 })

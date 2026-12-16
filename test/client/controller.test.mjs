@@ -1,0 +1,298 @@
+/**
+ * Download-controller contract test: URL assembly, the HEAD preflight, the anchor
+ * handoff and the readable failures (SPEC 4.2).
+ *
+ * A `HEAD` that does not settle 2xx must never reach the browser's download
+ * manager; a 2xx must hand the settled URL over through an anchor and let the
+ * browser own the transfer.
+ */
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+import {
+  createBrowserContext,
+  createFetch,
+  createTranslator,
+  errorResponse,
+  findAll,
+  findByProp,
+  headResponse,
+  installFakeDocument,
+  loadBundle,
+  render,
+} from './harness.mjs'
+
+/** Restore the globals a test replaced. */
+const restores = []
+afterEach(() => {
+  for (const restore of restores.splice(0).reverse()) restore()
+})
+
+/**
+ * Register the two toolbar entries and return their rendered Button elements.
+ * @param options - optional context services.
+ * @returns the plugin's test seam, the context and the two elements.
+ */
+function mountToolbar(options = {}) {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext(options)
+  plugin.apply(browser.ctx)
+  const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  const standard = { sessionId: 'session-1', t, useSessions: () => undefined }
+  const files = browser.registrations.slots
+    .find(({ registration }) => registration.name === 'sidebar.right.tab.files.actions')
+  const document = browser.registrations.slots
+    .find(({ registration }) => registration.name === 'sidebar.right.tab.document.actions')
+  return {
+    plugin,
+    browser,
+    t,
+    files: findAll(render(files.component({ ...standard, absolutePath: '/workspace/demo' })), 'Button')[0],
+    document: findAll(render(document.component({
+      ...standard,
+      absolutePath: '/workspace/demo/notes.md',
+    })), 'Button')[0],
+  }
+}
+
+test('the download URL is document-relative and carries the route parameters', () => {
+  const { plugin } = loadBundle()
+  const { downloadUrl } = plugin.__test
+  const relative = downloadUrl({
+    sessionId: 'session-1',
+    path: '/workspace/demo/中文 文件.txt',
+    kind: 'zip',
+  })
+  assert.ok(!relative.startsWith('/'), 'must not lead with a slash: sub-path mounts would break')
+  assert.ok(relative.startsWith('api/workspace.download?'), relative)
+  const query = new URLSearchParams(relative.slice(relative.indexOf('?') + 1))
+  assert.equal(query.get('sessionId'), 'session-1')
+  assert.equal(query.get('path'), '/workspace/demo/中文 文件.txt')
+  assert.equal(query.get('kind'), 'zip')
+  assert.ok(relative.includes('%E4%B8%AD%E6%96%87'), 'the path is percent-encoded')
+})
+
+test('the URL resolves against the document base URI, not the site root', () => {
+  const { plugin } = loadBundle()
+  const { absoluteUrl, downloadUrl } = plugin.__test
+  const fake = installFakeDocument({ baseURI: 'http://127.0.0.1:46043/mount/dsh/' })
+  restores.push(() => fake.restore())
+  const relative = downloadUrl({ sessionId: 's', path: '/workspace/demo', kind: 'zip' })
+  assert.equal(
+    absoluteUrl(relative),
+    `http://127.0.0.1:46043/mount/dsh/${relative}`,
+  )
+})
+
+test('a 2xx preflight hands the download to the browser manager', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => headResponse(200, {
+    'content-disposition': "attachment; filename=\"fallback.md\"; filename*=UTF-8''%E4%B8%AD%E6%96%87.md",
+  }))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { document } = mountToolbar()
+  await document.props.onClick()
+  assert.equal(fetchImpl.calls.length, 1)
+  const [call] = fetchImpl.calls
+  assert.equal(call.init.method, 'HEAD')
+  assert.equal(call.init.credentials, 'same-origin')
+  assert.ok(call.url.startsWith('http://127.0.0.1:46043/dsh/api/workspace.download?'), call.url)
+  const clicked = fakeDocument.clicked()
+  assert.equal(clicked.length, 1, 'exactly one anchor download')
+  assert.equal(clicked[0].tagName, 'a')
+  assert.equal(clicked[0].download, '中文.md')
+  assert.equal(clicked[0].href, call.url)
+  assert.equal(fakeDocument.created.filter((node) => node.clicked).length, 1)
+})
+
+test('a non-2xx preflight shows the error and never triggers a download', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => errorResponse(413, { error: 'too-large', message: 'too big' }))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { document } = mountToolbar()
+  await document.props.onClick()
+  assert.equal(fetchImpl.calls.length, 1)
+  assert.equal(fakeDocument.clicked().length, 0, 'no anchor may be clicked')
+  assert.equal(fakeDocument.created.length, 0, 'no anchor is even created')
+})
+
+test('a failed preflight is retryable and settles the failure for copy', async () => {
+  const { plugin } = loadBundle()
+  const { failureText, requestDownload } = plugin.__test
+  const t = (key, params) => (params === undefined ? key : `${key}:${params.message}`)
+  const fetchImpl = createFetch(() => errorResponse(403, { error: 'outside-workspace', message: 'outside' }))
+  const failure = await requestDownload({
+    sessionId: 'session-1',
+    path: '/etc',
+    kind: 'zip',
+    fetchImpl,
+  })
+  assert.equal(failure.ok, false)
+  assert.equal(failure.status, 403)
+  assert.equal(failure.code, 'outside-workspace')
+  assert.equal(failureText(t, failure), 'error.outsideWorkspace')
+})
+
+test('a non-2xx reply without an error body falls back to the HTTP status', async () => {
+  const { plugin } = loadBundle()
+  const { failureText, requestDownload } = plugin.__test
+  const t = (key, params) => (params === undefined ? key : `${key}:${params.message}`)
+  const fetchImpl = createFetch(() => headResponse(404))
+  const failure = await requestDownload({ sessionId: 's', path: '/workspace/gone', kind: 'file', fetchImpl })
+  assert.equal(failure.ok, false)
+  assert.equal(failure.status, 404)
+  assert.equal(failure.code, undefined)
+  assert.equal(failureText(t, failure), 'error.notFound')
+})
+
+test('a failed fetch is reported as copy, never as a throw', async () => {
+  const { plugin } = loadBundle()
+  const { failureText, requestDownload } = plugin.__test
+  const t = (key, params) => (params === undefined ? key : `${key}:${params.message}`)
+  const fetchImpl = createFetch(() => {
+    throw new TypeError('Failed to fetch')
+  })
+  const failure = await requestDownload({ sessionId: 's', path: '/workspace/a', kind: 'file', fetchImpl })
+  assert.equal(failure.ok, false)
+  assert.equal(failure.status, 0)
+  assert.equal(failure.message, 'Failed to fetch')
+  assert.equal(failureText(t, failure), 'error.unavailable:Failed to fetch')
+})
+
+test('an aborted preflight settles as an abort, not as a failure', async () => {
+  const { plugin } = loadBundle()
+  const { requestDownload } = plugin.__test
+  const controller = new AbortController()
+  const fetchImpl = async (url, init) => {
+    controller.abort()
+    const error = new Error('aborted')
+    error.name = 'AbortError'
+    throw error
+  }
+  const failure = await requestDownload({
+    sessionId: 's',
+    path: '/workspace/a',
+    kind: 'file',
+    fetchImpl,
+    signal: controller.signal,
+  })
+  assert.equal(failure.ok, false)
+  assert.equal(failure.aborted, true)
+})
+
+test('the download filename prefers the encoded content-disposition', async () => {
+  const { plugin } = loadBundle()
+  const { filenameFromDisposition, requestDownload } = plugin.__test
+  assert.equal(
+    filenameFromDisposition("attachment; filename=\"fallback.zip\"; filename*=UTF-8''%E4%B8%AD%E6%96%87.zip"),
+    '中文.zip',
+  )
+  assert.equal(filenameFromDisposition('attachment; filename="plain.txt"'), 'plain.txt')
+  assert.equal(filenameFromDisposition(undefined), undefined)
+  assert.equal(filenameFromDisposition('inline'), undefined)
+
+  const fetchImpl = createFetch(() => headResponse(200))
+  const file = await requestDownload({ sessionId: 's', path: '/workspace/demo/notes.md', kind: 'file', fetchImpl })
+  assert.equal(file.filename, 'notes.md')
+  const zip = await requestDownload({ sessionId: 's', path: '/workspace/demo', kind: 'zip', fetchImpl })
+  assert.equal(zip.filename, 'demo.zip')
+})
+
+test('the two toolbar entries request the right kind', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => headResponse(200))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { files, document } = mountToolbar()
+  await files.props.onClick()
+  await document.props.onClick()
+  assert.equal(fetchImpl.calls.length, 2)
+  const kinds = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('kind'))
+  assert.deepEqual(kinds, ['zip', 'file'])
+  const paths = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('path'))
+  assert.deepEqual(paths, ['/workspace/demo', '/workspace/demo/notes.md'])
+})
+
+test('the failure copy maps known codes, statuses and unknown messages', () => {
+  const { plugin } = loadBundle()
+  const { failureText } = plugin.__test
+  const t = (key, params) => (params === undefined ? key : `${key}:${params.message}`)
+  assert.equal(failureText(t, { code: 'invalid-params' }), 'error.invalidParams')
+  assert.equal(failureText(t, { code: 'session-not-found' }), 'error.sessionNotFound')
+  assert.equal(failureText(t, { code: 'not-found' }), 'error.notFound')
+  assert.equal(failureText(t, { code: 'outside-workspace' }), 'error.outsideWorkspace')
+  assert.equal(failureText(t, { code: 'not-regular-file' }), 'error.notRegularFile')
+  assert.equal(failureText(t, { code: 'not-directory' }), 'error.notDirectory')
+  assert.equal(failureText(t, { code: 'too-large' }), 'error.tooLarge')
+  assert.equal(failureText(t, { code: 'read-failed' }), 'error.readFailed')
+  assert.equal(failureText(t, { code: 'workspace-file/not-found' }), 'error.notFound')
+  assert.equal(failureText(t, { code: 'workspace-download/unavailable' }), 'error.remoteUnavailable')
+  assert.equal(failureText(t, { status: 401 }), 'error.unauthorized')
+  assert.equal(failureText(t, { status: 409 }), 'error.notDownloadable')
+  assert.equal(failureText(t, { status: 500 }), 'error.readFailed')
+  assert.equal(failureText(t, { status: 418, message: 'teapot' }), 'error.unavailable:teapot')
+  assert.equal(failureText(t, { status: 418 }), 'error.unavailable:error.network')
+  assert.equal(failureText(t, undefined), 'error.unavailable:error.network')
+})
+
+test('the browser handoff is skipped without a document', () => {
+  const { plugin } = loadBundle()
+  const { triggerBrowserDownload } = plugin.__test
+  assert.equal(triggerBrowserDownload('http://127.0.0.1:46043/dsh/api/workspace.download?x=1', 'a.zip'), false)
+})
+
+test('each row requests the kind its entry type needs', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => headResponse(200))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { plugin } = loadBundle()
+  const t = createTranslator(plugin.__test.zh)
+  const tree = render(plugin.__test.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: {
+      status: 'ready',
+      entries: [
+        { name: 'archive', type: 'directory' },
+        { name: 'notes.md', type: 'file' },
+      ],
+      truncated: false,
+    },
+    t,
+    sessionId: 'session-1',
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  const downloads = findByProp(tree, 'data-workspace-download', 'row-download')
+  assert.equal(downloads.length, 2)
+  await downloads[0].props.onClick()
+  await downloads[1].props.onClick()
+  assert.equal(fetchImpl.calls.length, 2)
+  const kinds = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('kind'))
+  assert.deepEqual(kinds, ['zip', 'file'])
+  const paths = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('path'))
+  assert.deepEqual(paths, ['/workspace/demo/archive', '/workspace/demo/notes.md'])
+  assert.equal(fakeDocument.clicked().length, 2, 'each 2xx hands over to the browser')
+})

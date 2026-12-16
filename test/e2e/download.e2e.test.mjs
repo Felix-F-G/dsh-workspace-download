@@ -1,0 +1,382 @@
+/**
+ * e2e suite against the isolated QA instance (`DSH_HOME=.qa/home`, port 46050).
+ *
+ * Coverage maps to task-3: anonymous 401, cross-site 403, single-file bytes +
+ * Chinese filename, directory ZIP (`unzip -t`, entry set, UTF-8 names, symlink skip),
+ * workspace fence, size/entry limits, invalid parameters, unknown session, HEAD,
+ * and the page boot graph.
+ *
+ * Each case prints `[case] ...` and names the exact curl command in its failure
+ * message, so a red run is directly reproducible.
+ */
+import assert from 'node:assert/strict'
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+
+import {
+  ARTIFACTS,
+  BASE_URL,
+  LIMITS,
+  downloadUrl,
+  extractZip,
+  fileSha256,
+  fixtures,
+  listZipEntries,
+  parseDisposition,
+  pluginBundle,
+  request,
+  run,
+  sha256,
+  bootGraph,
+} from './lib/harness.mjs'
+
+const fx = fixtures()
+const MAIN = fx.main.sessionId
+const LIMITS_SESSION = fx.limits.sessionId
+const WORKSPACE = fx.workspace.main
+const LIMITS_WORKSPACE = fx.workspace.limits
+const FILES = fx.files
+
+mkdirSync(ARTIFACTS, { recursive: true })
+
+/** A curl command that reproduces one case by hand. */
+function repro(params, { cookies = true, method = 'GET', headers = {} } = {}) {
+  const flags = cookies ? `-b ${path.join(fx.root, '.qa/cookies.txt')}` : ''
+  const extra = Object.entries(headers)
+    .map(([name, value]) => `-H '${name}: ${value}'`)
+    .join(' ')
+  return `curl -i ${method === 'HEAD' ? '-I ' : ''}${flags} ${extra} '${BASE_URL}${downloadUrl(params)}'`.replace(/\s+/gu, ' ')
+}
+
+/** Parse an error body as SPEC §2.6 requires. */
+function errorBody(response) {
+  const text = response.text()
+  assert.match(response.header('content-type') ?? '', /application\/json/u, `error response must be JSON, got: ${text.slice(0, 200)}`)
+  const body = JSON.parse(text)
+  assert.equal(typeof body.error, 'string', `error body has no "error" code: ${text}`)
+  assert.equal(typeof body.message, 'string', `error body has no "message": ${text}`)
+  assert.doesNotMatch(text, /\n\s+at\s/u, `error body leaks a stack trace: ${text}`)
+  return body
+}
+
+/** Assert one error response has the expected status and error code. */
+function assertError(response, status, code, params) {
+  assert.equal(response.status, status, `expected HTTP ${status} (${code}); got ${response.status} body=${response.text().slice(0, 300)}\nrepro: ${repro(params)}`)
+  return errorBody(response)
+}
+
+/** Compute the exact entry set a ZIP of `root` must carry (symlinks skipped). */
+function expectedEntries(root) {
+  const entries = new Set()
+  const walk = (dir, rel) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const relPath = rel.length === 0 ? entry.name : `${rel}/${entry.name}`
+      const absolute = path.join(dir, entry.name)
+      const info = lstatSync(absolute)
+      if (info.isSymbolicLink()) continue
+      if (info.isDirectory()) {
+        entries.add(`${relPath}/`)
+        walk(absolute, relPath)
+      } else if (info.isFile()) {
+        entries.add(relPath)
+      }
+    }
+  }
+  walk(root, '')
+  return entries
+}
+
+/**
+ * Assert SPEC §3 ordering: within one parent directory entries are directories
+ * first, then files, each group ascending by name.
+ */
+function assertEntryOrder(entries) {
+  const layers = new Map()
+  for (const entry of entries) {
+    const isDirectory = entry.endsWith('/')
+    const trimmed = isDirectory ? entry.slice(0, -1) : entry
+    const slash = trimmed.lastIndexOf('/')
+    const parent = slash < 0 ? '' : trimmed.slice(0, slash)
+    const name = slash < 0 ? trimmed : trimmed.slice(slash + 1)
+    if (!layers.has(parent)) layers.set(parent, [])
+    layers.get(parent).push({ name, isDirectory })
+  }
+  for (const [parent, items] of layers) {
+    const directories = items.filter((item) => item.isDirectory)
+    const files = items.filter((item) => !item.isDirectory)
+    assert.deepEqual(
+      items.slice(0, directories.length).map((item) => item.isDirectory),
+      directories.map(() => true),
+      `layer "${parent}" must list directories before files: ${JSON.stringify(items)}\nrepro: re-run this suite`,
+    )
+    for (const group of [directories, files]) {
+      const names = group.map((item) => item.name)
+      assert.deepEqual(
+        names,
+        [...names].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)),
+        `layer "${parent}" must be name-sorted: ${JSON.stringify(names)}`,
+      )
+    }
+  }
+}
+
+/** Download a URL into `.qa/e2e-artifacts` and return the path. */
+function saveArtifact(name, bytes) {
+  const target = path.join(ARTIFACTS, name)
+  mkdirSync(path.dirname(target), { recursive: true })
+  writeFileSync(target, bytes)
+  return target
+}
+
+// --- [1] authentication ------------------------------------------------------
+
+test('[1] anonymous GET and HEAD of the download route answer 401', async () => {
+  const params = { sessionId: MAIN, path: FILES.hello }
+  for (const method of ['GET', 'HEAD']) {
+    const response = await request(downloadUrl(params), { method, cookies: false })
+    assert.equal(response.status, 401, `anonymous ${method} must be 401; got ${response.status}\nrepro: ${repro(params, { method, cookies: false })}`)
+  }
+})
+
+test('[1b] a cookie with a cross-site Origin or foreign Host is rejected with 403', async () => {
+  const params = { sessionId: MAIN, path: FILES.hello }
+  const crossSite = await request(downloadUrl(params), { headers: { Origin: 'https://evil.example' } })
+  assert.equal(crossSite.status, 403, `cross-site Origin must be 403; got ${crossSite.status}\nrepro: ${repro(params, { headers: { Origin: 'https://evil.example' } })}`)
+  const foreignHost = await request(downloadUrl(params), { headers: { Host: 'evil.example' } })
+  assert.equal(foreignHost.status, 403, `foreign Host must be 403; got ${foreignHost.status}\nrepro: ${repro(params, { headers: { Host: 'evil.example' } })}`)
+})
+
+// --- [2] single-file download -------------------------------------------------
+
+test('[2] GET a file streams the exact bytes with download headers', async () => {
+  const params = { sessionId: MAIN, path: FILES.hello }
+  const response = await request(downloadUrl(params))
+  assert.equal(response.status, 200, `expected 200; got ${response.status} body=${response.text().slice(0, 300)}\nrepro: ${repro(params)}`)
+  const expected = readFileSync(path.join(WORKSPACE, FILES.hello))
+  assert.equal(sha256(response.bytes), sha256(expected), 'downloaded bytes must hash-equal the source file')
+  assert.equal(response.header('content-type'), 'application/octet-stream', 'content-type must be application/octet-stream')
+  assert.equal(response.header('content-length'), String(expected.length), 'content-length must equal stat.bytes')
+  assert.equal(response.header('cache-control'), 'no-store')
+  assert.equal(response.header('x-content-type-options'), 'nosniff')
+  const disposition = parseDisposition(response.header('content-disposition'))
+  assert.equal(disposition.extended, 'hello.txt', `filename* must be hello.txt; got ${response.header('content-disposition')}`)
+  assert.equal(disposition.fallback, 'hello.txt')
+})
+
+test('[2b] an absolute path and a Chinese file name download with RFC 5987 headers', async () => {
+  const absolute = path.join(WORKSPACE, FILES.chinese)
+  const params = { sessionId: MAIN, path: absolute }
+  const response = await request(downloadUrl(params))
+  assert.equal(response.status, 200, `expected 200; got ${response.status} body=${response.text().slice(0, 300)}\nrepro: ${repro(params)}`)
+  const expected = readFileSync(absolute)
+  assert.equal(sha256(response.bytes), sha256(expected), 'downloaded bytes must hash-equal the source file')
+  const raw = response.header('content-disposition') ?? ''
+  const disposition = parseDisposition(raw)
+  assert.equal(disposition.extended, FILES.chineseBaseName, `filename* must decode to the Chinese basename; got ${raw}`)
+  assert.ok(disposition.fallback !== undefined && /^[\x20-\x7e]*$/u.test(disposition.fallback), `filename fallback must be ASCII; got ${raw}`)
+  assert.ok(!raw.includes('\n') && !raw.includes('\r'), 'content-disposition must not carry CR/LF')
+  assert.equal(response.header('x-content-type-options'), 'nosniff')
+  assert.equal(response.header('cache-control'), 'no-store')
+})
+
+test('[2c] a nested file downloads with its exact bytes', async () => {
+  const params = { sessionId: MAIN, path: FILES.nested }
+  const response = await request(downloadUrl(params))
+  assert.equal(response.status, 200, `expected 200; got ${response.status}\nrepro: ${repro(params)}`)
+  assert.equal(sha256(response.bytes), fileSha256(path.join(WORKSPACE, FILES.nested)))
+})
+
+// --- [3] directory ZIP -------------------------------------------------------
+
+test('[3] ZIP of the whole workspace passes unzip -t with the exact entry set', async () => {
+  // The file-tree header entry passes an absolute path, so the archive name is the
+  // workspace basename; the relative form is asserted for its entry set below.
+  const params = { sessionId: MAIN, path: WORKSPACE }
+  const response = await request(downloadUrl(params))
+  assert.equal(response.status, 200, `expected 200; got ${response.status} body=${response.text().slice(0, 300)}\nrepro: ${repro(params)}`)
+  assert.equal(response.header('content-type'), 'application/zip')
+  assert.equal(response.header('cache-control'), 'no-store')
+  assert.equal(response.header('x-content-type-options'), 'nosniff')
+  const disposition = parseDisposition(response.header('content-disposition'))
+  assert.equal(disposition.extended, `${path.basename(WORKSPACE)}.zip`, `filename* must be <workspace>.zip; got ${response.header('content-disposition')}`)
+
+  const zipPath = saveArtifact('workspace.zip', response.bytes)
+  const unzipTest = run('unzip', ['-t', zipPath])
+  assert.equal(unzipTest.status, 0, `unzip -t failed:\n${unzipTest.stdout.toString('utf8')}\nrepro: unzip -t ${zipPath}`)
+
+  const entries = listZipEntries(zipPath)
+  const expected = expectedEntries(WORKSPACE)
+  assert.deepEqual(new Set(entries), expected, `entry set mismatch\nactual=${JSON.stringify(entries)}\nexpected=${JSON.stringify([...expected])}\nrepro: unzip -Z1 ${zipPath}`)
+  assertEntryOrder(entries)
+  assert.equal(response.header('x-workspace-download-skipped-symlinks'), String(fx.symlinksInTree), 'symlink skip count header must report both skipped links')
+  console.log(`[evidence] zip whole workspace: unzip -t ok, entries=${entries.length}, skipped-symlinks=${response.header('x-workspace-download-skipped-symlinks')}, filename*=UTF-8''${parseDisposition(response.header('content-disposition')).extended}`)
+
+  const extractDir = path.join(ARTIFACTS, 'workspace-extract')
+  rmSync(extractDir, { recursive: true, force: true })
+  mkdirSync(extractDir, { recursive: true })
+  const extracted = extractZip(zipPath, extractDir)
+  assert.deepEqual(new Set(extracted), new Set([...expected].map((entry) => entry.replace(/\/$/u, ''))), 'extracted paths must match the entry set')
+  assert.equal(readFileSync(path.join(extractDir, 'tree', FILES.chineseBaseName), 'utf8'), '中文内容\n', 'Chinese file name must extract with its content')
+
+  // Relative workspace root ('.') must resolve to the same tree.
+  const relative = await request(downloadUrl({ sessionId: MAIN, path: '.' }))
+  assert.equal(relative.status, 200, `relative workspace root must be 200; got ${relative.status}\nrepro: ${repro({ sessionId: MAIN, path: '.' })}`)
+  const relativeZip = saveArtifact('workspace-relative.zip', relative.bytes)
+  assert.deepEqual(new Set(listZipEntries(relativeZip)), expected, 'relative workspace root must archive the same tree')
+})
+
+test('[3b] ZIP of a subdirectory uses subdirectory-relative names and keeps the empty dir', async () => {
+  const params = { sessionId: MAIN, path: FILES.zipTarget }
+  const response = await request(downloadUrl(params))
+  assert.equal(response.status, 200, `expected 200; got ${response.status} body=${response.text().slice(0, 300)}\nrepro: ${repro(params)}`)
+  const zipPath = saveArtifact('tree.zip', response.bytes)
+  const unzipTest = run('unzip', ['-t', zipPath])
+  assert.equal(unzipTest.status, 0, `unzip -t failed:\n${unzipTest.stdout.toString('utf8')}`)
+
+  const entries = listZipEntries(zipPath)
+  const expected = expectedEntries(path.join(WORKSPACE, FILES.zipTarget))
+  assert.deepEqual(new Set(entries), expected, `entry set mismatch\nactual=${JSON.stringify(entries)}\nexpected=${JSON.stringify([...expected])}`)
+  assertEntryOrder(entries)
+  assert.ok(entries.includes('empty-dir/'), 'the empty directory must be an entry')
+  assert.ok(entries.includes(FILES.chineseBaseName), 'the Chinese file name must be a UTF-8 entry')
+  assert.equal(response.header('x-workspace-download-skipped-symlinks'), String(fx.symlinksInTree))
+})
+
+// --- [3c] symlink handling --------------------------------------------------
+
+test('[3c] symlinks are skipped by ZIP and rejected as direct targets', async () => {
+  const direct = await request(downloadUrl({ sessionId: MAIN, path: FILES.symlink }))
+  assert.equal(direct.status, 409, `symlink auto must be 409; got ${direct.status}\nrepro: ${repro({ sessionId: MAIN, path: FILES.symlink })}`)
+  const body = errorBody(direct)
+  assert.equal(body.error, 'not-regular-file')
+  assert.equal(body.kind, 'symlink', 'the 409 body must name the symlink kind')
+  assertError(await request(downloadUrl({ sessionId: MAIN, path: FILES.symlink, kind: 'file' })), 409, 'not-regular-file', { sessionId: MAIN, path: FILES.symlink, kind: 'file' })
+  assertError(await request(downloadUrl({ sessionId: MAIN, path: FILES.symlink, kind: 'zip' })), 409, 'not-directory', { sessionId: MAIN, path: FILES.symlink, kind: 'zip' })
+})
+
+// --- [4] workspace fence -----------------------------------------------------
+
+test('[4] a directory outside the session workspace is 403', async () => {
+  const relative = { sessionId: MAIN, path: FILES.outsideDir, kind: 'zip' }
+  assertError(await request(downloadUrl(relative)), 403, 'outside-workspace', relative)
+  const absolute = { sessionId: MAIN, path: path.join(fx.workspace.outside), kind: 'zip' }
+  assertError(await request(downloadUrl(absolute)), 403, 'outside-workspace', absolute)
+  const parent = { sessionId: MAIN, path: '..', kind: 'zip' }
+  assertError(await request(downloadUrl(parent)), 403, 'outside-workspace', parent)
+})
+
+test('[4b] a single file outside the workspace follows preview permission (no extra fence)', async () => {
+  const params = { sessionId: MAIN, path: FILES.outsideFile, kind: 'file' }
+  const response = await request(downloadUrl(params))
+  assert.equal(response.status, 200, `SPEC §2.3: single files carry no extra containment check, so this must be 200; got ${response.status} body=${response.text().slice(0, 300)}\nrepro: ${repro(params)}`)
+  assert.equal(response.text(), 'secret\n')
+})
+
+test('[4c] kind mismatches answer 409 with the SPEC codes', async () => {
+  const directoryAsFile = { sessionId: MAIN, path: FILES.zipTarget, kind: 'file' }
+  const fileAsZip = { sessionId: MAIN, path: FILES.hello, kind: 'zip' }
+  assertError(await request(downloadUrl(directoryAsFile)), 409, 'not-regular-file', directoryAsFile)
+  assertError(await request(downloadUrl(fileAsZip)), 409, 'not-directory', fileAsZip)
+})
+
+// --- [5] limits --------------------------------------------------------------
+
+test('[5] a file over MAX_FILE_BYTES answers 413 too-large', async () => {
+  const params = { sessionId: LIMITS_SESSION, path: path.join(LIMITS_WORKSPACE, 'huge-sparse.bin'), kind: 'file' }
+  const response = await request(downloadUrl(params))
+  const body = assertError(response, 413, 'too-large', params)
+  assert.ok('limit' in body, `413 body must carry "limit": ${JSON.stringify(body)}`)
+  assert.ok(response.bytes.length < 4096, '413 must not stream a body')
+  console.log(`[evidence] 413 sparse file: body=${JSON.stringify(body)}`)
+})
+
+test('[5b] a directory over MAX_ENTRIES answers 413 too-large', { skip: fx.limitsFixture.manyReady ? false : 'MAX_ENTRIES fixture not built (opt-in: QA_E2E_MANY=1 ./scripts/qa-e2e.sh; this FS needs minutes for 20001 files)' }, async () => {
+  const params = { sessionId: LIMITS_SESSION, path: path.join(LIMITS_WORKSPACE, 'many'), kind: 'zip' }
+  const body = assertError(await request(downloadUrl(params)), 413, 'too-large', params)
+  assert.ok('limit' in body, `413 body must carry "limit": ${JSON.stringify(body)}`)
+})
+
+test('[5c] a directory over MAX_TOTAL_BYTES answers 413 too-large', async () => {
+  const params = { sessionId: LIMITS_SESSION, path: path.join(LIMITS_WORKSPACE, 'oversize'), kind: 'zip' }
+  const body = assertError(await request(downloadUrl(params)), 413, 'too-large', params)
+  assert.ok('limit' in body, `413 body must carry "limit": ${JSON.stringify(body)}`)
+})
+
+test('[5d] the instance stays healthy after every 413', async () => {
+  const page = await request('/')
+  assert.equal(page.status, 200, 'GET / must still answer 200 after limit rejections')
+  const params = { sessionId: MAIN, path: FILES.hello }
+  const download = await request(downloadUrl(params))
+  assert.equal(download.status, 200, `a normal download must still work after 413s\nrepro: ${repro(params)}`)
+})
+
+// --- [6] invalid parameters --------------------------------------------------
+
+test('[6] missing, empty, NUL, and invalid-kind parameters answer 400', async () => {
+  const cases = [
+    ['missing sessionId', { path: FILES.hello }],
+    ['empty sessionId', { sessionId: '', path: FILES.hello }],
+    ['missing path', { sessionId: MAIN }],
+    ['empty path', { sessionId: MAIN, path: '' }],
+    ['invalid kind', { sessionId: MAIN, path: FILES.hello, kind: 'banana' }],
+    ['NUL in path', { sessionId: MAIN, path: 'tree/hello\u0000.txt' }],
+  ]
+  for (const [label, params] of cases) {
+    assertError(await request(downloadUrl(params)), 400, 'invalid-params', params)
+  }
+})
+
+// --- [7] unknown session -----------------------------------------------------
+
+test('[7] an unknown session answers 404 session-not-found', async () => {
+  const params = { sessionId: 'session-qa-does-not-exist', path: FILES.hello }
+  const body = assertError(await request(downloadUrl(params)), 404, 'session-not-found', params)
+  assert.match(body.message, /\S/u)
+})
+
+test('[7b] a missing target answers 404 not-found', async () => {
+  const params = { sessionId: MAIN, path: 'tree/does-not-exist.txt' }
+  assertError(await request(downloadUrl(params)), 404, 'not-found', params)
+})
+
+// --- [8] boot graph ---------------------------------------------------------
+
+test('[8] the boot graph loads the plugin bundle and all three entry points', async () => {
+  const boot = await bootGraph()
+  const { entry, status, text } = await pluginBundle(boot)
+  assert.match(entry.url, /^plugins\/\?\?dsh-workspace-download\/client\.js&rev=[0-9a-f]+$/u, `unexpected combo URL: ${entry.url}`)
+  assert.equal(status, 200, `client bundle must be 200; got ${status} (${entry.url})`)
+  for (const marker of ['workspaceDownload', 'sidebar.right.tab.files.actions', 'sidebar.right.tab.document.actions', 'sidebar.right.pane.tab']) {
+    assert.ok(text.includes(marker), `client bundle must reference "${marker}"`)
+  }
+  assert.ok(text.includes('workspace-download'), 'client bundle must keep the plugin id')
+  console.log(`[evidence] boot graph entry: ${JSON.stringify(entry)}`)
+  const anonymous = await request(`/${entry.url}`, { cookies: false })
+  console.log(`[evidence] combo bundle anonymous GET: HTTP ${anonymous.status} (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)`)
+})
+
+// --- [9] HEAD -----------------------------------------------------------------
+
+test('[9] HEAD mirrors GET headers without a body', async () => {
+  const fileParams = { sessionId: MAIN, path: FILES.hello }
+  const headFile = await request(downloadUrl(fileParams), { method: 'HEAD' })
+  assert.equal(headFile.status, 200, `HEAD file must be 200; got ${headFile.status}\nrepro: ${repro(fileParams, { method: 'HEAD' })}`)
+  assert.equal(headFile.bytes.length, 0, 'HEAD must not return a body')
+  assert.equal(headFile.header('content-type'), 'application/octet-stream')
+  assert.equal(headFile.header('content-length'), String(readFileSync(path.join(WORKSPACE, FILES.hello)).length))
+  assert.equal(parseDisposition(headFile.header('content-disposition')).extended, 'hello.txt')
+
+  const zipParams = { sessionId: MAIN, path: FILES.zipTarget }
+  const headZip = await request(downloadUrl(zipParams), { method: 'HEAD' })
+  assert.equal(headZip.status, 200, `HEAD zip must be 200; got ${headZip.status}\nrepro: ${repro(zipParams, { method: 'HEAD' })}`)
+  assert.equal(headZip.bytes.length, 0, 'HEAD ZIP must not return a body')
+  assert.equal(headZip.header('content-type'), 'application/zip')
+  const zipLength = headZip.header('content-length')
+  assert.ok(zipLength === undefined || /^\d+$/u.test(zipLength), `unknown ZIP length must omit content-length; got ${zipLength}`)
+
+  const badParams = { sessionId: MAIN, path: FILES.hello, kind: 'banana' }
+  assert.equal((await request(downloadUrl(badParams), { method: 'HEAD' })).status, 400, `HEAD bad params must be 400\nrepro: ${repro(badParams, { method: 'HEAD' })}`)
+  const anonymous = await request(downloadUrl(fileParams), { method: 'HEAD', cookies: false })
+  assert.equal(anonymous.status, 401, 'anonymous HEAD must be 401')
+})
