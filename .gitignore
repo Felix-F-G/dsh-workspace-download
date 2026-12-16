@@ -1,0 +1,14 @@
+# Local verification home (isolated DSH_HOME used by the QA instance).
+.qa/
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Logs and editor noise
+*.log
+*.tsbuildinfo
+.DS_Store
+
+# Local review output that must not ship
+reviews/local/

@@ -1,0 +1,6 @@
+# Bundle patch: inserts this plugin's host row into a profile's layer stack.
+# The browser half rides the same row: `dsh.client` in package.json turns the
+# package's `./client` export into a loadable Web bundle.
+- insert:
+    - id: workspace-download
+      name: 'dsh-workspace-download'
