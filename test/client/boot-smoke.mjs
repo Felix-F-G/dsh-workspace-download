@@ -304,9 +304,15 @@ function activate(label, plugin, config, composition) {
  */
 function runCombination(SlotRuntime, shipped, ours, order, takeover) {
   const composition = createComposition(SlotRuntime)
+  // The host half's `kind: 'global'` row is what a browser reads before any client
+  // bundle runs. Simulate the rendered page here: the marker is set before either
+  // package activates, and our client receives no `apply` config (the boot graph
+  // carries none), exactly like the real page.
+  const mode = takeover ? 'takeover' : 'safe'
+  globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree: mode }
   const plugins = order === 'shipped-first'
-    ? [['shipped ui-sidebar-files', shipped, undefined], ['dsh-workspace-download', ours, takeover ? { filesTree: 'takeover' } : undefined]]
-    : [['dsh-workspace-download', ours, takeover ? { filesTree: 'takeover' } : undefined], ['shipped ui-sidebar-files', shipped, undefined]]
+    ? [['shipped ui-sidebar-files', shipped, undefined], ['dsh-workspace-download', ours, undefined]]
+    : [['dsh-workspace-download', ours, undefined], ['shipped ui-sidebar-files', shipped, undefined]]
   const outcomes = plugins.map(([label, plugin, config]) => activate(label, plugin, config, composition))
   const failed = outcomes.filter((outcome) => outcome.ok === false)
   const shippedFailed = failed.some((outcome) => outcome.label.startsWith('shipped'))
@@ -319,8 +325,11 @@ function runCombination(SlotRuntime, shipped, ours, order, takeover) {
   const filesOk = takeover
     ? filesDefinition?.id === 'dsh-workspace-download/files' && filesDefinition?.keepMounted === true
     : filesDefinition?.id === '@deepseek-ai/dsh-client-ui-sidebar-files'
-  if (failed.length === 0 && !filesOk) {
-    console.log(`FAIL  ${tag}  files definition: ${JSON.stringify(filesDefinition === undefined ? null : { id: filesDefinition.id, keepMounted: filesDefinition.keepMounted })} (expected ${takeover ? 'our takeover with keepMounted' : 'the shipped tree'})`)
+  const state = globalThis.__DSH_WORKSPACE_DOWNLOAD_STATE__
+  const stateOk = state !== undefined && state !== null
+    && state.filesTree === mode && state.takeover === takeover
+  if (failed.length === 0 && (!filesOk || !stateOk)) {
+    console.log(`FAIL  ${tag}  files definition: ${JSON.stringify(filesDefinition === undefined ? null : { id: filesDefinition.id, keepMounted: filesDefinition.keepMounted })} state: ${JSON.stringify(state)} (expected ${takeover ? 'our takeover with keepMounted' : 'the shipped tree'}, state ${JSON.stringify({ filesTree: mode, takeover })})`)
     return false
   }
   if (failed.length === 0) {

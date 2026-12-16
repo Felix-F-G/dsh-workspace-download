@@ -247,12 +247,16 @@ function filesTreeMode(config) {
 - 收益：Plugins 页会自动出现 `filesTree` 表单（`autoGenerate` 默认 true），可免编辑 YAML 切换；改完 settings 即时生效（客户端订阅可处理双向切换，但要处理注销/重注册）。
 - 风险：`@deepseek-ai/schemastery` 依赖、异步注册窗口、`ui-settings` 缺失时整块接管能力不可用（安全但功能少）、表单对 union 的渲染需在真实页面确认。
 
-## 7. 待 lead 确认
+## 7. 决策与实现状态（lead 已批准）
 
-1. 是否采用 **b'（boot-inject）**？若同意，我按 §5 实现（宿主 `lib/index.js` 与客户端 `client/client.js` + 测试；`lib/` 需 host-dev 或 lead 授权我改，或由 host-dev 落宿主那 15 行）。
-2. 注入标记名与形状：`kind: 'global'` 行，`name: '__DSH_WORKSPACE_DOWNLOAD__'`，`value: { filesTree: 'safe'|'takeover' }`（始终注入或仅 takeover 注入）——建议始终注入，便于 e2e 断言与排查。
-3. 客户端是否同时暴露 `__DSH_WORKSPACE_DOWNLOAD_STATE__`（只读）供 e2e/浏览器验证？建议暴露。
-4. 若未来要「界面里切换」再考虑方案 a/c 叠加（宿主读 config 的方式不变，marker 仍生效；Config schema 只是额外让 entry 进 settings 表单）。
+lead 已批准 **b'（boot-inject）**，四项答复与落点：
+
+1. 采用 b'；`lib/index.js` 由 client-dev 本轮特批修改（与客户端同步测）。
+2. **始终注入**：`kind: 'global'`、`name: '__DSH_WORKSPACE_DOWNLOAD__'`、`value: { filesTree: 'safe'|'takeover' }`。
+3. 客户端暴露只读 `__DSH_WORKSPACE_DOWNLOAD_STATE__ = { filesTree, takeover }`（getter，无 setter）。
+4. 验证：HTML 断言（两种模式）+ 客户端单测 + `boot-smoke` 两模式；真实浏览器由 QA 用 `__DSH_WORKSPACE_DOWNLOAD_STATE__` 断言。
+
+实现已落地（`lib/index.js` 的 `filesTreeMode` / `isAcceptedFilesTreeValue` / `BOOT_MARKER_GLOBAL`、`client/client.js` 的 `filesTreeMode` / `publishState`、`docs/configuration.md` 的「配置怎么传到浏览器」），并顺带修复 P2-11（boundary 重试按钮）与 P2-12（隐藏 tab 暂停 watcher）。若未来要「界面里切换」再考虑方案 a/c 叠加（宿主读 config 的方式不变，marker 仍生效；Config schema 只是额外让 entry 进 settings 表单）。
 
 ## 8. 复现命令（隔离环境）
 

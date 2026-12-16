@@ -640,7 +640,7 @@ test('the render boundary turns a throwing view into a readable block (P2-4)', (
     const boundary = {
       type: seam.RenderBoundary,
       props: {
-        fallback: jsxElement(seam.RenderErrorBlock, { t }),
+        fallback: (retry) => jsxElement(seam.RenderErrorBlock, { t, onRetry: retry }),
         children: jsxElement(() => {
           throw new Error('boom')
         }, {}),
@@ -652,12 +652,33 @@ test('the render boundary turns a throwing view into a readable block (P2-4)', (
     assert.equal(alert.props['data-workspace-download'], 'render-error')
     assert.equal(
       findByProp(fallback, 'className', 'dshwd-statusLine dshwd-error')[0].props.children,
-      '界面渲染失败，请刷新页面或切换标签页后重试。',
+      '界面渲染失败，请重试；若仍失败，请刷新页面或切换标签页。',
     )
+    const retry = findAll(fallback, 'Button')[0]
+    assert.equal(retry.type, 'Button')
+    assert.equal(retry.props.children, '重试')
+    assert.equal(typeof retry.props.onClick, 'function')
     assert.equal(warnings.some((line) => line.includes('render failed: boom')), true)
   } finally {
     console.warn = originalWarn
   }
+})
+
+test('the render boundary retries by clearing the failed state (P2-11)', () => {
+  const { seam, t } = loadPlugin()
+  const instance = new seam.RenderBoundary({
+    fallback: (retry) => jsxElement(seam.RenderErrorBlock, { t, onRetry: retry }),
+    children: 'child',
+  })
+  assert.equal(instance.render(), 'child')
+  instance.state = { failed: true }
+  const fallback = render(instance.render())
+  assert.equal(fallback.props['data-workspace-download'], 'render-error')
+  const retry = findAll(fallback, 'Button')[0]
+  assert.equal(retry.props.children, '重试')
+  retry.props.onClick()
+  assert.equal(instance.state.failed, false, 'retry clears the failed state')
+  assert.equal(instance.render(), 'child', 'the children render again after retry')
 })
 
 test('both slot bodies are wrapped in the render boundary (P2-4)', () => {
@@ -673,10 +694,12 @@ test('both slot bodies are wrapped in the render boundary (P2-4)', () => {
   }
   const treeBoundary = seam.FilesTreeBodyGuarded(props)
   assert.equal(treeBoundary.type, seam.RenderBoundary)
-  assert.equal(treeBoundary.props.fallback.type, seam.RenderErrorBlock)
+  const treeFallback = treeBoundary.props.fallback(() => {})
+  assert.equal(treeFallback.type, seam.RenderErrorBlock)
   const pageBoundary = seam.DownloadPaneGuarded({ ...props, useTabInfo: () => ({ tab: { signal: new AbortController().signal } }) })
   assert.equal(pageBoundary.type, seam.RenderBoundary)
-  assert.equal(pageBoundary.props.fallback.type, seam.RenderErrorBlock)
+  const pageFallback = pageBoundary.props.fallback(() => {})
+  assert.equal(pageFallback.type, seam.RenderErrorBlock)
 
   // A throwing child is caught by the wrapper's boundary instead of escaping to the root.
   const throwingProps = {
@@ -695,4 +718,81 @@ test('both slot bodies are wrapped in the render boundary (P2-4)', () => {
   } finally {
     console.warn = originalWarn
   }
+})
+
+
+test('a hidden tab keeps no watch streams and resumes when visible again (P2-12)', async () => {
+  const watch = createWatchFace()
+  const { tree, list } = createTree({ tree: WORKSPACE, watch })
+  tree.start()
+  await settle()
+  tree.toggle('/workspace/demo/docs')
+  await settle()
+  assert.equal(watch.opened.length, 2, 'visible tree watches its open directories')
+  assert.equal(list.calls.length, 2)
+
+  // Hidden: every stream is aborted, and nothing loads while hidden.
+  tree.setVisible(false)
+  for (const stream of watch.opened) {
+    assert.equal(stream.signal.aborted, true, `${stream.path} watch aborted while hidden`)
+  }
+  const beforeHidden = list.calls.length
+  tree.toggle('/workspace/demo/docs')
+  tree.toggle('/workspace/demo/docs')
+  await settle()
+  assert.equal(watch.opened.length, 2, 'expanding while hidden opens no stream')
+  assert.equal(tree.snapshot().visible, false)
+
+  // Visible again: watchers resume and the tree catches up once.
+  tree.setVisible(true)
+  await settle()
+  assert.equal(watch.opened.length, 4, 'every open directory is watched again')
+  assert.equal(watch.opened.at(-1).signal.aborted, false)
+  assert.ok(list.calls.length > beforeHidden, 'becoming visible reloads the open levels')
+})
+
+test('a hidden tab with automatic refresh off starts no stream on becoming visible (P2-12)', async () => {
+  const watch = createWatchFace()
+  const { tree } = createTree({ tree: WORKSPACE, watch })
+  tree.start()
+  await settle()
+  tree.setAutoRefresh(false)
+  tree.setVisible(false)
+  assert.equal(watch.opened.length, 1, 'only the initial visible stream ever opened')
+  tree.setVisible(true)
+  await settle()
+  assert.equal(watch.opened.length, 1, 'still off: visibility alone does not resume streams')
+
+  tree.setAutoRefresh(true)
+  await settle()
+  assert.equal(watch.opened.length, 2, 'both conditions now hold: observation resumes')
+})
+
+test('a tree that starts hidden opens no watch stream until it becomes visible', async () => {
+  const { seam } = loadPlugin()
+  const watch = createWatchFace()
+  const list = createListFace(WORKSPACE)
+  const tree = new seam.DirectoryTree({
+    sessionId: 'session-1',
+    root: '/workspace/demo',
+    visible: false,
+    list,
+    watch,
+  })
+  tree.start()
+  await settle()
+  assert.equal(watch.opened.length, 0)
+  assert.equal(tree.snapshot().visible, false)
+  tree.setVisible(true)
+  await settle()
+  assert.equal(watch.opened.length, 1, 'becoming visible opens the root watch')
+})
+
+test('tabVisible treats an absent flag as visible', () => {
+  const { seam } = loadPlugin()
+  assert.equal(seam.tabVisible(undefined), true)
+  assert.equal(seam.tabVisible(null), true)
+  assert.equal(seam.tabVisible({ id: 'tab-1' }), true)
+  assert.equal(seam.tabVisible({ id: 'tab-1', visible: true }), true)
+  assert.equal(seam.tabVisible({ id: 'tab-1', visible: false }), false)
 })

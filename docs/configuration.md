@@ -39,3 +39,27 @@ DSH 的浏览器端启动是**全有全无**的：任何一个客户端插件在
 ```
 
 改完保存，HMR 会重载插件行；刷新浏览器页面后生效。回退把值改回 `safe` 或删掉 `config` 即可。
+
+### 配置怎么传到浏览器
+
+客户端 bundle 的启动图（`__DSH_BOOT__`）**不携带 config**，客户端插件的 `apply(ctx, config)` 拿不到宿主配置，
+所以这个开关走的是宿主 → 页面的启动注入（与官方 `ui-theme` 的调色板同一机制）：
+
+1. 宿主半在 `apply(ctx, config)` 里读 `config.filesTree`（只接受 `safe` / `takeover`，缺省 `safe`，
+   其它值按 `safe` 处理并 warn）；
+2. 宿主半通过 `webserver/index-inject` 推一行 `kind: 'global'`，页面把它渲染成 `<head>` 里的
+   `<script>globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"…"}</script>`，
+   该经典内联脚本在 `type="module"`（defer）的 shell 模块与客户端 bundle 之前执行；
+   每次渲染 index 都会重新收集这一行，所以改 patch 后刷新页面即可看到新值（无需重启实例）；
+3. 客户端 `apply` 同步读取 `globalThis.__DSH_WORKSPACE_DOWNLOAD__?.filesTree`：
+   `'takeover'` 才注册接管树，其余一律 `safe`（保留 `config` 形参只作单测/动态加载兜底）。
+
+两种模式下页面都会注入该标记（`safe` 也注入 `{"filesTree":"safe"}`），便于验证。
+客户端还会暴露只读的 `globalThis.__DSH_WORKSPACE_DOWNLOAD_STATE__ = { filesTree, takeover }`
+（`takeover` 表示接管是否真的注册成功），可用于页面内断言：
+
+```js
+// 浏览器控制台 / e2e 断言
+__DSH_WORKSPACE_DOWNLOAD__        // { filesTree: 'safe' | 'takeover' }
+__DSH_WORKSPACE_DOWNLOAD_STATE__  // { filesTree, takeover: boolean }
+```

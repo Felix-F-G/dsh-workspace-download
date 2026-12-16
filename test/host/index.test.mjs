@@ -13,7 +13,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { apply, DOWNLOAD_PATH, inject, name } from '../../lib/index.js'
+import {
+  apply,
+  BOOT_MARKER_GLOBAL,
+  DOWNLOAD_PATH,
+  FILES_TREE_MODES,
+  filesTreeMode,
+  inject,
+  isAcceptedFilesTreeValue,
+  name,
+} from '../../lib/index.js'
 import { serviceOf } from '../../lib/services.js'
 import { createFakeContext, createLocalFs } from './support/local-fs.mjs'
 
@@ -31,6 +40,7 @@ function fakeHost(options = {}) {
   const registrations = []
   const effects = []
   const warnings = []
+  const listeners = new Map()
   const services = {
     ...(options.fs === undefined ? {} : { fs: options.fs }),
     ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
@@ -53,18 +63,39 @@ function fakeHost(options = {}) {
     effect: (factory, label) => {
       effects.push({ label, disposer: factory() })
     },
+    // Built-in Cordis event subscription: `ctx.on(event, listener)` needs no
+    // inject declaration and returns its disposer.
+    on: (event, listener) => {
+      const rows = listeners.get(event) ?? []
+      rows.push(listener)
+      listeners.set(event, rows)
+      return () => {
+        const at = rows.indexOf(listener)
+        if (at >= 0) rows.splice(at, 1)
+      }
+    },
   }
   const ctx = new Proxy(target, {
     get(object, property, receiver) {
       if (typeof property === 'symbol') return Reflect.get(object, property, receiver)
-      if (property === 'get' || property === 'effect') return Reflect.get(object, property, receiver)
+      if (property === 'get' || property === 'effect' || property === 'on') return Reflect.get(object, property, receiver)
       // Cordis exposes `connection` (injected) and the built-in `logger` as
       // readable properties; every other service read must go through `get`.
       if (property === 'connection' || property === 'logger') return services[property]
       throw new Error(`cannot get property "${property}" without inject`)
     },
   })
-  return { ctx, registrations, effects, warnings }
+  /**
+   * Emit `webserver/index-inject` the way the web server does on every index
+   * render: one fresh table, every listener may append rows.
+   * @returns the rows the listeners pushed.
+   */
+  const collectIndexInjections = () => {
+    const table = []
+    for (const listener of listeners.get('webserver/index-inject') ?? []) listener(table)
+    return table
+  }
+  return { ctx, registrations, effects, warnings, listeners, collectIndexInjections }
 }
 
 test('the plugin exports the Cordis shape', () => {
@@ -79,8 +110,10 @@ test('apply registers the authenticated GET/HEAD route through ctx.effect', asyn
   const { ctx, registrations, effects } = fakeHost({ fs: createLocalFs({ cwd: workspace }) })
   apply(ctx)
   assert.equal(registrations.length, 1)
-  assert.equal(effects.length, 1)
-  assert.match(effects[0].label, /workspace-download/u)
+  assert.deepEqual(effects.map((effect) => effect.label).sort(), [
+    'workspace-download: boot marker',
+    'workspace-download: download route',
+  ])
   const [route] = registrations
   assert.equal(route.path, '/api/workspace.download')
   assert.deepEqual([...route.methods], ['GET', 'HEAD'])
@@ -244,4 +277,80 @@ test('the plugin never reads a service property Cordis did not inject', async ()
 
   const badParams = await handler(request({}))
   assert.equal(badParams.status, 400)
+})
+
+
+test('the boot marker defaults to safe and rides ctx.effect', () => {
+  const { ctx, effects, collectIndexInjections } = fakeHost()
+  apply(ctx)
+  const markerEffect = effects.find((effect) => effect.label === 'workspace-download: boot marker')
+  assert.ok(markerEffect !== undefined, 'the marker listener is held by ctx.effect')
+  assert.deepEqual(collectIndexInjections(), [
+    { kind: 'global', name: BOOT_MARKER_GLOBAL, value: { filesTree: 'safe' } },
+  ])
+  assert.equal(BOOT_MARKER_GLOBAL, '__DSH_WORKSPACE_DOWNLOAD__')
+})
+
+test('the boot marker carries the configured filesTree mode', () => {
+  const { ctx, collectIndexInjections } = fakeHost()
+  apply(ctx, { filesTree: 'takeover' })
+  assert.deepEqual(collectIndexInjections(), [
+    { kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'takeover' } },
+  ])
+})
+
+test('an unknown filesTree value falls back to safe with a warning', () => {
+  const { ctx, warnings, collectIndexInjections } = fakeHost()
+  assert.doesNotThrow(() => apply(ctx, { filesTree: 'bogus' }))
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /filesTree config value is not one of safe\|takeover/u)
+  assert.deepEqual(collectIndexInjections(), [
+    { kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'safe' } },
+  ])
+})
+
+test('the marker is emitted fresh on every index render', () => {
+  const { ctx, collectIndexInjections } = fakeHost()
+  apply(ctx, { filesTree: 'takeover' })
+  const first = collectIndexInjections()
+  const second = collectIndexInjections()
+  assert.notEqual(first, second, 'each render gets its own table')
+  assert.deepEqual(second, [{ kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'takeover' } }])
+})
+
+test('a context without ctx.on still registers the route and only warns', () => {
+  const registrations = []
+  const warnings = []
+  const ctx = {
+    get: (serviceName) => (serviceName === 'connection'
+      ? { fetch: { register: (route) => { registrations.push(route); return async () => {} } } }
+      : undefined),
+    effect: (factory, label) => {
+      const disposer = factory()
+      if (label === 'workspace-download: boot marker') {
+        throw new Error('cannot get property "on" without inject')
+      }
+      return disposer
+    },
+    logger: { warn: (message) => warnings.push(message) },
+  }
+  assert.doesNotThrow(() => apply(ctx, { filesTree: 'takeover' }))
+  assert.equal(registrations.length, 1, 'the download route still registers')
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /boot marker could not be registered/u)
+})
+
+test('filesTreeMode accepts only safe and takeover', () => {
+  assert.deepEqual(FILES_TREE_MODES, ['safe', 'takeover'])
+  assert.equal(filesTreeMode(undefined), 'safe')
+  assert.equal(filesTreeMode(null), 'safe')
+  assert.equal(filesTreeMode({}), 'safe')
+  assert.equal(filesTreeMode({ filesTree: 'safe' }), 'safe')
+  assert.equal(filesTreeMode({ filesTree: 'takeover' }), 'takeover')
+  assert.equal(filesTreeMode({ filesTree: 'TAKEOVER' }), 'safe')
+  assert.equal(filesTreeMode({ filesTree: 1 }), 'safe')
+  assert.equal(isAcceptedFilesTreeValue(undefined), true)
+  assert.equal(isAcceptedFilesTreeValue('safe'), true)
+  assert.equal(isAcceptedFilesTreeValue('takeover'), true)
+  assert.equal(isAcceptedFilesTreeValue('other'), false)
 })

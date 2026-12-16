@@ -8,11 +8,20 @@
  * factory/require pair from the shell's module table.
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { afterEach, test } from 'node:test'
 import { createBrowserContext, createRemote, findAll, loadBundle, render } from './harness.mjs'
 
 /** The four registrations that need the workspace files Remote namespace. */
 const REMOTE_SCOPE = 'sidebarRightTabs,remote,remote.workspaceFiles'
+
+/** Boot markers the page and the client exchange; cleaned between tests. */
+const BOOT_MARKER = '__DSH_WORKSPACE_DOWNLOAD__'
+const STATE_MARKER = '__DSH_WORKSPACE_DOWNLOAD_STATE__'
+
+afterEach(() => {
+  delete globalThis[BOOT_MARKER]
+  delete globalThis[STATE_MARKER]
+})
 
 /**
  * Apply the plugin and return its registration record.
@@ -336,4 +345,38 @@ test('the registered slot components render without a browser', () => {
   assert.equal(tree.type, 'div')
   assert.equal(tree.props['data-files-state'], 'tree')
   assert.equal(tree.props['data-files-root'], '/workspace/demo')
+})
+
+
+test('the injected boot marker decides the tree mode with no config argument', () => {
+  globalThis[BOOT_MARKER] = { filesTree: 'takeover' }
+  const { registrations } = mount({}, {})
+  assert.equal(registrations.tabTypes.filter((definition) => definition.kind === 'files').length, 1)
+  assert.deepEqual(globalThis[STATE_MARKER], { filesTree: 'takeover', takeover: true })
+})
+
+test('the injected safe marker wins over a takeover config fallback', () => {
+  globalThis[BOOT_MARKER] = { filesTree: 'safe' }
+  const { registrations } = mount({}, { filesTree: 'takeover' })
+  assert.equal(registrations.tabTypes.filter((definition) => definition.kind === 'files').length, 0)
+  assert.deepEqual(globalThis[STATE_MARKER], { filesTree: 'safe', takeover: false })
+})
+
+test('with no marker and no config the state reports safe', () => {
+  // `null` rather than `undefined`: the helper's default parameter is the takeover config.
+  const { registrations } = mount({}, null)
+  assert.equal(registrations.tabTypes.filter((definition) => definition.kind === 'files').length, 0)
+  assert.deepEqual(globalThis[STATE_MARKER], { filesTree: 'safe', takeover: false })
+})
+
+test('the state marker is a read-only getter', () => {
+  globalThis[BOOT_MARKER] = { filesTree: 'takeover' }
+  mount({}, {})
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, STATE_MARKER)
+  assert.equal(typeof descriptor.get, 'function')
+  assert.equal(descriptor.set, undefined, 'no setter is installed')
+  assert.throws(() => {
+    globalThis[STATE_MARKER] = { filesTree: 'safe', takeover: false }
+  }, TypeError)
+  assert.deepEqual(globalThis[STATE_MARKER], { filesTree: 'takeover', takeover: true })
 })

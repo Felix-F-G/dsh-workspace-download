@@ -111,7 +111,7 @@ window.__ModuleLoader__.load({
       'error.notRegularFile': '目标不是普通文件。符号链接等特殊文件不能直接下载。',
       'error.notDirectory': '目标不是目录。符号链接等特殊文件不能直接打包下载。',
       'error.notDownloadable': '目标类型不支持下载。符号链接等特殊文件不能直接下载。',
-      'error.renderFailed': '界面渲染失败，请刷新页面或切换标签页后重试。',
+      'error.renderFailed': '界面渲染失败，请重试；若仍失败，请刷新页面或切换标签页。',
       'error.tooLarge': '目标太大，超过下载上限。',
       'error.readFailed': '读取失败，请重试。',
       'error.unauthorized': '登录状态已失效，请刷新页面后重试。',
@@ -164,7 +164,7 @@ window.__ModuleLoader__.load({
       'error.notRegularFile': 'The target is not a regular file. Symbolic links and other special files cannot be downloaded directly.',
       'error.notDirectory': 'The target is not a folder. Symbolic links and other special files cannot be archived directly.',
       'error.notDownloadable': 'This kind of target cannot be downloaded. Symbolic links and other special files cannot be downloaded directly.',
-      'error.renderFailed': 'This view failed to render. Refresh the page or switch tabs and try again.',
+      'error.renderFailed': 'This view failed to render. Try again; if it still fails, refresh the page or switch tabs.',
       'error.tooLarge': 'The target is too large to download.',
       'error.readFailed': 'The read failed; please retry.',
       'error.unauthorized': 'Your sign-in has expired; refresh the page and retry.',
@@ -828,6 +828,17 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether the tab body is currently on screen. `SidebarRightTabInfo.tab.visible`
+     * is false while another tab is active, the column is collapsed, or another
+     * session is on screen; absent means visible (unit tests and older records).
+     * @param tab - the tab record, when the hook supplied one.
+     * @returns true while the pane is visible.
+     */
+    function tabVisible(tab) {
+      return tab === undefined || tab === null || tab.visible !== false
+    }
+
+    /**
      * Render one toolbar download gesture and its failure toast.
      * @param props - settled state, copy, labels and the gesture.
      * @returns the control and, on failure, the readable error.
@@ -1336,11 +1347,25 @@ window.__ModuleLoader__.load({
         this.expanded = new Set([this.root])
         this.selected = undefined
         this.autoRefresh = true
+        this.visible = options.visible !== false
         this.scrollTop = 0
         this.listeners = new Set()
         this.reads = new Map()
         this.watches = new Map()
         this.disposed = false
+      }
+
+      /**
+       * Whether this tree may keep watch streams open right now.
+       *
+       * Automatic refresh is a user preference; visibility is the shell telling us
+       * the pane is hidden (another tab is active, the column is collapsed, or
+       * another session is on screen). A hidden tree keeps no streams and performs
+       * no watcher-driven reloads: both conditions must hold to observe.
+       * @returns true only while automatic refresh is on and the pane is visible.
+       */
+      shouldObserve() {
+        return this.autoRefresh && this.visible
       }
 
       /** @returns the current view state as plain data. */
@@ -1353,6 +1378,7 @@ window.__ModuleLoader__.load({
           expanded: [...this.expanded],
           selected: this.selected,
           autoRefresh: this.autoRefresh,
+          visible: this.visible,
           scrollTop: this.scrollTop,
         }
       }
@@ -1375,10 +1401,10 @@ window.__ModuleLoader__.load({
         for (const listener of [...this.listeners]) listener()
       }
 
-      /** Start the root level and, while automatic refresh is on, its watch. */
+      /** Start the root level and, while it may observe, its watch. */
       start() {
         this.load(this.root)
-        if (this.autoRefresh) this.observe(this.root)
+        if (this.shouldObserve()) this.observe(this.root)
       }
 
       /**
@@ -1432,7 +1458,7 @@ window.__ModuleLoader__.load({
        * @param path - absolute directory path.
        */
       observe(path) {
-        if (this.disposed || typeof this.watch !== 'function') return
+        if (this.disposed || !this.shouldObserve() || typeof this.watch !== 'function') return
         const previous = this.watches.get(path)
         if (previous !== undefined) previous.abort()
         const controller = typeof AbortController === 'function' ? new AbortController() : undefined
@@ -1444,7 +1470,7 @@ window.__ModuleLoader__.load({
           for await (const event of watch(this.sessionId, path, signal)) {
             if (this.disposed || signal.aborted) return
             if (event === 'ready') continue
-            if (event === 'change' && this.autoRefresh) this.load(path)
+            if (event === 'change' && this.shouldObserve()) this.load(path)
           }
         }
         follow().catch((error) => {
@@ -1486,7 +1512,7 @@ window.__ModuleLoader__.load({
         } else {
           this.expanded.add(path)
           this.load(path)
-          if (this.autoRefresh) this.observe(path)
+          if (this.shouldObserve()) this.observe(path)
         }
         this.selected = path
         this.emit()
@@ -1502,9 +1528,10 @@ window.__ModuleLoader__.load({
        *
        * Off is a real off: every open directory's watch stream is aborted, so the Host
        * stops pushing changes instead of us ignoring them, and a directory opened while
-       * the switch is off does not start a stream either. Turning it back on re-observes
-       * every open directory and reloads them once, since changes may have arrived while
-       * nobody was watching.
+       * the switch is off does not start a stream either. Turning it back on while the
+       * pane is visible re-observes every open directory and reloads them once, since
+       * changes may have arrived while nobody was watching. While hidden, turning it on
+       * only records the preference; becoming visible resumes the streams.
        * @param enabled - the new preference.
        */
       setAutoRefresh(enabled) {
@@ -1515,10 +1542,34 @@ window.__ModuleLoader__.load({
         }
         this.autoRefresh = next
         if (next) {
-          for (const path of this.expanded) this.observe(path)
-          this.refresh()
+          if (this.visible) {
+            for (const path of this.expanded) this.observe(path)
+            this.refresh()
+          }
         } else {
           for (const path of [...this.watches.keys()]) this.unobserve(path)
+        }
+        this.emit()
+      }
+
+      /**
+       * React to the shell reporting whether this pane is visible.
+       *
+       * Hiding aborts every watch stream: a kept-mounted body behind another tab or a
+       * collapsed column must not hold streams open or reload on their changes. Becoming
+       * visible again resumes observation (when automatic refresh is on) and reloads once,
+       * since changes that landed while hidden were never observed.
+       * @param visible - the shell's current visibility for this tab body.
+       */
+      setVisible(visible) {
+        const next = visible !== false
+        if (next === this.visible) return
+        this.visible = next
+        if (!next) {
+          for (const path of [...this.watches.keys()]) this.unobserve(path)
+        } else if (this.autoRefresh) {
+          for (const path of this.expanded) this.observe(path)
+          this.refresh()
         }
         this.emit()
       }
@@ -1800,6 +1851,7 @@ window.__ModuleLoader__.load({
       const tab = tabInfo !== undefined ? tabInfo.tab : undefined
       const tabId = tab !== undefined ? tab.id : undefined
       const lifetime = tab !== undefined ? tab.signal : undefined
+      const visible = tabVisible(tab)
       const sessionId = props.sessionId
       const cwd = typeof props.useSessions === 'function'
         ? props.useSessions((sessions) => {
@@ -1838,6 +1890,9 @@ window.__ModuleLoader__.load({
       }, [sessionId, cwd, tabId])
       const [, setVersion] = react.useState(0)
       react.useEffect(() => {
+        if (tree !== undefined) tree.setVisible(visible)
+      }, [tree, visible])
+      react.useEffect(() => {
         if (tree === undefined) return undefined
         const unsubscribe = tree.subscribe(() => setVersion((value) => value + 1))
         tree.start()
@@ -1870,7 +1925,7 @@ window.__ModuleLoader__.load({
       }, [tab, tree])
       const snapshot = tree !== undefined
         ? tree.snapshot()
-        : { root: cwd, levels: {}, expanded: [], selected: undefined, autoRefresh: true, scrollTop: 0 }
+        : { root: cwd, levels: {}, expanded: [], selected: undefined, autoRefresh: true, visible: true, scrollTop: 0 }
       return jsx.jsx(FilesTreeView, {
         snapshot,
         t,
@@ -2220,12 +2275,21 @@ window.__ModuleLoader__.load({
         className: 'dshwd-root',
         'data-workspace-download': 'render-error',
         role: 'alert',
-        children: jsx.jsx('div', {
+        children: jsx.jsxs('div', {
           className: 'dshwd-status',
-          children: jsx.jsx('p', {
-            className: 'dshwd-statusLine dshwd-error',
-            children: t('error.renderFailed'),
-          }),
+          children: [
+            jsx.jsx('p', {
+              className: 'dshwd-statusLine dshwd-error',
+              children: t('error.renderFailed'),
+            }),
+            jsx.jsx(primitives.Button, {
+              size: 'sm',
+              onClick: () => {
+                if (typeof props.onRetry === 'function') props.onRetry()
+              },
+              children: t('action.retry'),
+            }),
+          ],
         }),
       })
     }
@@ -2266,11 +2330,17 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * @returns the children, or the fallback once rendering has failed.
+       * @returns the children, or the fallback once rendering has failed. The fallback
+       * is a function receiving a retry callback: retrying clears the failed state, so
+       * the children remount instead of keeping the broken render in place (under
+       * `keepMounted` the boundary itself is never remounted by a tab switch).
        */
       render() {
         if (this.state !== undefined && this.state !== null && this.state.failed === true) {
-          return this.props.fallback
+          const retry = () => {
+            if (typeof this.setState === 'function') this.setState({ failed: false })
+          }
+          return typeof this.props.fallback === 'function' ? this.props.fallback(retry) : this.props.fallback
         }
         return this.props.children
       }
@@ -2284,7 +2354,7 @@ window.__ModuleLoader__.load({
     function FilesTreeBodyGuarded(props) {
       const t = react.useMemo(() => slotCopy(props.t), [props.t])
       return jsx.jsx(RenderBoundary, {
-        fallback: jsx.jsx(RenderErrorBlock, { t }),
+        fallback: (retry) => jsx.jsx(RenderErrorBlock, { t, onRetry: retry }),
         children: jsx.jsx(FilesTreeBody, props),
       })
     }
@@ -2297,7 +2367,7 @@ window.__ModuleLoader__.load({
     function DownloadPaneGuarded(props) {
       const t = react.useMemo(() => slotCopy(props.t), [props.t])
       return jsx.jsx(RenderBoundary, {
-        fallback: jsx.jsx(RenderErrorBlock, { t }),
+        fallback: (retry) => jsx.jsx(RenderErrorBlock, { t, onRetry: retry }),
         children: jsx.jsx(DownloadPane, props),
       })
     }
@@ -2406,18 +2476,55 @@ window.__ModuleLoader__.load({
       hold(ctx, () => tabs.register(filesDefinition(t)), 'workspace-download: files type')
     }
 
+    /** Boot-time global the host half sets from the row's profile config. */
+    const BOOT_MARKER = '__DSH_WORKSPACE_DOWNLOAD__'
+    /** Read-only global this plugin publishes for verification (e2e / browser). */
+    const STATE_MARKER = '__DSH_WORKSPACE_DOWNLOAD_STATE__'
+
     /**
      * Whether this composition replaces the shipped workspace file tree.
      *
-     * `config.filesTree: 'takeover'` (set on the plugin's row in the profile patch)
-     * opts in; anything else keeps the shipped tree. See docs/configuration.md.
+     * The host half cannot hand the browser its loader config: the client boot graph
+     * carries no config, so `apply(ctx, config)` here receives `undefined`. It therefore
+     * injects the mode as a boot-time global (`__DSH_WORKSPACE_DOWNLOAD__`) before the
+     * client bundles run; that marker is the fact. The `config` argument remains only as a
+     * fallback for unit tests and dynamically loaded packages. Anything other than
+     * `'takeover'` keeps the shipped tree. See docs/configuration.md.
      * @param config - the row's config object from the loader, when present.
      * @returns the selected mode.
      */
     function filesTreeMode(config) {
-      if (config === undefined || config === null) return 'safe'
-      const value = config.filesTree
-      return value === 'takeover' ? 'takeover' : 'safe'
+      const injected = typeof globalThis !== 'undefined' ? globalThis[BOOT_MARKER] : undefined
+      const injectedValue = injected !== undefined && injected !== null ? injected.filesTree : undefined
+      if (injectedValue === 'takeover') return 'takeover'
+      if (injectedValue === 'safe') return 'safe'
+      if (config !== undefined && config !== null && config.filesTree === 'takeover') return 'takeover'
+      return 'safe'
+    }
+
+    /**
+     * Publish the read-only state marker the page can be probed with.
+     *
+     * The property is an enumerable getter without a setter: readers always see the
+     * live mode and whether the takeover registration actually ran.
+     * @param mode - the selected files tree mode.
+     * @returns the mutable backing record (internal only).
+     */
+    function publishState(mode) {
+      const state = { filesTree: mode, takeover: false }
+      if (typeof globalThis === 'undefined') return state
+      try {
+        Object.defineProperty(globalThis, STATE_MARKER, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return { filesTree: state.filesTree, takeover: state.takeover }
+          },
+        })
+      } catch (error) {
+        warn(`state marker unavailable: ${messageOf(error)}`)
+      }
+      return state
     }
 
     /**
@@ -2443,6 +2550,8 @@ window.__ModuleLoader__.load({
           return
         }
         injectStyles(typeof document !== 'undefined' ? document : undefined)
+        const mode = filesTreeMode(config)
+        const state = publishState(mode)
         whenAvailable(ctx, 'locale', (scope) => {
           const locale = serviceOf(scope, 'locale')
           if (locale === undefined || typeof locale.register !== 'function') return
@@ -2467,8 +2576,15 @@ window.__ModuleLoader__.load({
           // and a browser-side outage cannot be undone from inside that page. The safe
           // default therefore leaves the shipped tree untouched and only adds the
           // download page.
-          if (filesTreeMode(config) === 'takeover') {
+          if (mode === 'takeover') {
             registerFilesTree(scope, tabs, pageSlots, pageCopy)
+            let registered = true
+            try {
+              registered = typeof tabs.get === 'function' ? tabs.get('files')?.id === FILES_ID : true
+            } catch (error) {
+              registered = false
+            }
+            state.takeover = registered
           }
         })
       } catch (error) {
@@ -2515,6 +2631,10 @@ window.__ModuleLoader__.load({
       RenderErrorBlock,
       isListingEntry,
       sanitizeEntries,
+      tabVisible,
+      filesTreeMode,
+      BOOT_MARKER,
+      STATE_MARKER,
       DirectoryTree,
       filesDefinition,
       fileAddressFor,

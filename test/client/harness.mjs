@@ -371,11 +371,19 @@ function createLocaleService(registrations) {
  * @returns the service.
  */
 function createTabRegistry(registrations) {
+  const byKind = new Map()
   return {
     register: (definition) => {
       registrations.push(definition)
-      return () => {}
+      const previous = byKind.get(definition.kind)
+      byKind.set(definition.kind, definition)
+      return () => {
+        if (byKind.get(definition.kind) !== definition) return
+        if (previous === undefined) byKind.delete(definition.kind)
+        else byKind.set(definition.kind, previous)
+      }
     },
+    get: (kind) => byKind.get(kind),
   }
 }
 
