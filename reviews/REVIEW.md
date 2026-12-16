@@ -882,3 +882,118 @@ FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "si
 | 用单包测试的绿灯推断「组合可用」 | 组合类改动必须跑**跨包 + 双向顺序**；单包绿不算证据 |
 | 没把「客户端注册期抛错 = 用户无法自救」当成定级因素 | 客户端注册面问题一律按 P0 定级（影响面是整页，不是功能） |
 | 评审结论写了「可以合入」但没写清「哪些路径没验证」 | 结论必须带**验证边界**：没验证的必须列出来，不能靠推断补 |
+
+---
+
+## 十、P1 修复复评（`5a5702c`）与最终建议
+
+> 范围：lead 提交的 `5a5702c`（P1-B1 客户端 inject 回调兜底、P1-H1 宿主 `apply` 兜底、门禁收养进 `test/client/boot-smoke.mjs`）。
+> 方式：只读复核 + 独立探针实测（不复用 owner 的结论）。
+
+### 10.1 结论
+
+**两条 P1 均已修复，兜底位置正确且覆盖完整。可以收官。**
+
+| 项 | 结论 |
+|---|---|
+| P1-B1 客户端 `slots.inject` 回调兜底 | ✅ **已修复**，4 条抛错路径全覆盖（§10.2） |
+| P1-H1 宿主 `apply` 兜底 | ✅ **已修复**，主路径覆盖；**残留 1 条边界，P2**（§10.3） |
+| 门禁未失效 | ✅ 当前 exit 0 / 事故版本 exit 1 / **新代码+人为重复声明仍 exit 1**（§10.4） |
+| 单测 | host **66/66**、client **57/57**、全量 **123 pass / 0 fail** |
+
+### 10.2 P1-B1 复核：兜底位置正确，覆盖 4 条路径
+
+**位置复核**（`client/client.js` 的 `registerSeat`）：`guarded()` 把 `slots.register` 包进 try/catch，
+并且**同时**用在 `slots.inject(name, guarded)` 与「无 inject 时直接调用」两条分支上。
+
+**为什么位置是对的**：我先确认了 `ctx.effect` / `slots.inject` 的执行时序，才判断 try/catch 是否真能覆盖：
+
+- Cordis `effect()` 的 `_execute()` 是**同步**调用 `runner.execute.call(this)`，抛出后 `throw reason` 直接透传（`@deepseek-ai/cordis/lib/index.js:1135-1170, 1250-1259`）→ 所以 `hold()` 外层的 try/catch 能接住；
+- 槽位运行时的 `notifyDeclaration` **同步**调用监听器且无 try/catch → 我们在 `guarded()` 内抛错**不会**再炸到声明方。
+
+**四条路径实测**（每条都是「抛错源 → 会不会逃逸出 `apply`」）：
+
+| 路径 | 场景 | 结果 |
+|---|---|---|
+| A | `slots.inject` 同步跑回调，`register` 抛错（**事故形态**） | ✅ 不逃逸，warn 后降级 |
+| B | 无 `slots.inject`，`register` 直接抛错 | ✅ 不逃逸 |
+| C | `slots.inject` **本身**抛错 | ✅ 不逃逸（被 `hold()` 外层兜住） |
+| D | `ctx.effect` 在 setup 期抛错 | ✅ 不逃逸 |
+
+```
+✓ survived  A: inject runs callback, register throws
+✓ survived  B: no slots.inject (register called directly)
+✓ survived  C: slots.inject itself throws
+✓ survived  D: ctx.effect throws during setup
+```
+
+代码里那段注释也准确写明了机制（回调跑在声明方栈里、声明方无 try/catch、boot 全有全无），对后来者有防误删价值。
+
+### 10.3 P1-H1 复核：主路径已覆盖，残留一条边界（P2）
+
+**已覆盖**（实测）：
+
+| 场景 | 结果 |
+|---|---|
+| `register` 同步抛错（路由 path 被占，**原始 P1 场景**） | ✅ `apply` 存活 + warn |
+| `register` 返回 disposer（正常路径） | ✅ 无 warn |
+| `register` 抛非 Error（`throw 'string'`） | ✅ 存活，`errorText` 正常降级 |
+| `ctx.effect` 在 setup 期抛错 | ✅ 存活 |
+
+```
+✓ survived: register throws sync (occupied path) | warn: the download route could not be registered: route /api/workspace.download is already registered
+✓ survived: register returns disposer
+✓ survived: register throws non-Error | warn: ...: string failure
+✓ survived: ctx.effect throws
+```
+
+`errorText()` 也符合硬约束 6：只取 `message`、压平控制字符、截断 300、**不含堆栈**。
+
+**残留边界（P2-H2，非阻断）**：`lib/index.js:53` 的 `const fetchRegistry = connection?.fetch` **在 try 之外**。
+若读取 `connection.fetch` 本身抛错（Cordis 服务属性经 proxy trap 读取，未声明/未激活时就会抛），`apply` 仍会逃逸：
+
+```
+✗ APPLY THREW: fetch is a throwing getter -> cannot get property "fetch" without inject
+✗ APPLY THREW: connection is a throwing proxy -> proxy trap exploded
+```
+
+- **可达性**：低。`connection` 已在 `inject` 里声明，正常情况下该属性读不到会直接 park 插件而不是抛；只有「服务存在但属性 getter 失效」这种异常态才会命中。
+- **定级**：P2。影响面是宿主插件 fiber 失败（DSH 进程仍在、页面不受影响），不是本次事故那类整页故障。
+- **建议修法**（一行，把两行都挪进 try）：把 `const fetchRegistry = connection?.fetch` 与随后的判空一起放进 `try { … }`，`catch` 里 warn 即可。**不阻断收官。**
+
+### 10.4 门禁复核：没有因新兜底而失效
+
+这一条是我最担心的：**新加的 try/catch 会不会把「重复声明」也吞掉，导致门禁永远是绿的？** 实测结论是**不会**。
+
+| 被测对象 | 门禁结果 | 说明 |
+|---|---|---|
+| 当前代码 `5a5702c` | **exit 0，4/4 PASS** | 正常 |
+| 事故版本 `51032aa` | **exit 1**，`ours-first` 两模式均 FAIL | 精确复现「官方包失败」 |
+| **新代码 + 人为加回重复声明** | **exit 1**，`ours-first / takeover` FAIL | **门禁没被兜底弄哑** ✅ |
+
+第三种是关键：它证明兜底只保护「**我们自己**抛错」，而「**我们先声明、导致官方包抛错**」这个真正的故障源头依然会让门禁变红。
+换句话说，`guarded()` 让事故从「整页挂」降级为「我们静默降级」，而门禁仍然拒绝这种状态。
+
+**收养版与我的原版等价**：`diff reviews/tools/boot-smoke.mjs test/client/boot-smoke.mjs` 只有 9 行差异，**全部是注释**（路径与说明）；锚点抽取（`is not declared …` + brace-match）保留，不依赖硬编码行号，shell 重建后仍能定位。
+
+### 10.5 「takeover 是否可以重新开放」——最终建议
+
+**同意 lead 的倾向，并把条件说实**：
+
+1. **现在：默认 `safe` 合入、收官。** 不需要等 takeover。
+   - 事故根因已消除并用真实运行时验证；
+   - 默认组合不接管官方 UI，即使 takeover 路径还有未发现问题也不影响；
+   - 门禁已并入 `test/client/` 且写进 AGENTS.md 硬约束 2。
+2. **takeover 单独评估的准入条件**（三条全满足再谈开）：
+   - **QA 的 task-7 落地**：三条 preflight 接进 `qa-e2e.sh`，「启动日志零激活失败」成为 e2e 断言——这是唯一能验证**真实浏览器装配后的激活结果**的自动化手段；
+   - **P2-H2 修掉**（一行），保证宿主侧不再有逃逸路径；
+   - **真实 profile 首次开启时**：装完立即抓 boot 日志（`did not activate` 零命中）**并且**回滚点不在 e2e 会清理的目录（见 `docs/lessons.md` 第 4 条）。
+3. 建议 takeover 的开启做成**灰度**：先在 lead 自己的 profile 上开一轮、确认稳定后再写进默认 patch；不要和安装验收绑在一起做一次性切换。
+
+### 10.6 剩余事项汇总（均非阻断）
+
+| 编号 | 内容 | 级别 | 建议 |
+|---|---|---|---|
+| P2-H2 | `connection?.fetch` 读取在 try 之外 | P2 | 一行挪进 try |
+| §8.4 P2-2 | 树状态缓存（滚动/展开）实为死代码，恢复后子目录永久「加载中」 | P2 | takeover 模式下才有意义，随 takeover 评估一起处理 |
+| §8.4 P2-3 / P2-4 / P2-5 / P2-6 | autoRefresh 关闭后 watch 仍跑 / 畸形 listing 无 error boundary / 软链行看起来可下载 / SPEC 4.1 描述过时 | P2 | 记录在案，不阻断 |

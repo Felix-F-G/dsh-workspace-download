@@ -18,6 +18,7 @@ import {
   ARTIFACTS,
   BASE_URL,
   COOKIE_JAR,
+  QA,
   ROOT,
   LIMITS,
   downloadUrl,
@@ -391,6 +392,20 @@ test('[7] an unknown session answers 404 session-not-found', async () => {
 test('[7b] a missing target answers 404 not-found', async () => {
   const params = { sessionId: MAIN, path: 'tree/does-not-exist.txt' }
   assertError(await request(downloadUrl(params)), 404, 'not-found', params)
+})
+
+// --- [10] startup log: zero activation failures -------------------------------
+
+test('[10] the startup log reports zero plugin activation failures', () => {
+  // Client boot is all-or-nothing: one throwing registration keeps the user out of
+  // DSH. The persisted boot log is the only post-hoc evidence that every plugin
+  // activated, so assert it explicitly instead of only scanning it in the restart case.
+  const log = readFileSync(path.join(QA, 'dsh.log'), 'utf8')
+  const activationFailures = (log.match(/did not activate/gu) ?? []).length
+  assert.equal(activationFailures, 0, `startup log must report zero "did not activate" lines; got ${activationFailures}\n${log.slice(-3000)}`)
+  assert.doesNotMatch(log, /Failed to load plugins/u, `startup log must not report "Failed to load plugins"\n${log.slice(-3000)}`)
+  assert.match(log, /dsh web: http:\/\/127\.0\.0\.1/u, 'startup log must contain the boot banner')
+  console.log(`[evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=${log.split('\n').length}`)
 })
 
 // --- [8] boot graph ---------------------------------------------------------

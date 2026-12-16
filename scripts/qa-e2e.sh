@@ -41,6 +41,8 @@ fi
 
 STATUS=0
 PHASE_RESULTS=()
+PREFLIGHT_RESULTS=()
+BOOT_SMOKE_MATRIX=()
 
 log() { printf '%s\n' "$*" | tee -a "$LOG"; }
 step() { printf '\n== %s ==\n' "$*" | tee -a "$LOG"; }
@@ -57,8 +59,63 @@ pass_phase() {
   PHASE_RESULTS+=("| $1 | PASS | $2 |")
 }
 
-# --- phase 0: fixtures (stale instance stopped first) -------------------------
-step "phase 0/6: fixtures (scripts/qa-fixtures.mjs)"
+# --- phase 1/7: preflight gates (no instance needed) -------------------------
+# The 2026-12-16 outage shipped a bundle that activated in shipped-first order and
+# exploded in ours-first order; client boot is all-or-nothing, so the page never
+# loaded. These gates run before any fixture or boot: host units, client
+# contract+compat units, and the real-runtime boot smoke whose four-line matrix is the
+# only gate that reproduces the outage ordering.
+PREFLIGHT_DIR="$QA_DIR/preflight"
+mkdir -p "$PREFLIGHT_DIR"
+
+# Run one gate, mirror its output into the run log, and record its verdict.
+run_gate() {
+  gate_name=$1
+  gate_out=$2
+  shift 2
+  printf '\n-- preflight: %s\n' "$gate_name" | tee -a "$LOG"
+  ( cd "$ROOT" && "$@" ) 9>&- >"$gate_out" 2>&1
+  gate_status=$?
+  cat "$gate_out" | tee -a "$LOG"
+  if [ "$gate_status" -eq 0 ]; then
+    PREFLIGHT_RESULTS+=("| $gate_name | PASS |")
+  else
+    PREFLIGHT_RESULTS+=("| $gate_name | FAIL (exit $gate_status) |")
+  fi
+  return "$gate_status"
+}
+
+step "phase 1/7: preflight gates (host units, client units, real-runtime boot smoke)"
+PREFLIGHT_STATUS=0
+run_gate "host units (node --test test/host)" "$PREFLIGHT_DIR/host.out" node --test 'test/host/**/*.test.mjs' || PREFLIGHT_STATUS=1
+run_gate "client units (node --test test/client)" "$PREFLIGHT_DIR/client.out" node --test 'test/client/**/*.test.mjs' || PREFLIGHT_STATUS=1
+if run_gate "real-runtime boot smoke (test/client/boot-smoke.mjs)" "$PREFLIGHT_DIR/boot-smoke.out" node test/client/boot-smoke.mjs; then
+  if ! grep -q 'ALL ACTIVATED' "$PREFLIGHT_DIR/boot-smoke.out"; then
+    PREFLIGHT_RESULTS+=("| real-runtime boot smoke | FAIL (no ALL ACTIVATED) |")
+    PREFLIGHT_STATUS=1
+  fi
+else
+  PREFLIGHT_STATUS=1
+fi
+while IFS= read -r matrix_line; do
+  [ -n "$matrix_line" ] && BOOT_SMOKE_MATRIX+=("$matrix_line")
+done < <(grep -E '^(PASS|FAIL)  order=' "$PREFLIGHT_DIR/boot-smoke.out" 2>/dev/null || true)
+
+if [ "$PREFLIGHT_STATUS" -ne 0 ]; then
+  fail_phase "preflight gates" "one or more gates failed"
+  log "aborting before fixtures: preflight gates failed (outputs in $PREFLIGHT_DIR)"
+  BOOT_LOG_INITIAL_ACTIVATION_FAILURES='n/a'
+  BOOT_LOG_RESTART_ACTIVATION_FAILURES='n/a'
+  BOOT_LOG_INITIAL_PLUGIN_FAILURES='n/a'
+  BOOT_LOG_RESTART_PLUGIN_FAILURES='n/a'
+  MANY_STATE='not reached'
+  write_report
+  exit 1
+fi
+pass_phase "preflight gates" "host/client units + real-runtime boot smoke all activated"
+
+# --- phase 2/7: fixtures (stale instance stopped first) -----------------------
+step "phase 2/7: fixtures (scripts/qa-fixtures.mjs)"
 stop_instance
 if node "$ROOT/scripts/qa-fixtures.mjs" 9>&- 2>&1 | tee -a "$LOG"; then
   pass_phase "fixtures" "sessions + workspaces ready"
@@ -68,12 +125,12 @@ else
   exit 1
 fi
 
-# --- phase 0.5: install this package into the isolated QA profile ------------
+# --- phase 3/7: install this package into the isolated QA profile ------------
 # The QA root is outside the repo, so its profile starts from the shipped template
 # without this package. A `link:` dependency keeps the running instance on the
 # working tree (no tarball to refresh after every edit). The store also lives in the
 # QA root: a pnpm store inside the repo would pollute the real workspace download.
-step "phase 0.5/6: install plugin into QA profile (link:$ROOT)"
+step "phase 3/7: install plugin into QA profile (link:$ROOT)"
 export DSH_STORE_DIR="$QA_DIR/pnpm-store"
 if DSH_HOME="$DSH_HOME" dsh --profile web --dump-config 2>/dev/null | grep -q 'id: workspace-download'; then
   pass_phase "profile" "plugin already composed"
@@ -87,8 +144,8 @@ else
   fi
 fi
 
-# --- phase 1: start the isolated instance -----------------------------------
-step "phase 1/6: start isolated instance (DSH_HOME=$DSH_HOME, port $PORT)"
+# --- phase 4/7: start the isolated instance ----------------------------------
+step "phase 4/7: start isolated instance (DSH_HOME=$DSH_HOME, port $PORT)"
 if "$ROOT/scripts/qa-boot.sh" start 9>&- 2>&1 | tee -a "$LOG"; then
   pass_phase "boot" "instance up on $QA_BASE_URL"
 else
@@ -96,8 +153,8 @@ else
   exit 1
 fi
 
-# --- phase 2: exchange the launch token for the auth cookie ------------------
-step "phase 2/6: launch-token -> HttpOnly cookie"
+# --- phase 5/7: exchange the launch token for the auth cookie ----------------
+step "phase 5/7: launch-token -> HttpOnly cookie"
 LAUNCH_URL=$("$ROOT/scripts/qa-boot.sh" url 9>&-)
 COOKIE_CODE=$(curl -sS -c "$QA_COOKIE_JAR" -o /dev/null -w '%{http_code}' "$LAUNCH_URL")
 log "launch-token exchange: HTTP $COOKIE_CODE"
@@ -108,8 +165,8 @@ else
   exit 1
 fi
 
-# --- phase 3: download suite (cases 1-8) -----------------------------------
-step "phase 3/6: download suite (test/e2e/download.e2e.test.mjs)"
+# --- phase 6/7: download suite ----------------------------------------------
+step "phase 6/7: download suite (test/e2e/download.e2e.test.mjs)"
 node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 DOWNLOAD_STATUS=${PIPESTATUS[0]}
 if [ "$DOWNLOAD_STATUS" -eq 0 ]; then
@@ -123,8 +180,8 @@ fi
 # instance, and a crash during the download suite must stay inspectable.
 cp "$QA_DIR/dsh.log" "$QA_DIR/dsh-download-phase.log" 2>/dev/null || true
 
-# --- phase 4: restart + persistence suite (case 9) ---------------------------
-step "phase 4/6: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
+# --- phase 6b/7: restart + persistence suite ---------------------------------
+step "phase 6b/7: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
 node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 PERSISTENCE_STATUS=${PIPESTATUS[0]}
 if [ "$PERSISTENCE_STATUS" -eq 0 ]; then
@@ -223,7 +280,7 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
 }
 
 # --- phase 6/7: stop and report ----------------------------------------------
-step "phase 6/7: stop isolated instance"
+step "phase 7/7: stop isolated instance"
 stop_instance
 log "instance stopped"
 

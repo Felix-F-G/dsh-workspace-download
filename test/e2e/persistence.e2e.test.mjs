@@ -72,10 +72,13 @@ test('[9] after a restart the plugin is still composed and the route still serve
   assert.equal(anonymous.status, 401, `anonymous download after restart must be 401; got ${anonymous.status}`)
 })
 
-test('[9b] the boot log reports no plugin activation failure after a restart', () => {
+test('[9b] the boot log reports zero activation failures after a restart', () => {
   const log = readFileSync(path.join(QA, 'dsh.log'), 'utf8')
-  assert.doesNotMatch(log, /workspace-download[^\n]*(?:Error|error|did not activate)/u, `boot log must not report a workspace-download activation failure:\n${log.slice(-2000)}`)
-  assert.doesNotMatch(log, /1 entry did not activate/u, `boot log must not report a failed plugin entry:\n${log.slice(-2000)}`)
+  const activationFailures = (log.match(/did not activate/gu) ?? []).length
+  assert.equal(activationFailures, 0, `post-restart boot log must report zero "did not activate" lines; got ${activationFailures}\n${log.slice(-3000)}`)
+  assert.doesNotMatch(log, /Failed to load plugins/u, `post-restart boot log must not report "Failed to load plugins"\n${log.slice(-3000)}`)
+  assert.doesNotMatch(log, /workspace-download[^\n]*(?:Error|error|did not activate)/u, `boot log must not report a workspace-download activation failure:\n${log.slice(-3000)}`)
+  console.log(`[evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=${log.split('\n').length}`)
 })
 
 test('[9c] the composed profile still contains the plugin row after a restart', async () => {

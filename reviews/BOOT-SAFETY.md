@@ -96,7 +96,7 @@ ours-first    / takeover : ✓ ours    ✗ shipped     -> 官方包失败 = 整�
 | A6 | `files` tab 类型（id `dsh-workspace-download/files`） | `filesDefinition` | **kind 与官方 `files` 撞** → 但这是**合法的 takeover**（extension 可接管 builtin，`coexists()` 允许） | **仅 `takeover` 模式**，默认关闭 | ⚠️ 受控 |
 | A7 | `children` 声明 | — | **F2/R6 事故根源** | **已删除**，改为 `renderSlot` 且 try/catch | ✅ 已修 |
 | A8 | `sidebar.right.tab.document.actions` 条目 | `registerDocumentAction` | R4（list id 重复，同优先级） | id `dsh-workspace-download` 唯一 | ✅ |
-| A9 | 宿主 `ctx.connection.fetch.register` | `lib/index.js` | 路由 path 已被占用 → 抛错 → 宿主插件 fiber 失败 | **无 try/catch**（见 P1-H1） | ⚠️ 待补 |
+| A9 | 宿主 `ctx.connection.fetch.register` | `lib/index.js` | 路由 path 已被占用 → 抛错 → 宿主插件 fiber 失败 | **已包 try/catch**（`5a5702c`）；`connection?.fetch` 读取仍在 try 外（P2-H2） | ✅ 基本到位 |
 
 ---
 
@@ -162,14 +162,18 @@ grep -n "slots.register\|tabs.register\|locale.register" client/client.js
 |---|---|---|
 | **无真实浏览器** | 无法证明「激活成功后页面真的渲染出来」；组合冒烟只到 `apply` 返回 | 装 `playwright`/`puppeteer` 后加一条「打开页面→断言导航栏存在」的冒烟；目前用「隔离实例 boot 日志无失败 + combo bundle 200」近似 |
 | **真实 profile 才能复现的装配顺序** | 我们模拟了两种顺序，但 profile 里真实顺序由 bundle patch 决定 | `install-local.sh` 安装后加一步「boot 后立即抓 `did not activate`」并自动回滚 |
-| **宿主侧 `apply` 无兜底**（P1-H1） | 路由重复注册 / `ctx.effect` 抛错会让宿主插件 fiber 失败 | 见 §7 |
-| **`slots.inject` 回调未兜底**（P1-B1） | 回调在**声明方栈**里执行，抛错会再挂官方包 | 见 §7 |
+| ~~宿主侧 `apply` 无兜底~~（P1-H1） | ✅ 已在 `5a5702c` 修复，残留 `connection?.fetch` 读取位置（P2-H2） | 见 §7 |
+| ~~`slots.inject` 回调未兜底~~（P1-B1） | ✅ 已在 `5a5702c` 修复，实测 4 条路径全覆盖 | 见 §7 |
 
 ---
 
-## 7. 两条待修风险（P1）
+## 7. 两条 P1 及其修复状态
 
-### P1-B1 `slots.inject` 回调未包 try/catch —— 同类事故的残余通道
+### P1-B1 `slots.inject` 回调未包 try/catch —— ✅ 已修（`5a5702c`）
+
+复评实测 4 条路径（inject 内 register 抛错 / 无 inject 直接抛 / inject 本身抛 / effect setup 抛）**全部不逃逸**。
+且**门禁未被兜底弄哑**：在新代码上人为加回重复声明，`boot-smoke` 仍 exit 1（`ours-first / takeover`）。
+兜底只保护「我们自己抛错」，不掩盖「我们先声明导致官方包抛错」这一真正故障源头。
 
 `registerSeat()` 里 `slots.inject(name, () => slots.register(options, component))` 的回调体没有 try/catch。
 §1.3 已证明该回调运行在**声明方（官方包）的调用栈**里：它抛错 → 官方包激活失败 → 整页挂掉。
@@ -184,11 +188,14 @@ slots.inject(options.name, () => {
 })
 ```
 
-### P1-H1 宿主 `apply` 无 try/catch
+### P1-H1 宿主 `apply` 无 try/catch —— ✅ 已修（`5a5702c`），残留 P2-H2
 
-`lib/index.js` 的 `apply()` 外层没有兜底。实测：`register` 同步抛错（路由 path 被占用）→ **`apply` 抛出** → 宿主插件 fiber 失败。
-影响面小于客户端（DSH 进程仍在、其他功能正常），但违反 AGENTS.md 硬约束 1「启动全有全无」。
-建议整体包 try/catch，失败只 warn。
+`5a5702c` 已把 `ctx.effect(...)` 包进 try/catch，`register` 抛错时降级 warn。
+复评实测覆盖：`register` 同步抛错 / 返回 disposer / 抛非 Error / `ctx.effect` setup 抛错 —— 全部不逃逸。
+
+**残留（P2-H2）**：`const fetchRegistry = connection?.fetch` 仍在 try **之外**。若该属性读取本身抛错
+（Cordis 服务属性经 proxy trap 读取），`apply` 仍会逃逸。可达性低（`connection` 已声明，正常只会 park），
+建议把这一行与判空一起挪进 try。
 
 ---
 
