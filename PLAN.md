@@ -1,4 +1,7 @@
-# PLAN — v1.0 执行计划
+# PLAN — dsh-workspace-download
+
+> 状态：**v0.2.0 已交付并验收**（安全模式）。已推送私有 Gitee：`https://gitee.com/felix-f-g/dsh-file-download`。
+> 复盘见 `docs/retrospective.md`；事故记录见 `docs/lessons.md`；后续路线见 `docs/roadmap.md`。
 
 ## 仓库结构
 
@@ -6,51 +9,50 @@
 DSH-Plugin/                    # 仓库根（本目录即插件包）
 ├── package.json               # 包清单（name: dsh-workspace-download, private, dsh.bundle/client）
 ├── cordis.patch.yml           # bundle patch：插入 workspace-download 行
-├── lib/                       # 宿主半
-├── client/                    # 浏览器半（无构建的单文件 client bundle）
-├── test/{host,client,e2e}/    # 测试
-├── scripts/                   # qa-boot.sh 等运维脚本
-├── .qa/                       # 隔离 DSH_HOME（gitignore）
-├── SPEC.md                    # 冻结契约
-├── PLAN.md                    # 本文件
-├── AGENTS.md                  # 协作约定
+├── lib/                       # 宿主半（1499 行）：路由、围栏、流式 ZIP、上限
+├── client/                    # 浏览器半（2391 行，单文件无构建 client bundle）
+├── test/{host,client,e2e}/    # 3885 行：66 宿主单测 + 57 客户端/组合 + 26 隔离实例 e2e
+├── scripts/                   # qa-boot / qa-e2e / qa-fixtures / install-local / push
+├── docs/                      # 契约补充、UI 规范、验收、发布、复盘、路线
+├── reviews/                   # 评审报告与启动安全检查清单
+├── SPEC.md                    # 冻结契约（路由参数、状态码、ZIP 规则）
+├── AGENTS.md                  # 协作与硬约束（含事故后新增的注册面门禁）
 ├── README.md / README.zh.md   # 对外文档
 ├── CHANGELOG.md
-├── LICENSE                    # MIT
-└── .gitignore .npmrc .editorconfig
+└── LICENSE                    # MIT
 ```
 
-## 阶段与门禁
+隔离数据根在**工作区之外**（`$QA_DIR`，默认 `/tmp/dsh-wd-qa`），回滚点在仓库 `.backups/`（gitignore），两者都不进提交。
 
-| 阶段 | 内容 | 负责人 | 门禁 |
-|---|---|---|---|
-| 0 ✅ | 骨架 + 最小闭环（路由 200 / 匿名 401 / boot 图含插件 / 客户端契约测试 3 绿） | lead | 已完成 |
-| 1 | 宿主半 + 浏览器半并行实现（TDD） | host-dev / client-dev | 单测全绿 + 契约对齐 |
-| 2 | 隔离实例 e2e | qa | 验收 1–7 全绿 |
-| 3 | 双轴评审 + 安全评审 | reviewer | 无 P0/P1 |
-| 4 | 真实 profile 安装 + 锋哥验收 + 文档 | lead | 验收 8 |
-| 5 | 推送 Gitee（GitHub 待网络方案） | lead | 仓库干净、能 `git clone` 复现 |
+## 阶段完成情况
 
-## 阶段 0 已完成结论（实测）
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| 0 | 骨架 + 最小闭环（路由 200/匿名 401、boot 图含插件、客户端契约测试） | ✅ |
+| 1 | 宿主半 + 浏览器半并行实现（TDD） | ✅ |
+| 2 | 隔离实例 e2e（鉴权、字节一致、ZIP、围栏、上限、重启持久化） | ✅ 26/26 |
+| 3 | 双轴评审 + 安全评审 + 复评 | ✅ 0 P0 / 0 P1 |
+| 4 | 真实 profile 安装 + 锋哥验收 + v1.1 UI 重做 | ✅ 安全模式验收通过 |
+| 5 | 推送 Gitee（私有仓库，令牌不落盘） | ✅ 27 提交 / 50 文件 |
+| 6 | 事故修复与机制补强（重复声明槽位 → 整页无法进入） | ✅ 复盘 + 真实运行时门禁 |
 
-- `dsh --dump-config`（`DSH_HOME=.qa/home`）能组合出 `workspace-download` 行。
-- 隔离实例 `127.0.0.1:46050` 正常启动，`GET /api/workspace.download` 带 cookie → `200`，无 cookie → `401`。
-- 页面 boot 图包含 `{"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=..."}`，combo URL 返回 200。
-- 客户端 bundle 通过假 loader 契约测试（3/3）。
+## 当前默认行为（v0.2.0）
 
-## 阶段 4 追加：v1.1 浏览器半改造（锋哥验收反馈）
+- 默认 `filesTree: safe`：**不改动官方工作区文件树**。
+- 可用入口：预览工具栏「下载」、右侧栏「下载」页（面包屑 + 目录浏览 + 每行下载 + 任意文件夹 ZIP）。
+- 可选 `filesTree: takeover`：接管官方 `files` 类型，树内每行下载 + 选中目录下载。**默认关闭**，因浏览器端起不来时用户无法自救；准入三条见 `docs/lessons.md` 与 `reviews/REVIEW.md` §十。
 
-| 项 | 状态 |
-|---|---|
-| 下载页 UI 按 DSH 设计规范重做（`docs/ui-spec.md`） | ✅ |
-| 文件树接管（树内行级下载 + 选中目录下载） | ✅ 实现，但**默认关闭**（`filesTree: takeover`） |
-| 事故：重复声明官方槽位导致整页无法进入 | ✅ 已修 + 回归测试 + `docs/lessons.md` 复盘 |
-| 默认模式改 `safe`（不动官方树） | ✅ |
+## 门禁（每次改动都要过）
 
-**决策记录**：接管能力默认关闭。理由是浏览器端起不来时用户无法自救；开放前需完成 reviewer 的注册面全量审计。
+```bash
+node --test 'test/host/**/*.test.mjs'      # 66
+node --test 'test/client/**/*.test.mjs'    # 57（含跨包组合）
+node test/client/boot-smoke.mjs            # 真实槽位运行时 × 真实官方 bundle，2 顺序 × 2 模式
+./scripts/qa-e2e.sh                        # preflight + 26 条隔离实例 e2e
+```
 
-## 网络事实（影响第 5 阶段）
+## 网络事实
 
-- Gitee：`git` 通道可用（HTTPS 走代理通）。
-- GitHub：`git ls-remote` 报 `CONNECT tunnel failed, response 502` —— Pod 代理不放行 GitHub。
-  → 计划：主仓库推 Gitee；GitHub 提供两种情况（能拿到你本地网络时由你推 / 或用 Gitee 的镜像导入），并把远程配置写进 `scripts/push.sh`。
+- Gitee：`git` HTTPS 可用（偶发 `502`，重试即可）。
+- GitHub：Pod 代理不放行（`git ls-remote` 502）；推送路径见 `docs/publish.md`。
+- npm / npmmirror：可用；本 Pod 的 pnpm 必须带 `--store-dir`。
