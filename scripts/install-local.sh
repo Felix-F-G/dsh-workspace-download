@@ -13,7 +13,16 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 DSH_HOME=${DSH_HOME:-$HOME/.dsh}
 PROFILE=${DSH_PROFILE:-web}
 PROFILE_DIR="$DSH_HOME/profiles/$PROFILE"
-STORE=${DSH_STORE_DIR:-$ROOT/.pnpm-store}
+# pnpm refuses to mix store locations inside one profile, so reuse the store the
+# profile already uses (read from its .modules.yaml) unless the caller overrides.
+PROFILE_STORE=$(node -e '
+  try {
+    const yaml = require("node:fs").readFileSync(process.argv[1], "utf8");
+    const m = /"?storeDir"?\s*:\s*"?([^"\n]+)"?/.exec(yaml);
+    if (m) process.stdout.write(m[1].trim());
+  } catch {}
+' "$PROFILE_DIR/node_modules/.modules.yaml" 2>/dev/null || true)
+STORE=${DSH_STORE_DIR:-${PROFILE_STORE:-$ROOT/.pnpm-store}}
 BACKUP_ROOT="$ROOT/.qa/backups"
 PKG=dsh-workspace-download
 

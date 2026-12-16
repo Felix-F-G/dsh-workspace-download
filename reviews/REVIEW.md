@@ -471,9 +471,10 @@ CHECK no truncation (EOCD complete): true
 
 ---
 
-## 七、最终结论（`cd59407`）
+## 七、最终结论（`6b00ee9` / 产品代码 `cd59407`）
 
-> 评审对象：`cd59407`（HEAD = `5f419ec` 宿主修复 + `3caa669` 客户端修复 + `041a2d2` SPEC 修订 + qa 的 `flock`/证据留存改造）。
+> 评审对象：`6b00ee9`（= `cd59407` 产品代码 + qa 的 e2e 报告入库）。**产品代码 `lib/` `client/` `package.json` `cordis.patch.yml` `SPEC.md` 自 `cd59407` 起未再变化**（`git diff cd59407 6b00ee9 -- lib/ client/ ...` 为空），故 `cd59407` 上的冒烟结论对 HEAD 同样成立。
+> 组成：`5f419ec` 宿主修复 + `3caa669` 客户端修复 + `041a2d2` SPEC 修订 + qa 的 `flock`/证据留存改造。
 > 复评方式：在我自己的隔离实例（`DSH_HOME=.qa/rv-home`，端口 `46051`，不占用 QA 的 46050）上跑关键冒烟；产品代码全程只读。
 
 ### 7.1 结论：**P0 = 0，P1 = 0，可以合入**
