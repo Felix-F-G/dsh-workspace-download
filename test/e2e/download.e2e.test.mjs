@@ -17,6 +17,7 @@ import { test as nodeTest } from 'node:test'
 import {
   ARTIFACTS,
   BASE_URL,
+  COOKIE_JAR,
   ROOT,
   LIMITS,
   downloadUrl,
@@ -57,7 +58,7 @@ if (INSTANCE) mkdirSync(ARTIFACTS, { recursive: true })
 
 /** A curl command that reproduces one case by hand. */
 function repro(params, { cookies = true, method = 'GET', headers = {} } = {}) {
-  const flags = cookies ? `-b ${path.join(fx.root, '.qa/cookies.txt')}` : ''
+  const flags = cookies ? `-b ${COOKIE_JAR}` : ''
   const extra = Object.entries(headers)
     .map(([name, value]) => `-H '${name}: ${value}'`)
     .join(' ')

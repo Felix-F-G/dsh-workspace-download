@@ -38,7 +38,9 @@ import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const QA = path.join(ROOT, '.qa')
+/** QA data root: outside the repository, so fixtures never pollute a real
+ * "download the whole workspace" request. `scripts/qa-e2e.sh` exports QA_DIR. */
+const QA = process.env.QA_DIR ?? path.join(process.env.TMPDIR ?? '/tmp', 'dsh-wd-qa')
 const WORKSPACE = path.join(QA, 'workspace')
 const LIMITS = path.join(QA, 'workspace-limits')
 const OUTSIDE = path.join(QA, 'outside')

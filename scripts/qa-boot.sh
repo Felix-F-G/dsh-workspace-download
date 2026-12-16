@@ -1,5 +1,9 @@
 #!/bin/sh
-# 隔离 QA 实例：DSH_HOME 指向仓库内 .qa/home，端口 46050，绝不动真实 profile。
+# 隔离 QA 实例：DSH_HOME 指向工作区之外的 QA 根（默认 /tmp/dsh-wd-qa），
+# 端口 46050，绝不动真实 profile。
+#
+# 为什么不在仓库里：QA 夹具含 20001 个文件与数 GiB 稀疏文件，放在仓库里会让
+# 「下载整个工作区」这类真实请求撞上上限。QA_DIR 可用环境变量覆盖。
 # 用法: ./scripts/qa-boot.sh start|stop|status|url|token
 #
 # 单实例保证（并发安全）：
@@ -11,14 +15,16 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-export DSH_HOME="$ROOT/.qa/home"
+QA_DIR=${QA_DIR:-${TMPDIR:-/tmp}/dsh-wd-qa}
+export QA_DIR
+export DSH_HOME="$QA_DIR/home"
 PORT=${QA_PORT:-46050}
-PIDFILE="$ROOT/.qa/dsh.pid"
-LOGFILE="$ROOT/.qa/dsh.log"
-URLFILE="$ROOT/.qa/dsh.url"
-BOOTLOCK="$ROOT/.qa/qa-boot.lock"
+PIDFILE="$QA_DIR/dsh.pid"
+LOGFILE="$QA_DIR/dsh.log"
+URLFILE="$QA_DIR/dsh.url"
+BOOTLOCK="$QA_DIR/qa-boot.lock"
 
-mkdir -p "$ROOT/.qa"
+mkdir -p "$QA_DIR"
 
 # 串行化本脚本的读取-判断-写入序列；fd 9 随进程退出自动释放。
 exec 9>"$BOOTLOCK"

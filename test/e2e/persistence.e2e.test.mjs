@@ -13,6 +13,7 @@ import { test as nodeTest } from 'node:test'
 
 import {
   BASE_URL,
+  QA,
   ROOT,
   downloadUrl,
   exchangeLaunchToken,
@@ -70,7 +71,7 @@ test('[9] after a restart the plugin is still composed and the route still serve
 })
 
 test('[9b] the boot log reports no plugin activation failure after a restart', () => {
-  const log = readFileSync(path.join(ROOT, '.qa', 'dsh.log'), 'utf8')
+  const log = readFileSync(path.join(QA, 'dsh.log'), 'utf8')
   assert.doesNotMatch(log, /workspace-download[^\n]*(?:Error|error|did not activate)/u, `boot log must not report a workspace-download activation failure:\n${log.slice(-2000)}`)
   assert.doesNotMatch(log, /1 entry did not activate/u, `boot log must not report a failed plugin entry:\n${log.slice(-2000)}`)
 })
@@ -80,7 +81,7 @@ test('[9c] the composed profile still contains the plugin row after a restart', 
     try {
       return execFileSync('dsh', ['--profile', 'web', '--dump-config'], {
         cwd: ROOT,
-        env: { ...process.env, DSH_HOME: path.join(ROOT, '.qa', 'home') },
+        env: { ...process.env, DSH_HOME: path.join(QA, 'home') },
         encoding: 'utf8',
         timeout: 120000,
       })

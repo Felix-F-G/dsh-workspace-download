@@ -14,8 +14,13 @@ import { fileURLToPath } from 'node:url'
 
 /** Repository root (resolved from this file, not from `cwd`). */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-/** Isolated QA home; every fixture lives below it. */
-export const QA = path.join(ROOT, '.qa')
+/** Isolated QA data root; every fixture lives below it.
+ *
+ * Outside the repository on purpose: fixtures include tens of thousands of files
+ * and multi-gigabyte sparse files, and a real "download the workspace" request
+ * would otherwise hit the route's own caps. `scripts/qa-e2e.sh` exports QA_DIR.
+ */
+export const QA = process.env.QA_DIR ?? path.join(process.env.TMPDIR ?? '/tmp', 'dsh-wd-qa')
 
 /** Base URL of the QA instance (`QA_BASE_URL` is set by `scripts/qa-e2e.sh`). */
 export const BASE_URL = (process.env.QA_BASE_URL ?? 'http://127.0.0.1:46050').replace(/\/+$/u, '')

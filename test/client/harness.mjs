@@ -188,38 +188,79 @@ export function loadBundle(options = {}) {
  * @returns the context plus the registration record.
  */
 export function createBrowserContext(options = {}) {
-  const services = {
+  const enabled = {
     locale: options.services?.locale !== false,
     sidebarRightTabs: options.services?.sidebarRightTabs !== false,
     remote: options.services?.remote !== false,
+    workspaceFiles: options.services?.workspaceFiles !== false,
   }
+  const strictRemote = options.strictRemote === true
   const slots = []
   const tabTypes = []
   const localeRegistrations = []
   const effects = []
   const injections = []
-  const pending = []
-  const available = {
-    locale: services.locale ? createLocaleService(localeRegistrations) : undefined,
-    sidebarRightTabs: services.sidebarRightTabs ? createTabRegistry(tabTypes) : undefined,
-    remote: services.remote ? options.remote ?? createRemote() : undefined,
+  const parked = []
+  let remoteFace = options.remote ?? createRemote()
+  const localeService = enabled.locale ? createLocaleService(localeRegistrations) : undefined
+  const tabRegistry = enabled.sidebarRightTabs ? createTabRegistry(tabTypes) : undefined
+  const namespaceOf = () => {
+    if (!enabled.remote || !enabled.workspaceFiles) return undefined
+    return remoteFace !== undefined && remoteFace !== null ? remoteFace.workspaceFiles : undefined
   }
 
-  const makeContext = (scopeAvailable) => {
+  /**
+   * The Remote carrier. Cordis registers each Remote namespace as a sub-service
+   * whose property read is gated on an inject declaration, so a strict carrier
+   * throws exactly like the product does when the declaration is missing.
+   * @param declaresNamespace - whether the reading context declared
+   *   `remote.workspaceFiles`.
+   * @returns the carrier, or undefined without the Remote service.
+   */
+  const carrier = (declaresNamespace) => {
+    if (!enabled.remote) return undefined
+    if (!strictRemote) return remoteFace
+    return new Proxy(remoteFace, {
+      get(target, property) {
+        if (property === 'workspaceFiles' && !declaresNamespace) {
+          throw new Error('cannot get property "remote.workspaceFiles" without inject')
+        }
+        return Reflect.get(target, property)
+      },
+    })
+  }
+
+  /**
+   * Resolve one dependency name for a context that declared `declaredNames`.
+   * @param dependency - service name, possibly dotted.
+   * @param declaredNames - services declared in the reading scope.
+   * @returns the service value, or undefined while absent.
+   */
+  const resolve = (dependency, declaredNames) => {
+    if (dependency === 'locale') return localeService
+    if (dependency === 'sidebarRightTabs') return tabRegistry
+    if (dependency === 'remote') return carrier(declaredNames.has('remote.workspaceFiles'))
+    if (dependency === 'remote.workspaceFiles') return namespaceOf()
+    return undefined
+  }
+
+  const makeContext = (declaredNames) => {
     const ctx = {
-      get: (service) => scopeAvailable[service],
+      get: (service) => resolve(service, declaredNames),
       effect: (create, label) => {
         effects.push(label)
         return create()
       },
       inject: (dependencies, callback) => {
         injections.push(dependencies.join(','))
-        const missing = dependencies.filter((dependency) => scopeAvailable[dependency] === undefined)
-        if (missing.length > 0) {
-          pending.push(missing.join(','))
+        const values = dependencies.map((dependency) => resolve(dependency, declaredNames))
+        if (values.some((value) => value === undefined)) {
+          parked.push({ dependencies, callback, declaredNames })
           return
         }
-        callback(makeContext(scopeAvailable))
+        const nextDeclared = new Set(declaredNames)
+        for (const dependency of dependencies) nextDeclared.add(dependency)
+        callback(makeContext(nextDeclared))
       },
       slots: {
         inject: (name, callback) => {
@@ -232,23 +273,57 @@ export function createBrowserContext(options = {}) {
         },
       },
     }
-    for (const [service, value] of Object.entries(scopeAvailable)) {
-      if (value !== undefined) ctx[service] = value
-    }
+    if (enabled.remote) ctx.remote = carrier(declaredNames.has('remote.workspaceFiles'))
+    if (localeService !== undefined) ctx.locale = localeService
+    if (tabRegistry !== undefined) ctx.sidebarRightTabs = tabRegistry
     return ctx
   }
 
-  const ctx = makeContext(available)
+  /**
+   * Re-run parked injections whose dependencies now exist, the way Cordis wakes a
+   * fiber once a missing service arrives.
+   */
+  const wake = () => {
+    let progressed = true
+    while (progressed) {
+      progressed = false
+      for (const entry of [...parked]) {
+        const values = entry.dependencies.map((dependency) => resolve(dependency, entry.declaredNames))
+        if (values.some((value) => value === undefined)) continue
+        parked.splice(parked.indexOf(entry), 1)
+        progressed = true
+        const nextDeclared = new Set(entry.declaredNames)
+        for (const dependency of entry.dependencies) nextDeclared.add(dependency)
+        entry.callback(makeContext(nextDeclared))
+      }
+    }
+  }
+
+  const ctx = makeContext(new Set())
   return {
     ctx,
-    services,
-    available,
-    registrations: { slots, tabTypes, localeRegistrations, effects, injections, pending },
+    services: enabled,
+    registrations: {
+      slots,
+      tabTypes,
+      localeRegistrations,
+      effects,
+      injections,
+      /** Dependency lists of injections still waiting for a service. */
+      get pending() {
+        return parked.map((entry) => entry.dependencies.join(','))
+      },
+    },
     /** Expose a service that arrives after the plugin applied. */
     provide(service, value) {
-      available[service] = value
+      if (service === 'remote') {
+        remoteFace = value
+        enabled.remote = true
+      } else if (service === 'workspaceFiles') {
+        enabled.workspaceFiles = value !== false
+      }
+      wake()
     },
-    /** Register a slot declaration so `slots.inject` callbacks stay inspectable. */
     slots,
   }
 }

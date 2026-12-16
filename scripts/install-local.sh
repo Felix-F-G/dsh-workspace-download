@@ -23,7 +23,10 @@ PROFILE_STORE=$(node -e '
   } catch {}
 ' "$PROFILE_DIR/node_modules/.modules.yaml" 2>/dev/null || true)
 STORE=${DSH_STORE_DIR:-${PROFILE_STORE:-$ROOT/.pnpm-store}}
-BACKUP_ROOT="$ROOT/.qa/backups"
+# Rollback points live outside the repository (like every QA artifact): the
+# workspace root is what a "download the whole workspace" request walks.
+QA_DIR=${QA_DIR:-${TMPDIR:-/tmp}/dsh-wd-qa}
+BACKUP_ROOT="$QA_DIR/backups"
 PKG=dsh-workspace-download
 
 case "${1:-install}" in

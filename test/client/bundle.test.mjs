@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createBrowserContext, findAll, loadBundle, render } from './harness.mjs'
+import { createBrowserContext, createRemote, findAll, loadBundle, render } from './harness.mjs'
 
 test('the bundle exports the object-form Cordis plugin', () => {
   const { registration, plugin, required } = loadBundle()
@@ -46,7 +46,8 @@ test('applying the plugin fills both toolbar seats with download controls', () =
     assert.equal(registration.locale, 'workspace-download')
     assert.equal(typeof registration.label, 'function')
   }
-  assert.equal(files.registration.label(), '下载')
+  assert.equal(files.registration.label(), '下载整个工作区（ZIP）')
+  assert.equal(document.registration.label(), '下载当前文件')
 })
 
 test('applying the plugin registers the workspaceDownload page type', () => {
@@ -84,6 +85,16 @@ test('applying the plugin registers the workspaceDownload page type', () => {
   assert.equal(chip.registration.key, 'dsh-workspace-download')
   assert.equal(typeof body.component, 'function')
   assert.equal(typeof chip.component, 'function')
+})
+
+test('the download page is registered from a scope that declares the Remote namespace', () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext()
+  plugin.apply(browser.ctx)
+  const injection = browser.registrations.injections.find((entry) => entry.includes('remote.workspaceFiles'))
+  assert.equal(injection, 'sidebarRightTabs,remote,remote.workspaceFiles')
+  // The exported inject list stays the hard gate only.
+  assert.deepEqual(plugin.inject, ['slots'])
 })
 
 test('the page body receives its listing face through the seat inject', () => {
@@ -126,7 +137,7 @@ test('the dictionaries are registered in both languages with identical keys', ()
     'guide.description',
     'action.download',
     'action.downloading',
-    'action.downloadFolder',
+    'action.downloadWorkspace',
     'action.downloadFile',
     'action.refresh',
     'action.retry',
@@ -196,30 +207,53 @@ test('apply survives a broken context instead of failing startup', () => {
   }))
 })
 
-test('a late remote service is still used by the page listing face', async () => {
+test('the download page waits for the workspace files namespace', async () => {
   const { plugin } = loadBundle()
   const browser = createBrowserContext({ services: { remote: false } })
   plugin.apply(browser.ctx)
+  // Only the page waits; the two toolbar entries are already registered.
+  assert.equal(browser.registrations.tabTypes.length, 0)
+  const actionSeats = browser.registrations.slots
+    .filter(({ registration }) => registration.name.endsWith('.actions'))
+  assert.equal(actionSeats.length, 2)
+  assert.ok(
+    browser.registrations.pending.includes('sidebarRightTabs,remote,remote.workspaceFiles'),
+    'the page scope is parked until the namespace arrives',
+  )
+
+  const remote = createRemote()
+  browser.provide('remote', remote)
+  assert.equal(browser.registrations.tabTypes.length, 1, 'the page registers once the namespace arrives')
   const body = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab')
   const { listWorkspace } = body.registration.inject()
-  const missing = await listWorkspace('session-1', '/workspace', undefined)
-  assert.equal(missing.ok, false)
-  assert.equal(missing.error.code, 'workspace-download/unavailable')
-
-  const calls = []
-  browser.provide('remote', {
-    workspaceFiles: {
-      list: async (sessionId, path, signal) => {
-        calls.push({ sessionId, path, signal })
-        return { ok: true, value: { entries: [], truncated: false } }
-      },
-    },
-  })
   const signal = new AbortController().signal
   const listed = await listWorkspace('session-1', '/workspace', signal)
   assert.equal(listed.ok, true)
-  assert.equal(calls.length, 1)
-  assert.deepEqual(calls[0], { sessionId: 'session-1', path: '/workspace', signal })
+  assert.deepEqual(remote.calls[0], { sessionId: 'session-1', path: '/workspace', signal })
+})
+
+test('the page never reads the Remote namespace without declaring it', async () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext({ strictRemote: true })
+  plugin.apply(browser.ctx)
+  // The un-injected root context throws on the namespace property, like Cordis does.
+  assert.throws(() => browser.ctx.remote.workspaceFiles, /without inject/)
+  const body = browser.registrations.slots.find(({ registration }) => registration.name === 'sidebar.right.pane.tab')
+  assert.ok(body !== undefined, 'the page registered from its declared child scope')
+  const { listWorkspace } = body.registration.inject()
+  const listed = await listWorkspace('session-1', '/workspace', undefined)
+  assert.equal(listed.ok, true, 'the declared child scope can read the namespace')
+})
+
+test('the toolbar entries register while the namespace is missing', () => {
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext({ services: { workspaceFiles: false } })
+  plugin.apply(browser.ctx)
+  const actionSeats = browser.registrations.slots
+    .filter(({ registration }) => registration.name.endsWith('.actions'))
+  assert.equal(actionSeats.length, 2)
+  assert.equal(browser.registrations.tabTypes.length, 0)
+  assert.ok(browser.registrations.pending.includes('sidebarRightTabs,remote,remote.workspaceFiles'))
 })
 
 test('the registered slot components render without a browser', () => {
@@ -236,8 +270,10 @@ test('the registered slot components render without a browser', () => {
   assert.equal(documentElement.type, 'Button')
   assert.equal(filesElement.props['data-workspace-download'], 'action')
   assert.equal(filesElement.props['aria-busy'], 'false')
-  assert.equal(filesElement.props.children, 'copy:action.download')
-  assert.equal(filesElement.props['aria-label'], 'copy:action.downloadFolder')
+  // The file tree seat always hands the workspace root, so the control says so.
+  assert.equal(filesElement.props.children, 'copy:action.downloadWorkspace')
+  assert.equal(filesElement.props['aria-label'], 'copy:action.downloadWorkspace')
+  assert.equal(filesElement.props.title, 'copy:action.downloadWorkspace')
   assert.equal(documentElement.props['aria-label'], 'copy:action.downloadFile')
   assert.equal(typeof filesElement.props.onClick, 'function')
 

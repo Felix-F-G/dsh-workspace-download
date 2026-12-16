@@ -3,26 +3,29 @@
 #
 #   ./scripts/qa-e2e.sh
 #
-# Phases: fixtures -> start (DSH_HOME=.qa/home, 127.0.0.1:46050) -> launch-token
+# Phases: fixtures -> start (DSH_HOME=$QA_ROOT/home, 127.0.0.1:46050) -> launch-token
 # cookie exchange -> download suite -> restart/persistence suite -> stop.
 # Exit code is non-zero when any phase fails. Never touches the real profile.
 set -uo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-export DSH_HOME="$ROOT/.qa/home"
+QA_DIR=${QA_DIR:-${TMPDIR:-/tmp}/dsh-wd-qa}
+export QA_DIR
+export DSH_HOME="$QA_DIR/home"
 PORT=${QA_PORT:-46050}
 export QA_ROOT="$ROOT"
+export QA_DIR
 export QA_BASE_URL="http://127.0.0.1:$PORT"
-export QA_COOKIE_JAR="$ROOT/.qa/cookies.txt"
-export QA_ARTIFACTS="$ROOT/.qa/e2e-artifacts"
-LOG="$ROOT/.qa/e2e.log"
-REPORT="$ROOT/.qa/e2e-report.md"
-mkdir -p "$ROOT/.qa"
+export QA_COOKIE_JAR="$QA_DIR/cookies.txt"
+export QA_ARTIFACTS="$QA_DIR/e2e-artifacts"
+LOG="$QA_DIR/e2e.log"
+REPORT="$QA_DIR/e2e-report.md"
+mkdir -p "$QA_DIR"
 
-# One e2e run at a time: the suite owns port 46050 and .qa/cookies.txt, so a
+# One e2e run at a time: the suite owns port 46050 and the cookie jar, so a
 # concurrent run would fight over both and produce a misleading FAIL. Refuse instead
 # of waiting: the lock holder prints its own report when it finishes.
-E2E_LOCK="$ROOT/.qa/e2e.lock"
+E2E_LOCK="$QA_DIR/e2e.lock"
 # fd 9 is inherited by every child, so close it for the worker: otherwise the
 # long-lived `dsh web` server (or a `dsh headless` fixture run) would keep the lock
 # held after this script exits.
@@ -97,7 +100,7 @@ fi
 
 # Preserve the download-phase server log: the persistence phase restarts the
 # instance, and a crash during the download suite must stay inspectable.
-cp "$ROOT/.qa/dsh.log" "$ROOT/.qa/dsh-download-phase.log" 2>/dev/null || true
+cp "$QA_DIR/dsh.log" "$QA_DIR/dsh-download-phase.log" 2>/dev/null || true
 
 # --- phase 4: restart + persistence suite (case 9) ---------------------------
 step "phase 4/5: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
@@ -115,7 +118,7 @@ step "phase 5/5: stop isolated instance"
 stop_instance
 log "instance stopped"
 
-MANY_READY=$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo false)
+MANY_READY=$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$QA_DIR/fixtures.json" 2>/dev/null || echo false)
 if [ "$MANY_READY" = "true" ]; then
   MANY_STATE="executed (20001-entry fixture present)"
 else
@@ -135,12 +138,12 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf -- '- base URL: `%s` (isolated instance, real profile untouched)\n' "$QA_BASE_URL"
   printf -- '- node: `%s`\n' "$(node --version)"
   printf -- '- command: `./scripts/qa-e2e.sh`\n'
-  printf -- '- fixture manifest: `.qa/fixtures.json` (sessions main=%s limits=%s, MAX_ENTRIES fixture=%s)\n' \
-    "$(node -e 'process.stdout.write(require(process.argv[1]).main.sessionId)' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')" \
-    "$(node -e 'process.stdout.write(require(process.argv[1]).limits.sessionId)' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')" \
-    "$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$ROOT/.qa/fixtures.json" 2>/dev/null || echo '?')"
-  printf -- '- full log: `.qa/e2e.log`; downloaded artifacts: `.qa/e2e-artifacts/`\n'
-  printf -- '- single-owner lock: `.qa/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n'
+  printf -- '- fixture manifest: `$QA_DIR/fixtures.json` (sessions main=%s limits=%s, MAX_ENTRIES fixture=%s)\n' \
+    "$(node -e 'process.stdout.write(require(process.argv[1]).main.sessionId)' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')" \
+    "$(node -e 'process.stdout.write(require(process.argv[1]).limits.sessionId)' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')" \
+    "$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')"
+  printf -- '- full log: `$QA_DIR/e2e.log`; downloaded artifacts: `$QA_DIR/e2e-artifacts/`\n'
+  printf -- '- single-owner lock: `$QA_DIR/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n'
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
   printf -- '- totals: pass=%s fail=%s skipped=%s cases=%s\n\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf '| phase | result | detail |\n|---|---|---|\n'
@@ -163,13 +166,13 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf -- '- **Session fixtures** (verified, see evidence): the on-disk format is v4, one concatenated-zstd header frame per session at `\$DSH_HOME/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`. `scripts/qa-fixtures.mjs` writes that header (`{"type":"session","version":4,...,"cwd":...}`) and proves adoption with `dsh headless --session-id <id>` (an unknown id errors instead). The route resolves these cold sessions through `ctx.sessionPersistence.stat()`, exactly the SPEC §2.2 fallback.\n'
   printf -- '- **MAX_ENTRIES (20001 files)**: opt-in via `QA_E2E_MANY=1 ./scripts/qa-e2e.sh`; this filesystem needs minutes to create 20001 files (sandboxed overlay), so the default run skips only that one case and still covers the 413 file-bytes and total-bytes paths.\n'
   printf -- '- **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).\n'
-  printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=<repo>/.qa/home` and port 46050.\n'
+  printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=$QA_DIR/home` (outside the repo) and port 46050.\n'
   printf -- '- **No browser in this environment**: the UI itself is covered by the client contract tests (`test/client/`) plus this suite proving the bundle is served, the boot graph registers it, and every API the UI calls answers per SPEC; interactive click-through remains a manual check on a real GUI.\n'
   printf '\n## Failures\n\n'
   if [ "$STATUS" -eq 0 ]; then
     printf 'none\n'
   else
-    printf 'See `.qa/e2e.log`. Every assertion names its expected value, the actual value, and a `repro: curl ...` line.\n\n```text\n'
+    printf 'See `$QA_DIR/e2e.log`. Every assertion names its expected value, the actual value, and a `repro: curl ...` line.\n\n```text\n'
     grep -E '✖|AssertionError|repro:|expected HTTP|must be' "$LOG" | tail -60 || true
     printf '```\n'
   fi

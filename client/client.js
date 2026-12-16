@@ -4,8 +4,10 @@
  * module is materialized.
  *
  * Three entries, one controller:
- * - `sidebar.right.tab.files.actions` — downloads the directory the file tree
- *   shows as a ZIP (`kind=zip`);
+ * - `sidebar.right.tab.files.actions` — downloads the whole workspace as a ZIP
+ *   (`kind=zip`). The seat hands the workspace root, never the folder the tree
+ *   happens to show, so the control says "whole workspace" rather than
+ *   "current folder";
  * - `sidebar.right.tab.document.actions` — downloads the previewed file
  *   (`kind=file`);
  * - the `workspaceDownload` page type — browses the session workspace, with a
@@ -17,10 +19,12 @@
  * the control retryable.
  *
  * Only shell-prebuilt modules are required (`react`, `react/jsx-runtime`,
- * `@deepseek-ai/dsh-client-ui-primitives`). Optional services (`locale`,
- * `sidebarRightTabs`, `remote`) are probed through `ctx.get`, never declared in
- * the exported `inject` list: the two action buttons must keep working when the
- * workspace files service is missing (SPEC 4.4).
+ * `@deepseek-ai/dsh-client-ui-primitives`). The exported `inject` list stays at
+ * `slots`, the only service every entry needs: the two action buttons must keep
+ * working when the workspace files service is missing (SPEC 4.4). `locale` is
+ * probed through `ctx.get`; the download page is registered from a child scope
+ * that declares `sidebarRightTabs`, `remote` and `remote.workspaceFiles`, because
+ * Cordis gates the namespace property access on that declaration.
  *
  * The module also exports `__test`, which is NOT part of the plugin contract. The
  * shell reads only `name`, `inject` and `apply` (plus `Config` when a plugin
@@ -68,7 +72,7 @@ window.__ModuleLoader__.load({
       'guide.description': '从会话工作区下载文件或文件夹',
       'action.download': '下载',
       'action.downloading': '正在下载…',
-      'action.downloadFolder': '下载当前文件夹',
+      'action.downloadWorkspace': '下载整个工作区（ZIP）',
       'action.downloadFile': '下载当前文件',
       'action.refresh': '重新读取',
       'action.retry': '重试',
@@ -105,7 +109,7 @@ window.__ModuleLoader__.load({
       'guide.description': 'Download files and folders from the session workspace',
       'action.download': 'Download',
       'action.downloading': 'Downloading…',
-      'action.downloadFolder': 'Download the current folder',
+      'action.downloadWorkspace': 'Download the whole workspace (ZIP)',
       'action.downloadFile': 'Download the current file',
       'action.refresh': 'Reload',
       'action.retry': 'Retry',
@@ -298,29 +302,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Run a callback once an optional service exists, without gating the plugin on
-     * it. The callback receives a child context carrying that service.
+     * Run a callback once some services exist, without gating the plugin on them.
+     * The callback receives a child context that may read the services it declared.
      * @param ctx - browser context.
-     * @param service - service name to wait for.
+     * @param services - service names to wait for.
      * @param callback - registration body.
      */
-    function whenAvailable(ctx, service, callback) {
+    function whenAvailable(ctx, services, callback) {
+      const names = Array.isArray(services) ? services : [services]
+      const label = names.join(', ')
       const run = (scope) => {
         try {
           callback(scope)
         } catch (error) {
-          warn(`${service}: ${messageOf(error)}`)
+          warn(`${label}: ${messageOf(error)}`)
         }
       }
       if (ctx !== undefined && ctx !== null && typeof ctx.inject === 'function') {
         try {
-          ctx.inject([service], run)
+          ctx.inject(names, run)
           return
         } catch (error) {
-          warn(`${service}: ${messageOf(error)}`)
+          warn(`${label}: ${messageOf(error)}`)
         }
       }
-      if (serviceOf(ctx, service) !== undefined) run(ctx)
+      if (names.every((service) => serviceOf(ctx, service) !== undefined)) run(ctx)
     }
 
     /**
@@ -737,8 +743,8 @@ window.__ModuleLoader__.load({
       return jsx.jsx(ToolbarDownloadButton, {
         ...props,
         kind: 'zip',
-        labelKey: 'action.download',
-        ariaKey: 'action.downloadFolder',
+        labelKey: 'action.downloadWorkspace',
+        ariaKey: 'action.downloadWorkspace',
       })
     }
 
@@ -1009,14 +1015,26 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Bind the listing face to the optional workspace files Remote namespace.
-     * @param ctx - browser context to read `remote` from, at call time.
+     * Bind the listing face to the workspace files Remote namespace.
+     *
+     * The scope that registers the page declares `remote` and
+     * `remote.workspaceFiles`, so the namespace is readable as a property here.
+     * Cordis gates that property access on the inject declaration: reading it from
+     * a context that did not declare it throws, so the page is only ever
+     * registered from the scope that did. A namespace that disappears anyway
+     * settles as an unavailable failure instead of throwing into the view.
+     * @param ctx - the page's scope, which declared the Remote services.
      * @returns the listing the page performs.
      */
     function createListWorkspace(ctx) {
       return (sessionId, path, signal) => {
-        const remote = serviceOf(ctx, 'remote')
-        const workspaceFiles = remote !== undefined && remote !== null ? remote.workspaceFiles : undefined
+        let workspaceFiles
+        try {
+          const remote = ctx.remote
+          workspaceFiles = remote !== undefined && remote !== null ? remote.workspaceFiles : undefined
+        } catch (error) {
+          workspaceFiles = serviceOf(ctx, 'remote.workspaceFiles')
+        }
         if (workspaceFiles === undefined || workspaceFiles === null
           || typeof workspaceFiles.list !== 'function') {
           return Promise.resolve({ ok: false, error: { code: UNAVAILABLE, message: '' } })
@@ -1196,26 +1214,25 @@ window.__ModuleLoader__.load({
      * @param t - registration-time copy.
      */
     function registerActions(ctx, slots, t) {
-      const label = () => t('action.download')
       registerSeat(ctx, slots, {
         name: 'sidebar.right.tab.files.actions',
         id: TAB_ID,
         order: 100,
-        label,
+        label: () => t('action.downloadWorkspace'),
         locale: NS,
       }, FilesDownloadAction, 'workspace-download: files action')
       registerSeat(ctx, slots, {
         name: 'sidebar.right.tab.document.actions',
         id: TAB_ID,
         order: 100,
-        label,
+        label: () => t('action.downloadFile'),
         locale: NS,
       }, DocumentDownloadAction, 'workspace-download: document action')
     }
 
     /**
      * Register the page type, its body and its chip title.
-     * @param ctx - child context carrying `sidebarRightTabs`.
+     * @param ctx - child scope declaring `sidebarRightTabs` and the Remote services.
      * @param tabs - tab registry.
      * @param t - registration-time copy.
      */
@@ -1243,6 +1260,12 @@ window.__ModuleLoader__.load({
     /**
      * Client plugin body. Never throws: a missing optional service only removes
      * the entry that needs it (SPEC 4.4).
+     *
+     * The two toolbar entries depend on nothing but the slot registry. The download
+     * page reads the `workspaceFiles` Remote namespace, and Cordis gates that
+     * property access on an inject declaration, so the page is registered from a
+     * child scope that declares `remote` and `remote.workspaceFiles`; until that
+     * namespace exists only that scope is parked.
      * @param ctx - browser context carrying the slot registry.
      */
     function apply(ctx) {
@@ -1263,7 +1286,7 @@ window.__ModuleLoader__.load({
           hold(scope, () => locale.register(NS, { zh, en }), 'workspace-download: dictionaries')
         })
         registerActions(ctx, slots, t)
-        whenAvailable(ctx, 'sidebarRightTabs', (scope) => {
+        whenAvailable(ctx, ['sidebarRightTabs', 'remote', 'remote.workspaceFiles'], (scope) => {
           const tabs = serviceOf(scope, 'sidebarRightTabs')
           if (tabs === undefined || typeof tabs.register !== 'function') {
             warn('tab registry unavailable; download page not registered')
