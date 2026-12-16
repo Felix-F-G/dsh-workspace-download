@@ -1,6 +1,6 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-16T08:55:38Z
+- generated: 2026-12-16T08:59:00Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
@@ -43,11 +43,11 @@
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=/workspaces/deepseek-harness/user-1/instance-31647/home/DSH-Plugin)
 [evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=683, bytes=870471, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=705, bytes=931479, skipped-symlinks=1, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=7d4c4bf9d694","rev":"7d4c4bf9d694"}
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=55fc37b955e6","rev":"55fc37b955e6"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=7d4c4bf9d694 200, 95171 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=55fc37b955e6 200, 96199 bytes, files-kind marker present
 ```
 
 ## Fixture and environment notes
