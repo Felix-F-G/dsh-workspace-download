@@ -8,11 +8,26 @@ Download workspace files and folders from the DeepSeek Harness Web sidebar. Sing
 
 | Where | What |
 |---|---|
-| **Workspace files** tab header | **下载** — packs the displayed folder into a ZIP and hands it to the browser |
 | Document preview toolbar | **下载** — downloads the file currently open in the preview |
-| Right sidebar → **下载** page | Breadcrumb + directory list with a per-row download: files download as-is, folders as ZIP — this is how you download *any* subfolder |
+| Right sidebar → **下载** page | Breadcrumb + directory list with a per-row download: files download as-is, folders as ZIP — this is how you download any folder |
+| Workspace file tree (opt-in) | With `filesTree: takeover`, the tree itself gains a per-row download and a header button that downloads the selected folder |
 
-The **下载** page opens from the sidebar guide (the `+` control on the right sidebar's tab strip) or from its guide entry.
+The **下载** page opens from the sidebar guide (the `+` control on the right sidebar's tab strip).
+
+### Two modes
+
+The plugin ships **safe by default**: the shipped workspace file tree is left untouched, so a
+browser-side problem can never keep you out of the UI. The tree takeover — which replaces the shipped
+`files` tab type with one that adds row-level downloads — is opt-in:
+
+```yaml
+# ~/.dsh/profiles/web/cordis.patch.yml
+- id: workspace-download
+  config:
+    filesTree: takeover
+```
+
+See [docs/configuration.md](docs/configuration.md) for why the default is safe and how to switch back.
 
 ## Install
 
