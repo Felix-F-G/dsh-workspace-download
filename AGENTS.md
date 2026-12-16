@@ -1,6 +1,6 @@
 # AGENTS.md — dsh-workspace-download
 
-DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约见 `SPEC.md`，计划见 `PLAN.md`。
+DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约见 `SPEC.md`，计划见 `PLAN.md`，配置见 `docs/configuration.md`。
 
 ## 目录
 
@@ -9,33 +9,46 @@ DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约
 | `lib/` | 宿主半：路由、路径围栏、流式 ZIP、上限 | host-dev |
 | `client/` | 浏览器半：DSH client bundle（单文件，无构建） | client-dev |
 | `test/host/` | 宿主单测 | host-dev |
-| `test/client/` | 浏览器半契约测试（假 loader 仿真） | client-dev |
+| `test/client/` | 浏览器半契约测试（假 loader 仿真）+ **跨包组合测试** | client-dev |
 | `test/e2e/` | 隔离实例 e2e | qa |
-| `.qa/` | 隔离 DSH_HOME 与临时产物（已 gitignore） | qa |
+| `docs/` | 配置、UI 规范、验收清单、e2e 归档报告 | 各自 owner |
 | `reviews/` | 评审报告 | reviewer |
 | `package.json` `cordis.patch.yml` `SPEC.md` `README.md` | 包与契约 | lead |
+
+隔离数据根在**工作区之外**（`$QA_DIR`，默认 `/tmp/dsh-wd-qa`）：夹具含 2 万多个文件与数 GiB 稀疏文件，放进仓库会让真实「下载整个工作区」请求撞上上限。
 
 ## 硬约束
 
 1. **启动全有全无**：宿主与客户端 `apply` 都不许抛异常；缺依赖只降级并 warn。
-2. **鉴权不得自造**：只用 `ctx.connection.fetch.register`，由 Connection 做 cookie/Host/Origin/owner 校验。
-3. **目录必须围栏**：ZIP 目录目标必须在会话工作区内（`ctx.fs.contains`）；单文件与预览同权限。
-4. **不得把整个文件/归档读进内存**：一律流式（`readByteRange` / `AsyncIterable` + `ReadableStream`）。
-5. **错误不得泄漏**：无堆栈、无宿主敏感路径以外的信息；错误体按 `SPEC.md` 2.6。
-6. **零构建**：`client/client.js` 手写 loader 格式，不引 TS/JSX 工具链；依赖只允许 shell 预置模块（`react`、`react/jsx-runtime`、`@deepseek-ai/dsh-client-ui-primitives` 等）。
-7. **不碰真实 profile**：所有启动验证走 `DSH_HOME=$PWD/.qa/home`、端口 `46050`。
+2. **浏览器端一条注册期异常 = 用户无法进入 DSH**（见 `docs/lessons.md` 的事故记录）：
+   - **禁止声明别人已经声明的槽位**。`slots.register({ children })` 是"声明"，重复声明会让对方包激活失败；想用官方席位只能 `renderSlot`（渲染），不能 `children`（声明）。
+   - 任何新的注册面（tab 类型、locale 命名空间、slot key）都必须先跑 `test/client/compat.test.mjs` 的组合测试：把**官方 bundle 与我们的 bundle 装进同一个组合、双向加载顺序**，全部激活成功才算过。
+   - 会替换官方 UI 的能力一律**默认关闭**，用 profile patch 的 `config` 显式开启（`docs/configuration.md`）。
+3. **鉴权不得自造**：只用 `ctx.connection.fetch.register`，由 Connection 做 cookie/Host/Origin/owner 校验。
+4. **目录必须围栏**：ZIP 目录目标必须在会话工作区内（`ctx.fs.contains`）；单文件与预览同权限。
+5. **不得把整个文件/归档读进内存**：一律流式（`readByteRange` / `AsyncIterable` + `ReadableStream`）。
+6. **错误不得泄漏**：无堆栈、无宿主敏感路径以外的信息；错误体按 `SPEC.md` 2.6。
+7. **零构建**：`client/client.js` 手写 loader 格式，不引 TS/JSX 工具链；依赖只允许 shell 预置模块（`react`、`react/jsx-runtime`、`@deepseek-ai/dsh-client-ui-primitives` 等）。
+8. **不碰真实 profile**：所有启动验证走隔离实例（`DSH_HOME=$QA_DIR/home`，端口 46050）。真实 profile 的安装/卸载只由 lead 在验收阶段执行。
 
 ## 命令
 
 ```bash
-node --test 'test/**/*.test.mjs'                          # 全部单测
 node --test 'test/host/**/*.test.mjs'                     # 宿主单测
-node --test 'test/client/**/*.test.mjs'                   # 客户端契约测试
-dsh --profile web --dump-config | grep -A2 workspace-download   # 组合校验（配 DSH_HOME=.qa/home）
-./scripts/qa-boot.sh start|stop|status                    # 隔离实例
+node --test 'test/client/**/*.test.mjs'                    # 客户端契约 + 跨包组合测试
+./scripts/qa-e2e.sh                                        # 隔离实例全量 e2e（含重启持久化）
+./scripts/qa-boot.sh start|stop|status                     # 手动起隔离实例
+./scripts/install-local.sh install|rollback|status         # 真实 profile 安装/回滚（需审批）
 ```
 
 pnpm 在本 Pod 必须带 `--store-dir`（默认 store 在工作区外、沙箱拒绝写入）。
+
+## 事故复盘要求
+
+凡是**影响 DSH 可用性**的问题（页面起不来、宿主启动失败、用户被锁在外面），修完后必须：
+1. 写进 `docs/lessons.md`：现象 → 根因 → 以后怎么做；
+2. 补一条能复现该故障的自动化测试（修之前红、修之后绿）；
+3. 若是全局性教训（跨项目都适用），提醒 lead 是否记入全局记忆。
 
 ## 写作用域
 

@@ -38,6 +38,17 @@ DSH-Plugin/                    # 仓库根（本目录即插件包）
 - 页面 boot 图包含 `{"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=..."}`，combo URL 返回 200。
 - 客户端 bundle 通过假 loader 契约测试（3/3）。
 
+## 阶段 4 追加：v1.1 浏览器半改造（锋哥验收反馈）
+
+| 项 | 状态 |
+|---|---|
+| 下载页 UI 按 DSH 设计规范重做（`docs/ui-spec.md`） | ✅ |
+| 文件树接管（树内行级下载 + 选中目录下载） | ✅ 实现，但**默认关闭**（`filesTree: takeover`） |
+| 事故：重复声明官方槽位导致整页无法进入 | ✅ 已修 + 回归测试 + `docs/lessons.md` 复盘 |
+| 默认模式改 `safe`（不动官方树） | ✅ |
+
+**决策记录**：接管能力默认关闭。理由是浏览器端起不来时用户无法自救；开放前需完成 reviewer 的注册面全量审计。
+
 ## 网络事实（影响第 5 阶段）
 
 - Gitee：`git` 通道可用（HTTPS 走代理通）。
