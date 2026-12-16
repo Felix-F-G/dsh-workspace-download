@@ -22,7 +22,8 @@ PORT=${QA_PORT:-46050}
 PIDFILE="$QA_DIR/dsh.pid"
 LOGFILE="$QA_DIR/dsh.log"
 URLFILE="$QA_DIR/dsh.url"
-BOOTLOCK="$QA_DIR/qa-boot.lock"
+# Keyed by port, like the e2e lock: different QA_DIR values still share one listener.
+BOOTLOCK="${TMPDIR:-/tmp}/dsh-wd-qa-port-$PORT.boot.lock"
 
 mkdir -p "$QA_DIR"
 

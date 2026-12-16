@@ -40,7 +40,9 @@ case "${1:-install}" in
     [ -f "$PROFILE_DIR/cordis.patch.yml" ] && cp "$PROFILE_DIR/cordis.patch.yml" "$backup/cordis.patch.yml"
     echo "backup: $backup"
     echo "installing link:$ROOT into $PROFILE_DIR"
-    dsh plugin --profile "$PROFILE" add "link:$ROOT" --store-dir "$STORE"
+    # `link:` needs no registry; --offline keeps the QA bootstrap (and the real
+    # install) from waiting on the network when the link target is all that is added.
+    dsh plugin --profile "$PROFILE" add "link:$ROOT" --offline --store-dir "$STORE"
     echo
     echo "composed row:"
     DSH_HOME="$DSH_HOME" dsh --profile "$PROFILE" --dump-config | grep -A2 "id: workspace-download" || {

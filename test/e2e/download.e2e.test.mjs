@@ -45,6 +45,8 @@ const INSTANCE = Boolean(process.env[INSTANCE_ENV])
 const fx = INSTANCE ? fixtures() : { root: ROOT, workspace: {}, main: {}, limits: {}, files: {}, symlinksInTree: 0, limitsFixture: {} }
 const MAIN = fx.main.sessionId
 const LIMITS_SESSION = fx.limits.sessionId
+/** Session whose cwd is the repository itself (the real GUI workspace root). */
+const ROOT_SESSION = fx.rootSession?.sessionId
 const WORKSPACE = fx.workspace.main
 const LIMITS_WORKSPACE = fx.workspace.limits
 const FILES = fx.files
@@ -242,6 +244,40 @@ test('[3] ZIP of the whole workspace passes unzip -t with the exact entry set', 
   assert.deepEqual(new Set(listZipEntries(relativeZip)), expected, 'relative workspace root must archive the same tree')
 })
 
+testWithOptions('[3d] the whole workspace root ZIP is 200 with a verified archive (the real GUI case)', {
+  skip: ROOT_SESSION ? false : 'fixture manifest has no root session: rebuild with scripts/qa-fixtures.mjs',
+}, async () => {
+  // The real file-tree header entry downloads the *workspace root* (the repository),
+  // which is where a fixture-heavy repo used to push the request into 413. This case
+  // pins the acceptance criterion: 200, unzip -t clean, names UTF-8, no path escapes.
+  const params = { sessionId: ROOT_SESSION, path: fx.workspace.root, kind: 'zip' }
+  // The repository is a few thousand entries; on a cold cache the pre-scan plus the
+  // streamed archive can take tens of seconds on this sandboxed filesystem.
+  const response = await request(downloadUrl(params), { timeoutSeconds: 180 })
+  assert.equal(response.status, 200, `the whole workspace ZIP must be 200, not ${response.status}: ${response.text().slice(0, 300)}\nrepro: ${repro(params)}`)
+  assert.equal(response.header('content-type'), 'application/zip')
+  const disposition = parseDisposition(response.header('content-disposition'))
+  assert.equal(disposition.extended, `${path.basename(fx.workspace.root)}.zip`, `filename* must be <repo>.zip; got ${response.header('content-disposition')}`)
+
+  const zipPath = saveArtifact('workspace-root.zip', response.bytes)
+  const unzipTest = run('unzip', ['-t', zipPath])
+  assert.equal(unzipTest.status, 0, `unzip -t failed:\n${unzipTest.stdout.toString('utf8')}\nrepro: unzip -t ${zipPath}`)
+  const entries = listZipEntries(zipPath)
+  assert.ok(entries.length > 0, 'the workspace archive must not be empty')
+  for (const required of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'client/client.js']) {
+    assert.ok(entries.includes(required), `the workspace archive must contain ${required}; got ${entries.length} entries`)
+  }
+  for (const entry of entries) {
+    assert.ok(!entry.startsWith('/') && !entry.split('/').includes('..'), `entry must stay archive-relative: ${entry}`)
+    // Regression guard for the bug this case exists for: QA fixtures must never live
+    // under the repository again, or the real workspace download would hit the caps.
+    assert.doesNotMatch(entry, /(^|\/)workspace-limits\//u, `QA limit fixtures must not be inside the workspace archive: ${entry}`)
+  }
+  const skipped = Number(response.header('x-workspace-download-skipped-symlinks') ?? '0')
+  assert.ok(Number.isInteger(skipped) && skipped >= 0, `skipped-symlinks header must be a count; got ${response.header('x-workspace-download-skipped-symlinks')}`)
+  console.log(`[evidence] whole workspace root ZIP: 200, entries=${entries.length}, bytes=${response.bytes.length}, skipped-symlinks=${skipped}, filename*=UTF-8''${disposition.extended}`)
+})
+
 test('[3b] ZIP of a subdirectory uses subdirectory-relative names and keeps the empty dir', async () => {
   const params = { sessionId: MAIN, path: FILES.zipTarget }
   const response = await request(downloadUrl(params))
@@ -309,7 +345,8 @@ test('[5] a file over MAX_FILE_BYTES answers 413 too-large', async () => {
 
 testWithOptions('[5b] a directory over MAX_ENTRIES answers 413 too-large', { skip: !skipReason && !fx.limitsFixture.manyReady ? 'MAX_ENTRIES fixture not built (opt-in: QA_E2E_MANY=1 ./scripts/qa-e2e.sh; one-time multi-minute build on this FS)' : false }, async () => {
   const params = { sessionId: LIMITS_SESSION, path: path.join(LIMITS_WORKSPACE, 'many'), kind: 'zip' }
-  const body = assertError(await request(downloadUrl(params)), 413, 'too-large', params)
+  // 20001 entries pre-scan: ~90-120s on this filesystem (stat-bound, sandboxed).
+  const body = assertError(await request(downloadUrl(params), { timeoutSeconds: 240 }), 413, 'too-large', params)
   assert.ok('limit' in body, `413 body must carry "limit": ${JSON.stringify(body)}`)
 })
 
@@ -367,6 +404,18 @@ test('[8] the boot graph loads the plugin bundle and all three entry points', as
     assert.ok(text.includes(marker), `client bundle must reference "${marker}"`)
   }
   assert.ok(text.includes('workspace-download'), 'client bundle must keep the plugin id')
+  // The client half only registers slots once its own sub-services resolve; a P0 once
+  // shipped a bundle that loaded but never registered. Require the guard and the
+  // container-level entry points explicitly.
+  assert.ok(text.includes('whenAvailable'), 'client bundle must gate its slots on whenAvailable (sub-service availability)')
+  assert.ok(text.includes('sidebarRightTabs'), 'client bundle must register the workspaceDownload tab type')
+  assert.ok(text.includes('tabs.register'), 'client bundle must call the tab-type registry')
+  assert.ok(text.includes('inject('), 'client bundle must declare its injections')
+  // The exact wording is product copy and may be refined; the zh/en pair must both
+  // exist and name the whole-workspace download.
+  assert.match(text, /下载工作区/u, 'the files-header entry must offer the whole-workspace download copy')
+  assert.match(text, /Download the workspace/u, 'the English locale must carry the whole-workspace copy')
+  assert.ok(text.includes('aria-busy'), 'download controls must expose aria-busy')
   console.log(`[evidence] boot graph entry: ${JSON.stringify(entry)}`)
   const anonymous = await request(`/${entry.url}`, { cookies: false })
   console.log(`[evidence] combo bundle anonymous GET: HTTP ${anonymous.status} (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)`)

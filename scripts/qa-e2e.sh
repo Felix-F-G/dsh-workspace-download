@@ -25,7 +25,9 @@ mkdir -p "$QA_DIR"
 # One e2e run at a time: the suite owns port 46050 and the cookie jar, so a
 # concurrent run would fight over both and produce a misleading FAIL. Refuse instead
 # of waiting: the lock holder prints its own report when it finishes.
-E2E_LOCK="$QA_DIR/e2e.lock"
+# The lock is keyed by *port*, not by QA_DIR: two runs with different QA_DIR
+# values would still fight over the same listener. Keep it in the shared temp dir.
+E2E_LOCK="${TMPDIR:-/tmp}/dsh-wd-qa-port-$PORT.e2e.lock"
 # fd 9 is inherited by every child, so close it for the worker: otherwise the
 # long-lived `dsh web` server (or a `dsh headless` fixture run) would keep the lock
 # held after this script exits.
@@ -56,7 +58,7 @@ pass_phase() {
 }
 
 # --- phase 0: fixtures (stale instance stopped first) -------------------------
-step "phase 0/5: fixtures (scripts/qa-fixtures.mjs)"
+step "phase 0/6: fixtures (scripts/qa-fixtures.mjs)"
 stop_instance
 if node "$ROOT/scripts/qa-fixtures.mjs" 9>&- 2>&1 | tee -a "$LOG"; then
   pass_phase "fixtures" "sessions + workspaces ready"
@@ -66,8 +68,27 @@ else
   exit 1
 fi
 
+# --- phase 0.5: install this package into the isolated QA profile ------------
+# The QA root is outside the repo, so its profile starts from the shipped template
+# without this package. A `link:` dependency keeps the running instance on the
+# working tree (no tarball to refresh after every edit). The store also lives in the
+# QA root: a pnpm store inside the repo would pollute the real workspace download.
+step "phase 0.5/6: install plugin into QA profile (link:$ROOT)"
+export DSH_STORE_DIR="$QA_DIR/pnpm-store"
+if DSH_HOME="$DSH_HOME" dsh --profile web --dump-config 2>/dev/null | grep -q 'id: workspace-download'; then
+  pass_phase "profile" "plugin already composed"
+else
+  if "$ROOT/scripts/install-local.sh" 9>&- 2>&1 | tee -a "$LOG"; then
+    pass_phase "profile" "installed link:$ROOT"
+  else
+    fail_phase "profile" "install-local.sh failed"
+    log "aborting: the QA profile must carry this package"
+    exit 1
+  fi
+fi
+
 # --- phase 1: start the isolated instance -----------------------------------
-step "phase 1/5: start isolated instance (DSH_HOME=$DSH_HOME, port $PORT)"
+step "phase 1/6: start isolated instance (DSH_HOME=$DSH_HOME, port $PORT)"
 if "$ROOT/scripts/qa-boot.sh" start 9>&- 2>&1 | tee -a "$LOG"; then
   pass_phase "boot" "instance up on $QA_BASE_URL"
 else
@@ -76,7 +97,7 @@ else
 fi
 
 # --- phase 2: exchange the launch token for the auth cookie ------------------
-step "phase 2/5: launch-token -> HttpOnly cookie"
+step "phase 2/6: launch-token -> HttpOnly cookie"
 LAUNCH_URL=$("$ROOT/scripts/qa-boot.sh" url 9>&-)
 COOKIE_CODE=$(curl -sS -c "$QA_COOKIE_JAR" -o /dev/null -w '%{http_code}' "$LAUNCH_URL")
 log "launch-token exchange: HTTP $COOKIE_CODE"
@@ -88,7 +109,7 @@ else
 fi
 
 # --- phase 3: download suite (cases 1-8) -----------------------------------
-step "phase 3/5: download suite (test/e2e/download.e2e.test.mjs)"
+step "phase 3/6: download suite (test/e2e/download.e2e.test.mjs)"
 node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 DOWNLOAD_STATUS=${PIPESTATUS[0]}
 if [ "$DOWNLOAD_STATUS" -eq 0 ]; then
@@ -103,7 +124,7 @@ fi
 cp "$QA_DIR/dsh.log" "$QA_DIR/dsh-download-phase.log" 2>/dev/null || true
 
 # --- phase 4: restart + persistence suite (case 9) ---------------------------
-step "phase 4/5: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
+step "phase 4/6: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
 node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 PERSISTENCE_STATUS=${PIPESTATUS[0]}
 if [ "$PERSISTENCE_STATUS" -eq 0 ]; then
@@ -114,7 +135,7 @@ else
 fi
 
 # --- phase 5: stop and report ------------------------------------------------
-step "phase 5/5: stop isolated instance"
+step "phase 5/6: stop isolated instance"
 stop_instance
 log "instance stopped"
 
@@ -138,12 +159,13 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf -- '- base URL: `%s` (isolated instance, real profile untouched)\n' "$QA_BASE_URL"
   printf -- '- node: `%s`\n' "$(node --version)"
   printf -- '- command: `./scripts/qa-e2e.sh`\n'
-  printf -- '- fixture manifest: `$QA_DIR/fixtures.json` (sessions main=%s limits=%s, MAX_ENTRIES fixture=%s)\n' \
+  printf -- '- fixture manifest: `%s/fixtures.json` (sessions main=%s limits=%s, MAX_ENTRIES fixture=%s)\n' \
+    "$QA_DIR" \
     "$(node -e 'process.stdout.write(require(process.argv[1]).main.sessionId)' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')" \
     "$(node -e 'process.stdout.write(require(process.argv[1]).limits.sessionId)' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')" \
     "$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$QA_DIR/fixtures.json" 2>/dev/null || echo '?')"
-  printf -- '- full log: `$QA_DIR/e2e.log`; downloaded artifacts: `$QA_DIR/e2e-artifacts/`\n'
-  printf -- '- single-owner lock: `$QA_DIR/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n'
+  printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
+  printf -- '- single-owner lock: `%s/e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$QA_DIR"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
   printf -- '- totals: pass=%s fail=%s skipped=%s cases=%s\n\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf '| phase | result | detail |\n|---|---|---|\n'
@@ -153,6 +175,7 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   printf '| 1 | anonymous 401, cross-site 403 | `download.e2e.test.mjs` |\n'
   printf '| 2 | file download: sha256, content-disposition, Chinese filename | `download.e2e.test.mjs` |\n'
   printf '| 3 | ZIP: unzip -t, entry set, UTF-8 names, empty dir, symlink skip | `download.e2e.test.mjs` |\n'
+  printf '| 3d | whole workspace root ZIP (the real GUI case) must be 200, not 413 | `download.e2e.test.mjs` |\n'
   printf '| 4 | workspace fence 403; single file follows preview permission | `download.e2e.test.mjs` |\n'
   printf '| 5 | limits 413 (file bytes / entries / total bytes) without a crash | `download.e2e.test.mjs` |\n'
   printf '| 6 | invalid parameters 400 | `download.e2e.test.mjs` |\n'
@@ -163,16 +186,17 @@ CASES=$(grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' "$LOG" | tr -d ' ')
   grep -F '[evidence]' "$LOG" | sed 's/^ *//' || true
   printf '```\n'
   printf '\n## Fixture and environment notes\n\n'
-  printf -- '- **Session fixtures** (verified, see evidence): the on-disk format is v4, one concatenated-zstd header frame per session at `\$DSH_HOME/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`. `scripts/qa-fixtures.mjs` writes that header (`{"type":"session","version":4,...,"cwd":...}`) and proves adoption with `dsh headless --session-id <id>` (an unknown id errors instead). The route resolves these cold sessions through `ctx.sessionPersistence.stat()`, exactly the SPEC §2.2 fallback.\n'
+  printf -- '- **Session fixtures** (verified, see evidence): the on-disk format is v4, one concatenated-zstd header frame per session at `\$DSH_HOME/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`. `scripts/qa-fixtures.mjs` writes that header (`{"type":"session","version":4,...,"cwd":...}`) and proves adoption with `dsh headless --session-id <id>` (an unknown id errors instead). The route resolves these cold sessions through `ctx.sessionPersistence.stat()`, exactly the SPEC §2.2 fallback. Three sessions: `main` (fixture tree), `limits` (sparse/entry caps) and `root` (cwd = repository, the real "download the whole workspace" case).\n'
   printf -- '- **MAX_ENTRIES (20001 files)**: opt-in via `QA_E2E_MANY=1 ./scripts/qa-e2e.sh`; this filesystem needs minutes to create 20001 files (sandboxed overlay), so the default run skips only that one case and still covers the 413 file-bytes and total-bytes paths.\n'
   printf -- '- **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).\n'
-  printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=$QA_DIR/home` (outside the repo) and port 46050.\n'
+  printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=%s/home` (outside the repo) and port 46050.\n' "$QA_DIR"
+  printf -- '- **QA root outside the repository**: `%s`. Fixtures include 20001 files and multi-GiB sparse files; keeping them under the repo used to push a real "download the whole workspace" request into 413. The isolated profile is bootstrapped with `dsh plugin add link:<repo>` (store `%s/pnpm-store`).\n' "$QA_DIR" "$QA_DIR"
   printf -- '- **No browser in this environment**: the UI itself is covered by the client contract tests (`test/client/`) plus this suite proving the bundle is served, the boot graph registers it, and every API the UI calls answers per SPEC; interactive click-through remains a manual check on a real GUI.\n'
   printf '\n## Failures\n\n'
   if [ "$STATUS" -eq 0 ]; then
     printf 'none\n'
   else
-    printf 'See `$QA_DIR/e2e.log`. Every assertion names its expected value, the actual value, and a `repro: curl ...` line.\n\n```text\n'
+    printf 'See `%s/e2e.log`. Every assertion names its expected value, the actual value, and a `repro: curl ...` line.\n\n```text\n' "$QA_DIR"
     grep -E '✖|AssertionError|repro:|expected HTTP|must be' "$LOG" | tail -60 || true
     printf '```\n'
   fi

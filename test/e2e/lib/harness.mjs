@@ -51,9 +51,9 @@ export function fixtures() {
  * @returns status, lower-cased headers (`get(name)`), and the raw body buffer.
  */
 export async function request(url, options = {}) {
-  const { method = 'GET', headers = {}, body, cookies = true } = options
+  const { method = 'GET', headers = {}, body, cookies = true, timeoutSeconds = 60 } = options
   const isHead = method === 'HEAD'
-  const args = ['-sS', '--max-time', '60']
+  const args = ['-sS', '--max-time', String(timeoutSeconds)]
   if (isHead) args.push('-I')
   else args.push('-X', method, '-D', '-', '-o', '-')
   if (cookies) args.push('-b', COOKIE_JAR, '-c', COOKIE_JAR)

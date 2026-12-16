@@ -1,17 +1,25 @@
 #!/usr/bin/env node
 /**
- * Build every fixture the e2e suite needs, entirely inside the repository's
- * isolated QA home (`.qa/`). Never touches the real profile or `~/.dsh`.
+ * Build every fixture the e2e suite needs, entirely inside the isolated QA root
+ * (`QA_DIR`, default `/tmp/dsh-wd-qa`). Never touches the real profile or `~/.dsh`.
+ *
+ * The QA root lives **outside the repository on purpose**: the route caps a whole
+ * workspace download at 20000 entries / 2 GiB, and the repository itself is the
+ * workspace a real GUI session downloads. Fixtures kept under the repo used to push
+ * that real "download the whole workspace" request into 413.
  *
  * Fixtures:
- * - `.qa/workspace/`      session `main` cwd: normal tree with Chinese names,
- *                         nested dirs, an empty dir, and two symlinks.
- * - `.qa/workspace-limits/` session `limits` cwd: sparse files over the byte
- *                         limits and a directory over MAX_ENTRIES.
- * - `.qa/outside/`        a directory outside every session workspace (fence test).
- * - `.qa/home/sessions/`   two persisted session headers (v4 zstd JSONL frames)
- *                         whose `cwd` points at the workspaces above.
- * - `.qa/fixtures.json`   manifest consumed by `test/e2e/*.test.mjs`.
+ * - `<QA_DIR>/workspace/`        session `main` cwd: normal tree with Chinese
+ *                                names, nested dirs, an empty dir, two symlinks.
+ * - `<QA_DIR>/workspace-limits/` session `limits` cwd: sparse files over the byte
+ *                                limits and a directory over MAX_ENTRIES.
+ * - `<QA_DIR>/outside/`          a directory outside every session workspace
+ *                                (fence test).
+ * - `<QA_DIR>/home/sessions/`    persisted session headers (v4 zstd JSONL frames)
+ *                                whose `cwd` points at the workspaces above, plus
+ *                                a `root` session whose cwd is the repository
+ *                                (the real "download the whole workspace" case).
+ * - `<QA_DIR>/fixtures.json`     manifest consumed by `test/e2e/*.test.mjs`.
  *
  * Session fixture choice: the on-disk format is version 4 (header frame first,
  * one event per row). `ctx.sessions.get()` returns undefined for these
@@ -48,6 +56,8 @@ const SESSIONS_ROOT = path.join(QA, 'home', 'sessions')
 
 const MAIN_SESSION_ID = 'session-qa-main-0001'
 const LIMITS_SESSION_ID = 'session-qa-limits-0001'
+/** Session whose cwd is the repository itself: the real GUI's workspace root. */
+const ROOT_SESSION_ID = 'session-qa-root-0001'
 
 /** Mebibyte and gibibyte helpers for the sparse limit fixtures. */
 const MiB = 1024 * 1024
@@ -201,12 +211,14 @@ if (process.env.QA_E2E_MANY === '1' && !manyReady) {
 mkdirSync(SESSIONS_ROOT, { recursive: true })
 writeSession(MAIN_SESSION_ID, WORKSPACE)
 writeSession(LIMITS_SESSION_ID, LIMITS)
+writeSession(ROOT_SESSION_ID, ROOT)
 
 const manifest = {
   root: ROOT,
-  workspace: { main: WORKSPACE, limits: LIMITS, outside: OUTSIDE },
+  workspace: { main: WORKSPACE, limits: LIMITS, outside: OUTSIDE, root: ROOT },
   main: { sessionId: MAIN_SESSION_ID, cwd: WORKSPACE },
   limits: { sessionId: LIMITS_SESSION_ID, cwd: LIMITS },
+  rootSession: { sessionId: ROOT_SESSION_ID, cwd: ROOT },
   limitsFixture: { fileBytes: 600 * MiB, oversizeBytes: 3 * GiB, entryCount: MANY_ENTRIES, manyReady },
   files: {
     hello: 'tree/hello.txt',
@@ -226,14 +238,15 @@ writeFileSync(path.join(QA, 'fixtures.json'), `${JSON.stringify(manifest, null, 
 
 // --- self-check: the real CLI must adopt the fixture sessions ----------------
 const dshHome = path.join(QA, 'home')
-for (const [label, id] of [
-  ['main', MAIN_SESSION_ID],
-  ['limits', LIMITS_SESSION_ID],
+for (const [label, id, cwd] of [
+  ['main', MAIN_SESSION_ID, WORKSPACE],
+  ['limits', LIMITS_SESSION_ID, LIMITS],
+  ['root', ROOT_SESSION_ID, ROOT],
 ]) {
   let output = ''
   try {
     output = execFileSync('dsh', ['headless', '--json', '--session-id', id, 'hi'], {
-      cwd: label === 'main' ? WORKSPACE : LIMITS,
+      cwd,
       env: { ...process.env, DSH_HOME: dshHome, DEEPSEEK_API_KEY: '' },
       encoding: 'utf8',
       timeout: 60000,
@@ -244,8 +257,9 @@ for (const [label, id] of [
   if (!output.includes(`"sessionId":"${id}"`)) {
     throw new Error(`session fixture ${id} was not adopted by dsh:\n${output.slice(0, 2000)}`)
   }
-  console.log(`[evidence] session fixture adopted by dsh headless --session-id ${id} (cwd=${label === 'main' ? WORKSPACE : LIMITS})`)
+  console.log(`[evidence] session fixture adopted by dsh headless --session-id ${id} (cwd=${cwd})`)
 }
 
-console.log(`fixtures ready: main=${MAIN_SESSION_ID} limits=${LIMITS_SESSION_ID}`)
+console.log(`fixtures ready: main=${MAIN_SESSION_ID} limits=${LIMITS_SESSION_ID} root=${ROOT_SESSION_ID}`)
+console.log(`qa-root=${QA}`)
 console.log(`workspace=${WORKSPACE}`)
