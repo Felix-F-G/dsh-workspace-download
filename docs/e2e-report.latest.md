@@ -1,6 +1,6 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-16T11:46:53Z
+- generated: 2026-12-16T12:02:00Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
@@ -9,7 +9,9 @@
 - full log: `/tmp/dsh-wd-qa/e2e.log`; downloaded artifacts: `/tmp/dsh-wd-qa/e2e-artifacts/`
 - single-owner lock: `/tmp/dsh-wd-qa-port-46050.e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)
 - MAX_ENTRIES case this run: executed (20001-entry fixture present)
-- totals: pass=26 fail=0 skipped=0 cases=26
+- totals (safe config: download suite + persistence): pass=26 fail=0 skipped=0 cases=26
+- filesTree marker suite ([12][13][14]): pass=3 fail=0
+- takeover re-run of the existing suites (download + persistence under filesTree=takeover): pass=26 fail=0 cases=26
 
 | phase | result | detail |
 |---|---|---|
@@ -20,6 +22,8 @@
 | auth cookie | PASS | HTTP 303 with set-cookie |
 | download suite | PASS | all cases green |
 | persistence suite | PASS | plugin reloads after restart |
+| filesTree marker | PASS | safe/takeover/safe markers verified; patch restored to [] |
+| takeover re-run | PASS | download + persistence suites green under filesTree=takeover |
 
 ## 回归门禁（preflight，无实例阶段）
 
@@ -41,6 +45,15 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 - boot-smoke 要求最后输出 `ALL ACTIVATED`；只测一种加载顺序会漏掉事故（shipped-first 通过、ours-first 挂掉）。
 - 启动日志：实例首次启动/重启后 `did not activate` 计数 0 / 0，`Failed to load plugins` 0 / 0 次（e2e [10]、[11b] 断言）。
 
+## filesTree 开关实测（boot marker）
+
+- 默认 patch `[]` → 页面 HTML：`globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}`（由宿主 `webserver/index-inject` 注入）。
+- takeover（隔离 profile 的 `cordis.patch.yml` 写 `- id: workspace-download / config: { filesTree: takeover }`）→ 页面 HTML：`{"filesTree":"takeover"}`。
+- 切换方式：**改 patch 后不需要重启实例**。实测同一进程（PID 不变）下 HMR 重载插件行，刷新页面后 marker 从 safe 变为 takeover；首帧可能仍是旧值，需等 HMR 完成（本套件轮询等待，耗时见下方 evidence）。
+- `__DSH_WORKSPACE_DOWNLOAD_STATE__` 是客户端 bundle 执行后设置的**运行时全局**，HTML 里 grep 不到（断言确认 HTML 不含它）；HTML 只能验宿主注入的 boot marker。bundle 文本含 STATE 标记已断言。
+- 跑完 patch 恢复为 `[]` 并再次断言页面回到 `{"filesTree":"safe"}`；`qa-e2e.sh` 的 EXIT trap 也会兜底恢复。
+- takeover 只影响客户端注册：takeover 下重跑既有 download + persistence 套件（共 26 条），宿主路由/围栏/鉴权/重启断言保持全绿（见 totals 的 takeover 行）。
+
 ## Case coverage
 
 | # | case | test file |
@@ -58,6 +71,9 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 | 9 | HEAD parity (GET headers, no body) | `download.e2e.test.mjs` |
 | 10 | startup log has zero activation failures (initial boot) | `download.e2e.test.mjs` |
 | 11 | instance restart: plugin reloads, boot log clean, composed row present | `persistence.e2e.test.mjs` |
+| 12 | default config: HTML boot marker `{"filesTree":"safe"}` + bundle STATE + clean boot log | `files-tree-marker.e2e.test.mjs` |
+| 13 | takeover via live patch edit (no restart): marker flips, host route/fence/auth unchanged | `files-tree-marker.e2e.test.mjs` |
+| 14 | explicit safe + restored `[]`: page back to safe marker; patch left as `[]` | `files-tree-marker.e2e.test.mjs` |
 
 ## Evidence (captured from this run)
 
@@ -66,7 +82,18 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
 [evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=929, bytes=1531779, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=939, bytes=1593791, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
+[evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b","rev":"6d7988bf3c1b"}
+[evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b 200, 107572 bytes, files-kind marker present
+[evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
+[evidence] filesTree=safe: HTML marker {"filesTree":"safe"} (waited 23ms), bundle 107572 bytes with STATE marker, boot log clean
+[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover"} after 2323ms live HMR edit (pid 21872 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
+[evidence] patch restored: explicit safe -> {"filesTree":"safe"} (2390ms), default [] -> {"filesTree":"safe"} (22ms), boot log clean
+[evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
+[evidence] whole workspace root ZIP: 200, entries=939, bytes=1593791, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
 [evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b","rev":"6d7988bf3c1b"}

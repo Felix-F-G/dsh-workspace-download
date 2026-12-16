@@ -1016,10 +1016,10 @@ FAIL  order=ours-first    filesTree=safe      shipped ui-sidebar-files: slot "si
 | P2-5 符号链接文案 | ✅ 已改，中英双语 |
 | 门禁负向自检 | ✅ 两条都独立复现为红色 |
 | P2-H2（§10 遗留） | ✅ 已顺手修掉 |
-| `filesTree` 开关可达性 | ⚠️ **当前是空操作**（已独立复核：boot 图无 config、`apply(ctx,config)` 只对动态加载有效、`settings/describe` 无我们）→ 修复 b' 落地并复验前**不能开始灰度**（§11.7 / §11.7.1） |
-| **是否放行灰度** | **放行（有前置）**：先完成 `filesTree` 可达性修复并过 §11.7.1 的 8 条复验，再按 §11.7 步骤走 |
+| `filesTree` 开关可达性 | ✅ **已修复（`ab3f697`，boot marker）并复验通过**（§11.7.2 ①–⑥、⑧；⑦ e2e 两种配置断言待 QA 补，等效手工验证已过） |
+| **是否放行灰度** | **放行**（§11.7.3）；按 §11.7 步骤走，并提醒 QA 尽快补 ⑦ 的 e2e 断言 |
 
-**没有新的 P0/P1。** 两件需要你注意的事：①一条**评审事实更正**（§11.3）：我此前说「shell 没有产品级 error boundary」是错的；②`filesTree` 开关**到不了客户端**（lead 已同步、我已独立复核），灰度前必须先修好并复验——**否则灰度是空转，且会误判成「takeover 没效果」**。
+**没有新的 P0/P1。** 三件需要你注意的事：①一条**评审事实更正**（§11.3）：我此前说「shell 没有产品级 error boundary」是错的；②`filesTree` 开关曾**到不了客户端**（已独立复核），`ab3f697` 改用 boot marker 修复并复验通过（§11.7.2）；③**⑦ e2e 两种配置的断言仍待 QA 补**（`test/e2e` 里没有 marker/filesTree 断言；等效手工验证已通过）——灰度可以开，但这项自动化要尽快补上。
 
 ### 11.2 P2-2：keepMounted 的真实语义（读源码，不是读注释）
 
@@ -1149,10 +1149,9 @@ after dispose: all streams aborted = true
 >    的 21 个命名空间里**没有 `workspace-download`**（`ui-theme` 在），`ctx.configForms.get` 只会
 >    得到 `unavailable`。
 >
-> → **修复方案（b'，待实现）**：宿主 `apply(ctx, config)` 读到值后用 `webserver/index-inject`
-> 注入 `globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = { filesTree: ... }`（`ui-theme` 同机制），
-> 客户端 `apply` 同步读取。**在修复提交并复验之前，灰度步骤 3 的「改一行」不会生效——照做只会误判成
-> 「开了没效果」。** 修复后我会按 §11.7.1 复验。
+> → **修复方案（b'）已实现（`ab3f697`）并复验通过（§11.7.2）**：宿主 `apply(ctx, config)` 读到值后用 `webserver/index-inject`
+> 注入 `globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = { filesTree: ... }`（`ui-theme` 同机制），客户端 `apply` 同步读取。
+> 灰度步骤 3 的「改一行」现在**真的生效**（前提：按 §11.7 前置 0 确认 marker 到达客户端）。
 
 #### 灰度步骤（由 lead 在真实 profile 执行）
 
@@ -1257,6 +1256,34 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 **判据**：以上 8 条全过 → 灰度的前置条件成立，按 §11.7 步骤走；任一不过 → 不开灰度。
 
 **不引入的新风险**（实现时注意）：`kind:'global'` 行是 JSON 值赋值，不拼 script 文本 → 无 `</script>` 转义问题；值是固定枚举（`safe`/`takeover`），不含路径/密钥；监听器在 try/catch 内注册，`webserver` 不存在时只是不 emit，不抛错。
+
+### 11.7.2 复验结果（`ab3f697`，2026-12-16）
+
+> 复验对象：`ab3f697`（`filesTree` 走 boot marker 送达客户端；boundary 重试按钮；隐藏 tab 暂停 watcher）。
+> 方式：只读 + 独立探针 + 我在 `.qa/rv-home` 的隔离实例（端口 46051，**未占 QA 的 46050**）实测。
+> **结论：①–⑥、⑧ 全部通过；⑦ e2e 两种配置的自动化断言尚未落地（QA 待补），等效手工验证已通过。灰度放行（见 §11.7.3）。**
+
+| # | 检查项 | 结果 | 证据 |
+|---|---|---|---|
+| ① | **宿主读 config**（`safe|takeover`，非法/缺省 → safe + warn） | ✅ 通过 | 探针：`filesTreeMode({filesTree:'takeover'})→takeover`；`safe`/缺省/`{}`→safe；`'TAKEOVER'`/`'evil'`/`1`/`null`→**safe 且 accepted=false**；`apply(ctx,{filesTree:'bogus'})` 的 warn 为「the filesTree config value is not one of safe|takeover; using safe」。`connection` 缺失时 marker 监听器**仍注册**（独立 try/catch，不依赖 connection）；`ctx.on` 抛错时 `apply` 存活且路由仍注册；`webserver` 永不 emit 也不报错 |
+| ② | **注入行出现在页面 HTML** | ✅ 通过（隔离实例实测） | takeover patch 下页面 HTML：`globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"takeover"}`；safe（空 patch）下：`… = {"filesTree":"safe"}`。值始终注入、固定枚举 |
+| ③ | **注入早于客户端 bundle** | ✅ 通过 | 注入在 `<head>` 内（`i_inj=36751`）、`type="module"` 之前（`i_mod=37238`）→ 经典内联脚本解析期执行，早于 deferred 的 shell module 与客户端 bundle。注：注入晚于 `__DSH_BOOT__` 全局，但 marker 只需早于**客户端 bundle 执行**即可（`__DSH_BOOT__` 只是图数据，不执行 bundle） |
+| ④ | **客户端优先读 marker**（无 marker 才回退 config） | ✅ 通过 | 探针 7 组：`marker=takeover` + 无 config → takeover；`marker=safe` + config=takeover → **safe**（marker 压过 config）；`marker=takeover` + config=safe → takeover；无 marker + config=takeover → takeover（单测/动态路径回退）；无 marker + 无 config → safe |
+| ⑤ | **STATE 暴露** | ✅ 通过 | `__DSH_WORKSPACE_DOWNLOAD_STATE__` 是**只读 getter**（`has set:false`）；改快照不影响内部；赋值抛 `Cannot set property … which has only a getter`；取值 `{filesTree:'takeover',takeover:true}`（safe 时 `takeover:false`）；`takeover` 仅当 `tabs.get('files')?.id === FILES_ID` 真注册时为 true |
+| ⑥ | **boot-smoke 两顺序 × 两模式** | ✅ 通过 | `node test/client/boot-smoke.mjs` → 4/4 `ALL ACTIVATED`；且**已改为经 boot marker 传 takeover**（无 config 实参）+ 断言 STATE。负向自检仍红：去 `keepMounted` → exit 1（2 条 FAIL）；加回 `children` 声明 → exit 1（`shipped ui-sidebar-files: slot "…" is already declared`） |
+| ⑦ | **e2e 两种配置** | ⚠️ **待补（QA 进行中）** | 复验时 `grep -rn "__DSH_WORKSPACE_DOWNLOAD__|filesTree" test/e2e/` 无命中（与 lead 说的一致）→ 记待补，未改 `test/e2e`。**等效手工验证已通过**：takeover patch 下隔离实例页面 HTML 含 marker、`did not activate` = 0、页面 200；safe 下含 `{"filesTree":"safe"}`。e2e 现有 [10]/[11b] 已断言启动日志零激活失败、preflight 已含 boot-smoke。**复验期间 QA 已开始写 `test/e2e/files-tree-marker.e2e.test.mjs`（case [12]，覆盖 takeover/safe 两种 patch + 热切换不重启）**——完成后需跑一次确认通过 |
+| ⑧ | **safe 默认无回归** | ✅ 通过 | 空 patch 启动：HTML 注入 `{"filesTree":"safe"}`、`did not activate` = 0、页面 200；boot-smoke safe 两顺序 PASS；client 72/72、host 72/72 |
+
+**门禁负向自检（改 marker 后仍能变红）**：见 ⑥ 行——`boot-smoke` 的 marker 化改动没有削弱门禁。
+
+### 11.7.3 灰度放行结论
+
+**放行灰度（有 1 条待补自动化）。**
+
+- **可以开始灰度**：①–⑥、⑧ 全过；⑦ 的等效手工验证（我做的）已通过——takeover patch 下页面 HTML 有 marker、启动日志零激活失败、页面 200。灰度步骤按 §11.7（含前置 0：先看 `__DSH_WORKSPACE_DOWNLOAD_STATE__` 或文件树样式，确认开关到达）。
+- **⑦ 必须补上**（QA 的写作用域，**进行中**）：e2e 加「takeover 配置下页面 HTML 含 `__DSH_WORKSPACE_DOWNLOAD__ = {"filesTree":"takeover"}`」的断言，作为「开关可达性」的回归门禁。QA 已开始写 `test/e2e/files-tree-marker.e2e.test.mjs`（case [12]：两种 patch + 热切换不重启）；合入并跑通后请通知我复跑一次。
+- **灰度期间判读提醒**：如果改 patch 后**文件树仍是官方样式**，先查页面 HTML 有没有 marker（`grep '__DSH_WORKSPACE_DOWNLOAD__'`），没有就是开关没到达，**不要判成 takeover 故障**（§11.7 前置 0）。
+- **回滚**：b' 落地后开关是真的了——回滚按 §11.7 走（改回 `safe` 或删 config → 刷新；不行 `install-local.sh rollback`）。
 
 ### 11.8 本轮剩余 P2（均不阻断灰度，建议排期）
 

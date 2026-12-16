@@ -1,24 +1,24 @@
-# e2e 报告 — dsh-workspace-download（v1.1 + 启动门禁）
+# e2e 报告 — dsh-workspace-download（v1.1 + 启动门禁 + filesTree boot marker）
 
-> 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**。
-> 任何人不装浏览器、不碰真实 profile，按下面命令即可复现。
+> 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**与
+> `filesTree` 开关的 boot marker 实测。任何人不装浏览器、不碰真实 profile，按下面命令即可复现。
 >
 > 环境：Pod（Linux）+ Node 24 + DSH `0.2.1-rc.3`；无浏览器，浏览器侧由 `test/client/`
 > 契约测试 + `test/client/boot-smoke.mjs` 真实运行时冒烟覆盖，本报告覆盖「门禁 → 宿主路由 →
-> 组合 → 重启持久化 → 客户端 bundle 可加载」。
+> 组合 → 重启持久化 → 客户端 bundle 可加载 → filesTree 开关」。
 
 ## 一句话结论
 
-**preflight 3 条门禁全过 + e2e pass=26 / fail=0 / skipped=0**（含 `MAX_ENTRIES` 上限、
-整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化）。
-2026-12-16 连续两轮完整跑（118s / 112s）均 26/26 全绿；实例首次启动与重启后
-`did not activate` 均为 0，`Failed to load plugins` 均未出现。
+**preflight 3 条门禁全过；e2e — 安全态 26/26 + filesTree marker 3/3 + takeover 下重跑既有 26/26 全绿**
+（含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化）。
+`filesTree` 改 patch 后**不需要重启实例**（同一 PID 下 HMR 生效，约 2–3s 后页面 marker 变化），跑完 patch 自动恢复 `[]`。
 
 ## 怎么复现
 
 ```bash
 cd DSH-Plugin
-QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 26 用例 → 重启 → 停止
+QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 26 用例 → 重启 → marker 3 用例 → takeover 重跑 26 → 停止
+QA_E2E_TAKEOVER_RERUN=0 ./scripts/qa-e2e.sh  # 跳过 takeover 重跑（默认开启）
 cat "$QA_DIR/e2e-report.md"            # 本次运行的机器报告（默认 /tmp/dsh-wd-qa/e2e-report.md）
 cat docs/e2e-report.latest.md          # 同一份机器报告在仓库内的镜像（每次运行覆盖）
 ```
@@ -55,7 +55,29 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 - **启动日志结论**：实例首次启动与重启后，`did not activate` 计数 0 / 0，`Failed to load plugins` 0 / 0 次
   （由 e2e `[10]` 与 `[11b]` 显式断言；client boot 是全有全无，一条注册期异常就会把用户锁在 DSH 外）。
 
-## e2e 用例清单（26 条：下载 23 + 重启持久化 3）
+## filesTree 开关实测（boot marker，2026-12-16）
+
+`filesTree` 之前是空操作（客户端 boot 图不携带 config）；现在宿主经 `webserver/index-inject`
+注入 `globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree }`，客户端公布只读运行时全局
+`__DSH_WORKSPACE_DOWNLOAD_STATE__ = { filesTree, takeover }`。
+
+| 配置 | 页面 HTML 里的 boot marker | 结果 |
+|---|---|---|
+| 默认 patch `[]` | `globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}` | ✅（[12]） |
+| `config: { filesTree: takeover }` | `{"filesTree":"takeover"}` | ✅（[13]） |
+| 显式 `filesTree: safe` | `{"filesTree":"safe"}` | ✅（[14]） |
+| 恢复 `[]` | `{"filesTree":"safe"}`，patch 文件回到 `[]` | ✅（[14]，EXIT trap 兜底） |
+
+- **改 patch 后不需要重启实例**：实测同一 PID（`qa-boot` 未重启）下，写完 takeover patch 后
+  刷新页面即可看到 marker 变化；HMR 重载有 2–3s 的延迟窗口（等待耗时见 `e2e.log` 的 `[evidence] filesTree=…`），
+  轮询等待即可，不是需要重启。回退 safe 同理（约 2.4s）。
+- `__DSH_WORKSPACE_DOWNLOAD_STATE__` 是客户端 bundle 执行后设置的**运行时全局**，HTML 里 grep 不到
+  （[12] 显式断言 HTML 不含它）；HTML 只能验宿主注入的 boot marker。同时断言 bundle 文本含 STATE 标记。
+- takeover 期间**既有 26 条 e2e 在 takeover 配置下重跑仍全绿**（download 23 + persistence 3），
+  说明开关只影响客户端注册，不影响宿主路由/围栏/鉴权/重启；boot-smoke 的 4 行矩阵本就含两种 filesTree 模式。
+- 所有 marker 断言同时检查 boot 日志 `did not activate` 为 0、无 `Failed to load plugins`。
+
+## e2e 用例清单（26 条：下载 23 + 重启持久化 3；另 3 条 filesTree marker）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -85,6 +107,9 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 | 11 | 重启后仍可用 | 真 `qa-boot stop/start` + 重换 cookie：boot 图仍有插件、bundle 200、文件下载字节不变、匿名 401 |
 | 11b | 重启后日志零激活失败 | 重启后 `dsh.log` 同样 0 / 0，且无 `workspace-download … Error` |
 | 11c | 组合仍含插件行 | `DSH_HOME=$QA_DIR/home dsh --profile web --dump-config` 含 `workspace-download` 行 |
+| 12 | 默认配置 boot marker | HTML 含 `{"filesTree":"safe"}`、HTML 不含 STATE 全局、bundle 含 STATE 标记、启动日志干净 |
+| 13 | takeover 实时切换 | 写 takeover patch **不重启**，同一 PID 下 marker 变 `{"filesTree":"takeover"}`；bundle 仍 200；宿主路由 200 / 围栏 403 / 匿名 401 不变；日志干净 |
+| 14 | 恢复默认 | 显式 safe → `{"filesTree":"safe"}`；恢复 `[]` → safe；patch 文件确为 `[]` |
 
 ## 就绪与稳定性（本轮修的两处）
 

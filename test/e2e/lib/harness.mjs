@@ -191,6 +191,66 @@ export async function exchangeLaunchToken({ attempts = 5, delayMs = 500 } = {}) 
   throw new Error(`launch-token exchange returned ${last.status} (expected 303) after retries; url=${url}\n${last.stderr}`)
 }
 
+/** Interval between HTML re-reads when waiting for a boot marker. */
+const MARKER_POLL_MS = 150
+
+/**
+ * Parse the `filesTree` boot marker the host injects into the page `<head>`.
+ *
+ * The host half pushes `{ kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value:
+ * { filesTree } }` through `webserver/index-inject`; the page renders it as
+ * `<script>globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}</script>`.
+ * @param html - page HTML.
+ * @returns `{ filesTree, raw }` for the last assignment on the page, or `undefined`
+ *   when the page carries no marker at all.
+ */
+export function parseFilesTreeMarker(html) {
+  const pattern = /globalThis\["__DSH_WORKSPACE_DOWNLOAD__"\]\s*=\s*(\{[^<]*?\})/gu
+  let match
+  let raw
+  while ((match = pattern.exec(html)) !== null) raw = match[1]
+  if (raw === undefined) return { present: false, filesTree: undefined, raw: undefined }
+  let filesTree
+  try {
+    filesTree = JSON.parse(raw)?.filesTree
+  } catch {
+    filesTree = undefined
+  }
+  return { present: true, filesTree, raw }
+}
+
+/**
+ * Wait until the page HTML carries a `filesTree` boot marker equal to `expected`.
+ *
+ * A profile-patch edit reaches the running instance through HMR: the page keeps the
+ * previous marker for a short window after the file changes, so a single immediate
+ * read can race the reload. Poll until the requested value shows up or `timeoutMs`
+ * expires, and keep the last observed marker for the failure message.
+ * @param expected - `safe` or `takeover`.
+ * @param options - `timeoutMs` (default 10000), `pollMs` (default 150).
+ * @returns the matched marker plus how long it took, in milliseconds.
+ */
+export async function waitForFilesTreeMarker(expected, { timeoutMs = 10000, pollMs = MARKER_POLL_MS } = {}) {
+  const started = Date.now()
+  let last = { present: false, filesTree: undefined, raw: undefined }
+  for (;;) {
+    const response = await request('/')
+    if (response.status === 200) {
+      last = parseFilesTreeMarker(response.text())
+      if (last.present && last.filesTree === expected) {
+        return { ...last, waitedMs: Date.now() - started }
+      }
+    }
+    if (Date.now() - started >= timeoutMs) {
+      throw new Error(
+        `boot marker never became {"filesTree":"${expected}"} within ${timeoutMs}ms; ` +
+          `last seen: ${last.present ? last.raw : '(no __DSH_WORKSPACE_DOWNLOAD__ marker in the page HTML)'}`,
+      )
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs))
+  }
+}
+
 /**
  * Fetch a plugin's client bundle through the combo URL from the boot graph.
  * @param boot - parsed boot payload.

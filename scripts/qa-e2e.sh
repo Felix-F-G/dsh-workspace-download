@@ -48,7 +48,11 @@ log() { printf '%s\n' "$*" | tee -a "$LOG"; }
 step() { printf '\n== %s ==\n' "$*" | tee -a "$LOG"; }
 
 stop_instance() { "$ROOT/scripts/qa-boot.sh" stop 9>&- >>"$LOG" 2>&1 || true; }
-trap stop_instance EXIT
+# The filesTree marker phase edits the isolated profile's cordis.patch.yml. Restore
+# the shipped default on every exit path so a failed or interrupted run can never
+# leave takeover configured for the next run.
+restore_profile_patch() { printf '[]\n' > "$QA_DIR/home/profiles/web/cordis.patch.yml" 2>/dev/null || true; }
+trap 'restore_profile_patch; stop_instance' EXIT
 
 fail_phase() {
   PHASE_RESULTS+=("| $1 | FAIL | $2 |")
@@ -191,6 +195,58 @@ else
   STATUS=1
 fi
 
+# --- phase 6c/7: filesTree boot marker (safe -> takeover -> safe) -------------
+# `filesTree` used to be a no-op because the client boot graph carries no config. The
+# host now injects `__DSH_WORKSPACE_DOWNLOAD__ = { filesTree }` into the page HTML.
+# This suite owns the isolated profile patch: it flips to takeover through a LIVE edit
+# (no restart), asserts both markers, and restores `[]` before returning.
+step "phase 6c/7: filesTree boot marker (safe -> takeover -> safe, live patch edit)"
+node --test --test-reporter=spec "$ROOT/test/e2e/files-tree-marker.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
+MARKER_STATUS=${PIPESTATUS[0]}
+if [ "$MARKER_STATUS" -eq 0 ]; then
+  pass_phase "filesTree marker" "safe/takeover/safe markers verified; patch restored to []"
+else
+  fail_phase "filesTree marker" "exit $MARKER_STATUS"
+  STATUS=1
+fi
+restore_profile_patch
+
+# --- phase 6d/7: existing download suite under takeover ------------------------
+# The switch is client-only, so every host/HTTP case must stay green under takeover.
+# Not folded into the primary e2e totals; reported on its own line.
+TAKEOVER_RERUN_STATUS='skipped'
+if [ "${QA_E2E_TAKEOVER_RERUN:-1}" = "1" ]; then
+  step "phase 6d/7: takeover re-run of the download suite (filesTree=takeover)"
+  printf -- '- id: workspace-download\n  config:\n    filesTree: takeover\n' > "$QA_DIR/home/profiles/web/cordis.patch.yml"
+  if node --input-type=module -e "import { waitForFilesTreeMarker } from '$ROOT/test/e2e/lib/harness.mjs'; await waitForFilesTreeMarker('takeover', { timeoutMs: 15000 })" 9>&- 2>&1 | tee -a "$LOG"; then
+    node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
+    TAKEOVER_RERUN_STATUS=${PIPESTATUS[0]}
+    # The persistence suite restarts the instance; under takeover the restarted instance
+    # must still boot cleanly and serve the route. Run it too so the existing 26 cases are
+    # all exercised under filesTree=takeover.
+    node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
+    TAKEOVER_PERSIST_STATUS=${PIPESTATUS[0]}
+    if [ "$TAKEOVER_RERUN_STATUS" -eq 0 ] && [ "$TAKEOVER_PERSIST_STATUS" -eq 0 ]; then
+      pass_phase "takeover re-run" "download + persistence suites green under filesTree=takeover"
+    else
+      fail_phase "takeover re-run" "download exit $TAKEOVER_RERUN_STATUS, persistence exit $TAKEOVER_PERSIST_STATUS"
+      STATUS=1
+      TAKEOVER_RERUN_STATUS=1
+    fi
+  else
+    fail_phase "takeover re-run" "marker never flipped to takeover"
+    TAKEOVER_RERUN_STATUS=1
+    STATUS=1
+  fi
+  restore_profile_patch
+  if node --input-type=module -e "import { waitForFilesTreeMarker } from '$ROOT/test/e2e/lib/harness.mjs'; await waitForFilesTreeMarker('safe', { timeoutMs: 15000 })" 9>&- 2>&1 | tee -a "$LOG"; then
+    log "patch restored to [] and page back on the safe marker"
+  else
+    fail_phase "takeover re-run" "page did not return to safe after restoring []"
+    STATUS=1
+  fi
+fi
+
 # --- report generation (shared by the normal tail and the preflight abort) ---
 write_report() {
 MANY_READY=$(node -e 'process.stdout.write(String(require(process.argv[1]).limitsFixture.manyReady))' "$QA_DIR/fixtures.json" 2>/dev/null || echo false)
@@ -203,11 +259,20 @@ fi
 # e2e counts come from the spec reporter summary lines (ℹ pass N / ℹ fail N) of the
 # two e2e suites only: the preflight output also lands in this log, and folding unit
 # tests into the e2e totals would make the headline number meaningless.
-E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} flag' "$LOG")
+# Primary totals: the safe-config download suite + the restart/persistence suite.
+# The filesTree marker suite and the takeover re-run are reported on their own lines.
+E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} /^== phase 6c\/7:/{flag=0} flag' "$LOG")
 PASS_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 FAIL_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
 SKIP_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ skipped [0-9]+' | awk '{s+=$3} END {print s+0}')
 CASES=$(printf '%s' "$E2E_SECTION" | grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' | tr -d ' ')
+MARKER_SECTION=$(awk '/^== phase 6c\/7:/{flag=1} /^== phase 6d\/7:/{flag=0} /^== phase 7\/7:/{flag=0} flag' "$LOG")
+MARKER_PASS=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
+MARKER_FAIL=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
+TAKEOVER_SECTION=$(awk '/^== phase 6d\/7:/{flag=1} /^== phase 7\/7:/{flag=0} flag' "$LOG")
+TAKEOVER_PASS=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
+TAKEOVER_FAIL=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
+TAKEOVER_CASES=$(printf '%s' "$TAKEOVER_SECTION" | grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' | tr -d ' ')
 strip_summary() { grep -Eo 'ℹ (tests|pass|fail|skipped) [0-9]+' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//'; }
 PREFLIGHT_HOST_SUMMARY=$(strip_summary "$PREFLIGHT_DIR/host.out")
 PREFLIGHT_CLIENT_SUMMARY=$(strip_summary "$PREFLIGHT_DIR/client.out")
@@ -228,17 +293,23 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
   printf -- '- single-owner lock: `%s` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$E2E_LOCK"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
-  printf -- '- totals: pass=%s fail=%s skipped=%s cases=%s\n\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf -- '- totals (safe config: download suite + persistence): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf -- '- filesTree marker suite ([12][13][14]): pass=%s fail=%s\n' "$MARKER_PASS" "$MARKER_FAIL"
+  if [ "$TAKEOVER_RERUN_STATUS" = "skipped" ]; then
+    printf -- '- takeover re-run of the download suite: skipped (QA_E2E_TAKEOVER_RERUN=0)\n\n'
+  else
+    printf -- '- takeover re-run of the existing suites (download + persistence under filesTree=takeover): pass=%s fail=%s cases=%s\n\n' "$TAKEOVER_PASS" "$TAKEOVER_FAIL" "$TAKEOVER_CASES"
+  fi
   printf '| phase | result | detail |\n|---|---|---|\n'
   for row in "${PHASE_RESULTS[@]}"; do printf '%s\n' "$row"; done
   printf '\n## 回归门禁（preflight，无实例阶段）\n\n'
   printf '| gate | result | output |\n|---|---|---|\n'
   printf '| host units (node --test test/host) | %s | %s |\n' \
-    "$(printf '%s' "${PREFLIGHT_RESULTS[0]:-}" | sed -E 's/^\| [^|]*\| ([^|]*) \|.*/\1/')" "${PREFLIGHT_HOST_SUMMARY:-n/a}"
+    "${PREFLIGHT_RESULTS[0]:-n/a}" "${PREFLIGHT_HOST_SUMMARY:-n/a}"
   printf '| client units (node --test test/client) | %s | %s |\n' \
-    "$(printf '%s' "${PREFLIGHT_RESULTS[1]:-}" | sed -E 's/^\| [^|]*\| ([^|]*) \|.*/\1/')" "${PREFLIGHT_CLIENT_SUMMARY:-n/a}"
+    "${PREFLIGHT_RESULTS[1]:-n/a}" "${PREFLIGHT_CLIENT_SUMMARY:-n/a}"
   printf '| real-runtime boot smoke (test/client/boot-smoke.mjs) | %s | %s |\n' \
-    "$(printf '%s' "${PREFLIGHT_RESULTS[2]:-}" | sed -E 's/^\| [^|]*\| ([^|]*) \|.*/\1/')" "${PREFLIGHT_SMOKE_RESULT:-n/a}"
+    "${PREFLIGHT_RESULTS[2]:-n/a}" "${PREFLIGHT_SMOKE_RESULT:-n/a}"
   printf -- '- 完整 preflight 输出：`%s/`（host.out / client.out / boot-smoke.out）。\n' "$PREFLIGHT_DIR"
   printf '\nboot-smoke 真实运行时矩阵（2 加载顺序 × 2 filesTree 模式）：\n\n```text\n'
   for matrix_line in "${BOOT_SMOKE_MATRIX[@]}"; do printf '%s\n' "$matrix_line"; done
@@ -247,6 +318,13 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- 启动日志：实例首次启动/重启后 `did not activate` 计数 %s / %s，`Failed to load plugins` %s / %s 次（e2e [10]、[11b] 断言）。\n' \
     "$BOOT_LOG_INITIAL_ACTIVATION_FAILURES" "$BOOT_LOG_RESTART_ACTIVATION_FAILURES" \
     "$BOOT_LOG_INITIAL_PLUGIN_FAILURES" "$BOOT_LOG_RESTART_PLUGIN_FAILURES"
+  printf '\n## filesTree 开关实测（boot marker）\n\n'
+  printf -- '- 默认 patch `[]` → 页面 HTML：`globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}`（由宿主 `webserver/index-inject` 注入）。\n'
+  printf -- '- takeover（隔离 profile 的 `cordis.patch.yml` 写 `- id: workspace-download / config: { filesTree: takeover }`）→ 页面 HTML：`{"filesTree":"takeover"}`。\n'
+  printf -- '- 切换方式：**改 patch 后不需要重启实例**。实测同一进程（PID 不变）下 HMR 重载插件行，刷新页面后 marker 从 safe 变为 takeover；首帧可能仍是旧值，需等 HMR 完成（本套件轮询等待，耗时见下方 evidence）。\n'
+  printf -- '- `__DSH_WORKSPACE_DOWNLOAD_STATE__` 是客户端 bundle 执行后设置的**运行时全局**，HTML 里 grep 不到（断言确认 HTML 不含它）；HTML 只能验宿主注入的 boot marker。bundle 文本含 STATE 标记已断言。\n'
+  printf -- '- 跑完 patch 恢复为 `[]` 并再次断言页面回到 `{"filesTree":"safe"}`；`qa-e2e.sh` 的 EXIT trap 也会兜底恢复。\n'
+  printf -- '- takeover 只影响客户端注册：takeover 下重跑既有 download + persistence 套件（共 26 条），宿主路由/围栏/鉴权/重启断言保持全绿（见 totals 的 takeover 行）。\n'
   printf '\n## Case coverage\n\n'
   printf '| # | case | test file |\n|---|---|---|\n'
   printf '| 1 | anonymous 401, cross-site 403 | `download.e2e.test.mjs` |\n'
@@ -262,6 +340,9 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf '| 9 | HEAD parity (GET headers, no body) | `download.e2e.test.mjs` |\n'
   printf '| 10 | startup log has zero activation failures (initial boot) | `download.e2e.test.mjs` |\n'
   printf '| 11 | instance restart: plugin reloads, boot log clean, composed row present | `persistence.e2e.test.mjs` |\n'
+  printf '| 12 | default config: HTML boot marker `{"filesTree":"safe"}` + bundle STATE + clean boot log | `files-tree-marker.e2e.test.mjs` |\n'
+  printf '| 13 | takeover via live patch edit (no restart): marker flips, host route/fence/auth unchanged | `files-tree-marker.e2e.test.mjs` |\n'
+  printf '| 14 | explicit safe + restored `[]`: page back to safe marker; patch left as `[]` | `files-tree-marker.e2e.test.mjs` |\n'
   printf '\n## Evidence (captured from this run)\n\n```text\n'
   grep -F '[evidence]' "$LOG" | sed 's/^ *//' || true
   printf '```\n'
