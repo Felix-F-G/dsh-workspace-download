@@ -30,6 +30,8 @@
 
 ## 安装
 
+> 仓库名是 `dsh-file-download`，包名是 `dsh-workspace-download`，两者都对——**装包、克隆仓**。
+
 ```sh
 # 本地目录
 dsh plugin --profile web add link:/绝对路径/dsh-workspace-download

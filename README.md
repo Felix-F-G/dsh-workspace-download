@@ -31,6 +31,9 @@ See [docs/configuration.md](docs/configuration.md) for why the default is safe a
 
 ## Install
 
+> The repository is `dsh-file-download`; the npm package is `dsh-workspace-download`.
+> Both names are correct — install the **package**, clone the **repository**.
+
 ```sh
 # from a local checkout
 dsh plugin --profile web add link:/absolute/path/to/dsh-workspace-download
