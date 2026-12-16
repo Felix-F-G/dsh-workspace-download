@@ -33,13 +33,21 @@ GET|HEAD /api/workspace.download?sessionId=<id>&path=<path>&kind=auto|file|zip
 
 ### 2.2 会话作用域解析
 
+**会话必须存在（live 或 stored），否则 `404 session-not-found`。** 只有部署完全没有挂载会话存储时，才退化为 fallback root 并标记降级：
+
 ```
-root = ctx.sessions.get(sessionId)?.header?.cwd
-     ?? (await ctx.sessionPersistence?.stat(sessionId))?.header?.cwd
-     ?? ctx.sandboxPolicy.workspaceRoot
+live   = ctx.get('sessions')?.get(sessionId)?.header?.cwd
+stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
+
+若 live 或 stored 命中 → root = 命中的 cwd，sessionsVerified = true
+若两者都可用但都查不到   → 404 session-not-found
+若两者都不可用（未挂载） → root = ctx.get('sandboxPolicy')?.workspaceRoot，sessionsVerified = false
+若 workspaceRoot 也没有   → 503 read-failed
 ```
 
-会话不存在 → `404 session-not-found`。
+降级模式（`sessionsVerified = false`）只影响**目录围栏的根**，不授予额外权限：root 与调用者身份无关，任何已认证 owner 本来就能读工作区根下的目录。
+
+**修订记录（2026-12-16，P2-2）**：原公式字面执行会让不存在的会话也拿到 `workspaceRoot`、永不 404，与下一行冲突；评审确认实现选择了更安全的一侧，契约按实现改写。
 
 ### 2.3 目标判定（`auto`）
 
@@ -94,14 +102,16 @@ root = ctx.sessions.get(sessionId)?.header?.cwd
 | `outside-workspace` | 403 | 目录目标不在工作区内 |
 | `not-regular-file` | 409 | 期望文件但目标非普通文件（附 `kind`） |
 | `not-directory` | 409 | 期望目录但目标非目录 |
-| `too-large` | 413 | 超上限（附 `limit`） |
+| `too-large` | 413 | 超上限（附 `limit`）；单文件在 `size` 未知时按 fail-closed 直接 413 |
 | `read-failed` | 500 | 读取失败（附安全化的 message） |
 
 错误响应不得泄漏宿主绝对路径以外的敏感信息；不得包含堆栈。
 
 ### 2.7 HEAD
 
-与 GET 走同一校验与头计算，**不产生响应体**；ZIP 的 `content-length` 未知时省略该头。
+与 GET 走同一校验与头计算（参数、会话、围栏、上限全部生效，`400/403/404/409/413` 都能在 HEAD 上返回），**不产生响应体**，且**真的零文件读取**（目录只扫元数据）。ZIP 的 `content-length` 未知时省略该头。
+
+因此 HEAD 的错误响应**没有 JSON 错误体**，客户端只能按状态码映射文案（见 4.2）。
 
 ## 3. ZIP 规范
 
@@ -125,9 +135,11 @@ root = ctx.sessions.get(sessionId)?.header?.cwd
 ### 4.2 下载动作
 
 1. 组装 document-relative URL（`api/workspace.download?...`，**不要**以 `/` 开头，以支持子路径挂载）。
-2. `HEAD` 预检：非 2xx 时解析错误体并展示错误，**不触发下载**。
+2. `HEAD` 预检：非 2xx 时**按状态码映射**为可读文案并展示错误，**不触发下载**。（HEAD 无响应体，见 2.7；客户端可防御性地尝试解析 JSON，但主路径是状态码映射。代价是 409 的两个 `kind` 无法区分，都显示「目标类型不支持下载」。）
 3. 2xx：用 `<a href download>` 交给浏览器下载管理器（不在 JS 内缓冲）。
 4. 按钮状态：`idle` / `downloading` / `error`，`aria-busy`，错误可读且可重试。
+
+**修订记录（2026-12-16，P2-1）**：原「解析错误体」与 2.7「HEAD 无响应体」不可能同时满足，契约按 HTTP 语义改写。
 
 ### 4.3 文案
 
