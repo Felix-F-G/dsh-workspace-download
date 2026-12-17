@@ -289,13 +289,14 @@ GET|HEAD /api/workspace.download?sessionId=<id>&seq=<n>&index=<n>&source=present
 - **清空**：只做**全部清除**（不做单条删除）；点「清空记录」= 清空**当前会话**的记录并关闭浮层。
 - **会话隔离**：只显示当前会话的记录；其他会话的记录不显示、不清除；每会话最多 10 条（最新在前）；成功与失败都保留。
 - **空状态**：无记录时浮层显示「还没有下载记录」，`footer` 为空（不显示清空）。
+- **相对时间刷新**：菜单打开期间每 30 秒刷新一次 `now`（关闭时不计时）。
 - 无障碍：整行是 `role="menuitem"` 的 `<button>`，`aria-label` 含名称（失败时含原因）；清空项由 Menu 的 `menuitem` 渲染。
 
 ### 4.6 列表缓存与「刷新失败」（v0.7.0）
 
 - `DETAIL_CACHE`：按 `sessionId + path` 缓存 `kind=list` 明细；**TTL 30 秒**（过期即丢弃）；**容量上限 100 条**（超限淘汰最旧）。只有成功响应才写缓存。
 - 再次打开目录/刷新时先展示缓存、后台刷新（stale-while-revalidate）；同一目录的 ready 列表在刷新期间保持显示，不闪「正在读取」。
-- **刷新失败**：已有 ready 结果时保留旧列表并显示「刷新失败，显示的是上次结果」（下载页 `data-workspace-download="stale"`；树 `data-files-row="stale"`），不闪空；首次加载失败仍显示错误块 + 重试。
+- **刷新失败**：已有 ready 结果时保留旧列表并显示「刷新失败，显示的是上次结果」+ **重试按钮**（下载页 `data-workspace-download="stale"`；树 `data-files-row="stale"`），不闪空；首次加载失败仍显示错误块 + 重试。
 
 ## 5. 验收标准（QA 与 Lead 共用）
 

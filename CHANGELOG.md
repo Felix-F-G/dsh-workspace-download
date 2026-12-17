@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-17
+
+### Added
+
+- **Changed-file deliverable e2e** (SPEC 2.16): the isolated e2e instance now covers the
+  `source=changed` success path through a QA-only `workspaceChanges` stub
+  (`scripts/qa-workspace-changes-stub/`): the v0.6.0 suite disables the real
+  `workspace-changes` row and inserts the stub through the isolated profile patch, then
+  verifies 200/UTF-8 name/409/404/Range/HEAD and restores `[]`.
+- **Config warnings are visible**: the host mirrors config fallback warnings to
+  `console.warn` (`[workspace-download] …`) so they reach the host log; the plugin logger
+  still receives them.
+- **Recent menu polish**: relative labels refresh every 30 s while the menu is open; the
+  "refresh failed" note in the page and the tree now carries a retry button.
+
 ## [0.7.0] - 2026-12-17
 
 ### Changed

@@ -66,11 +66,11 @@
 ## v0.7.0 已确认范围（2026-12-17，锋哥同意）
 
 1. ✅ 列表缓存 `peekListing` 加 TTL（30s）/ 容量上限（100），刷新失败保留旧列表 + 「刷新失败，显示的是上次结果」（不闪空）。
-2. ❌→ 记录：`kind=deliverable` 的 **changed 成功路径** e2e **不可行**——`workspaceChanges.summary` 由宿主在**实时会话**的 `session/event`（`turn/start`、`tool/result`、`turn/end`）上计算并只存在内存里，静态夹具无法产生摘要；e2e 保持 404/400/HEAD 覆盖，成功路径由宿主单测（按官方 `summary` 形状构造 fake 服务）覆盖。
-3. ✅ `DeliverableAction` 接 `pending`（owner 语义；`pending` 时按钮忙碌/禁用）。
+2. ✅ `kind=deliverable` 的 **changed 成功路径** e2e：隔离实例里通过 **QA-only `workspaceChanges` 替身**（`scripts/qa-workspace-changes-stub/`；测试在隔离 profile patch 里禁用真实 `workspace-changes` 行并 insert 替身，提供固定摘要）覆盖 200/UTF-8/409/404/Range/HEAD，然后恢复 `[]`；真实 `workspaceChanges` 的内存态无法用静态夹具产生，其 `{cwd, files[].path}` 形状由 host 单测覆盖。
+3. ✅ `DeliverableAction` 接 `pending`（owner 语义；`pending` 时按钮忙碌/禁用）；`available` 不用于禁用（下载不依赖桌面，刻意保留）。
 4. ✅ `recent` 按会话隔离（只显示当前会话的记录；清空只清当前会话；每会话最多 10 条）。
-5. ⬜ 一次**独立复评**（reviewer 多次失败未产出；以 lead 主评审为准，见 `reviews/REVIEW.md` §十四）。
-6. ✅ **最近下载 UI 优化**（grilling 选型 A；Q1–Q5 全按推荐）：
+5. ✅/🟡 **独立复评**：v0.8.0 由 fresh-context 子代理完成，见 `reviews/INDEPENDENT-REVIEW-v080.md`（reviewer 队友多次失败，改由独立子代理评审）。
+6. ✅ **最近下载 UI 优化**（grilling 选型 A；Q1–Q5 全按推荐；v0.8.0 补：菜单打开期间相对时间每 30s 刷新、stale 提示加重试按钮）：
    - 形态：头部时钟图标 + 官方 `Menu` 浮层（portal、dense、align end）；行=图标+名称+`relativeTime` 相对时间+失败标记；整行点击=重试；footer「清空记录」=全部清除（当前会话）并关闭；空状态；会话隔离。
    - 详见 `SPEC.md` §4.5、`docs/ui-spec.md` §5。
 
