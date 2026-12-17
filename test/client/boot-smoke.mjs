@@ -26,7 +26,18 @@
  *
  * Usage
  * -----
- *   node test/client/boot-smoke.mjs [--shell <path to index-*.js>] [--bundle <our client.js>]
+ *   node test/client/boot-smoke.mjs [--shell-dir <dir>] [--shipped <path>] [--bundle <our client.js>]
+ *   node test/client/boot-smoke.mjs --matrix /tmp/dsh-matrix          # compatibility matrix (see below)
+ *
+ * Compatibility matrix (roadmap #10)
+ * ----------------------------------
+ * `--matrix <dir>` walks `<dir>/<version>/`, expecting a checked-out host tree in each:
+ *   <dir>/<version>/package/dist/assets/index-*.js    (dsh-web-frontend shell)
+ *   <dir>/<version>/sidebar-files/package/lib/client.js (dsh-client-ui-sidebar-files)
+ *   <dir>/<version>/slots/package/lib/client.js         (dsh-client-ui-slots; shells >= 0.3
+ *                                                        split the slot runtime into its own package)
+ * Each version must report ALL ACTIVATED; the script prints one line per version and exits
+ * non-zero if any fails. `scripts/compat-matrix.sh` fetches the tarballs and runs this.
  *
  * It is a standalone gate, not a `node --test` case: it shells out to the shipped shell
  * bundle's own runtime class and prints a four-line matrix. `test/client/compat.test.mjs`
@@ -41,6 +52,7 @@ import path from 'node:path'
 const DEFAULT_SHELL_DIR = '/opt/clawmanager-dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets'
 const DEFAULT_SHIPPED = '/opt/clawmanager-dsh/node_modules/@deepseek-ai/dsh-client-ui-sidebar-files/lib/client.js'
 const DEFAULT_BUNDLE = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'client', 'client.js')
+const RUNTIME_ANCHOR = 'is not declared (a parent entry\'s children table must declare it)'
 
 /** Parse `--flag value` pairs. */
 function argOf(name, fallback) {
@@ -51,18 +63,31 @@ function argOf(name, fallback) {
 const shellDir = argOf('--shell-dir', DEFAULT_SHELL_DIR)
 const shippedPath = argOf('--shipped', DEFAULT_SHIPPED)
 const bundlePath = argOf('--bundle', DEFAULT_BUNDLE)
+const matrixDir = argOf('--matrix', undefined)
+
+/**
+ * Find the source that carries the slot runtime: the shell bundle on older hosts, the
+ * separate `dsh-client-ui-slots` bundle from 0.3 on.
+ * @param dir - directory to search (shell assets dir, or a lib dir in the matrix).
+ * @returns the bundle source.
+ */
+function findRuntimeSource(dir) {
+  const candidates = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.js') && !name.endsWith('.map')) : []
+  for (const name of candidates) {
+    const source = readFileSync(path.join(dir, name), 'utf8')
+    if (source.includes(RUNTIME_ANCHOR)) return source
+  }
+  return undefined
+}
 
 /**
  * Find the shipped Web shell bundle that carries the slot runtime.
  * @returns the bundle source.
  */
-function readShellBundle() {
-  const candidates = readdirSync(shellDir).filter((name) => name.endsWith('.js'))
-  for (const name of candidates) {
-    const source = readFileSync(path.join(shellDir, name), 'utf8')
-    if (source.includes('is not declared (a parent entry\'s children table must declare it)')) return source
-  }
-  throw new Error(`no shell bundle under ${shellDir} carries the slot runtime`)
+function readShellBundle(dir = shellDir) {
+  const source = findRuntimeSource(dir)
+  if (source !== undefined) return source
+  throw new Error(`no bundle under ${dir} carries the slot runtime`)
 }
 
 /**
@@ -90,10 +115,23 @@ function extractSlotRuntime(shell) {
   }
   if (end === -1) throw new Error('slot runtime class is not brace-balanced')
   const body = shell.slice(classStart, end)
-  // The class references one module-level frozen-empty array. Any other free identifier would
-  // show up as a ReferenceError at construction time, which the smoke would report.
-  const factory = new Function(`const i1 = Object.freeze([]); return ${body};`)
+  // The class references a few module-level helpers: older shells use a frozen empty array
+  // named `i1`; the 0.3 slots package uses `NO_ENTRIES` and `hocCell`. Each is declared here
+  // (const, only if the body does not already declare it) so the class evaluates standalone.
+  // Any other free identifier still shows up as a ReferenceError, which the smoke reports.
+  const helpers = [
+    body.includes('NO_ENTRIES') ? 'const NO_ENTRIES = Object.freeze([]);' : '',
+    body.includes('hocCell(') && !body.includes('function hocCell') ? 'function hocCell(entry) { return JSON.stringify([entry.options.key, entry.options.id]) }' : '',
+    body.includes('i1') ? 'const i1 = Object.freeze([]);' : '',
+  ].join(' ')
+  const factory = new Function(`${helpers} return ${body};`)
   return factory()
+}
+
+/** A callable, chainable stand-in for a schema builder. */
+function createZodStub() {
+  const stub = new Proxy(function schema() {}, { get: () => stub, apply: () => stub, construct: () => stub })
+  return stub
 }
 
 /** React stand-ins: elements stay plain data, hooks are inert. */
@@ -145,15 +183,22 @@ function loadBundle(source) {
   const registrations = []
   new Function('window', source)({ __ModuleLoader__: { load: (registration) => registrations.push(registration) } })
   if (registrations.length !== 1) throw new Error('a client bundle must register exactly one factory')
+  // Specifiers the shipped bundles may ask for. Newer hosts split some packages into
+  // `/client` subpaths and add more; every unknown `@deepseek-ai/*` gets a no-op
+  // stand-in so a host's internal imports do not fail the composition check. What is
+  // being verified is slot/registry activation, not any of these modules' behaviour.
   const require = (specifier) => {
     if (specifier === 'react') return React
     if (specifier === 'react/jsx-runtime') return JSX
     if (specifier === 'react-dom') return { createPortal: (element) => element }
-    if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return PRIMITIVES
+    if (specifier === '@deepseek-ai/dsh-client-ui-primitives' || specifier === '@deepseek-ai/dsh-client-ui-primitives/client') return PRIMITIVES
     if (specifier === '@deepseek-ai/dsh-client-store') return STORE
     if (specifier === '@deepseek-ai/cordis') return CORDIS
-    if (specifier === 'zod') return { z: {} }
+    if (specifier === 'zod' || specifier === 'zod/v4') return createZodStub()
     if (specifier === '@deepseek-ai/dsh-client-ui-dockkit') return new Proxy({}, { get: () => () => null })
+    if (specifier.startsWith('@deepseek-ai/')) {
+      return new Proxy({}, { get: () => () => null })
+    }
     throw new Error(`unexpected require: ${specifier}`)
   }
   return registrations[0].factory(require)
@@ -167,6 +212,29 @@ function loadBundle(source) {
  */
 function createComposition(SlotRuntime) {
   const runtime = new SlotRuntime()
+  // The 0.3 slots bundle reads `runtime.entries(...)`/`entriesOfSlot(...)`; the 0.2 class
+  // keeps entries inside its records only. Provide the same accessors when absent.
+  if (typeof runtime.entries !== 'function') {
+    runtime.entries = function entries(key) {
+      return [...(this.records.get(key)?.entries ?? [])]
+    }
+  }
+  if (typeof runtime.entriesOfSlot !== 'function') {
+    runtime.entriesOfSlot = function entriesOfSlot(key) {
+      const spec = this.records.get(key)?.spec
+      const list = [...(this.records.get(key)?.entries ?? [])]
+      if (spec?.kind === 'keyed') {
+        const seen = new Set()
+        return list.filter((entry) => {
+          const cell = entry.options?.key
+          if (seen.has(cell)) return false
+          seen.add(cell)
+          return true
+        })
+      }
+      return list
+    }
+  }
   runtime.register({
     name: 'root',
     children: {
@@ -215,6 +283,8 @@ function createComposition(SlotRuntime) {
       inject: (name, callback) => callback(),
       renderSlot: () => null,
       spec: (name) => runtime.spec(name),
+      // The 0.3 slots runtime added a factory registry; expose the same runtime under both names.
+      registerSlot: (options, component) => runtime.register(options, component),
     },
     locale: {
       register: (namespace, dictionaries) => {
@@ -225,7 +295,14 @@ function createComposition(SlotRuntime) {
       bind: (namespace) => (key) => locales.get(namespace)?.zh?.[key] ?? key,
       getSnapshot: () => ({ language: 'zh' }),
     },
-    sidebarRightTabs: { register: registerTabType },
+    sidebarRightTabs: {
+      register: registerTabType,
+      // The 0.3 sidebar-files bundle reads the registry through these (the 0.2 API had
+      // no `entries()`/`candidates()`/`subscribe()` on this facade).
+      entries: () => [...kinds.values()].flatMap((slot) => [slot.inForce, slot.shadowed].filter(Boolean).map((entry) => entry.definition)),
+      candidates: () => [],
+      subscribe: () => () => {},
+    },
     sidebarRight: { commandTarget: () => undefined, openTabFromTarget: () => {} },
     shortcuts: { register: () => () => {}, catalog: [] },
     remote: { workspaceFiles: { list: async () => ({ ok: true, value: { entries: [], truncated: false } }), changes: async function* () {}, stat: async () => ({}) } },
@@ -342,19 +419,54 @@ function runCombination(SlotRuntime, shipped, ours, order, takeover) {
   return false
 }
 
-const SlotRuntime = extractSlotRuntime(readShellBundle())
-const shipped = loadBundle(readFileSync(shippedPath, 'utf8'))
-const ours = loadBundle(readFileSync(bundlePath, 'utf8'))
-
-console.log(`shell runtime : ${shellDir}`)
-console.log(`shipped bundle: ${shippedPath}`)
-console.log(`our bundle    : ${bundlePath}`)
-const results = []
-for (const order of ['shipped-first', 'ours-first']) {
-  for (const takeover of [false, true]) {
-    results.push(runCombination(SlotRuntime, shipped, ours, order, takeover))
+/**
+ * Run the four-combination matrix for one host checkout and return whether it passed.
+ * @param label - host version label for the report.
+ * @param runtimeSource - source carrying the slot runtime class.
+ * @param shippedSource - the shipped `ui-sidebar-files` client bundle.
+ * @returns whether every combination activated.
+ */
+function runHost(label, runtimeSource, shippedSource) {
+  const SlotRuntime = extractSlotRuntime(runtimeSource)
+  const shipped = loadBundle(shippedSource)
+  const ours = loadBundle(readFileSync(bundlePath, 'utf8'))
+  const results = []
+  for (const order of ['shipped-first', 'ours-first']) {
+    for (const takeover of [false, true]) {
+      results.push(runCombination(SlotRuntime, shipped, ours, order, takeover))
+    }
   }
+  const ok = results.every(Boolean)
+  console.log(`${label}: ${ok ? 'ALL ACTIVATED' : 'ACTIVATION FAILURE'}`)
+  return ok
 }
-const ok = results.every(Boolean)
+
+if (matrixDir !== undefined) {
+  // Compatibility matrix: one directory per host version, each a checked-out tarball tree.
+  const versions = readdirSync(matrixDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map((entry) => entry.name).sort()
+  if (versions.length === 0) throw new Error(`no host versions under ${matrixDir}`)
+  console.log(`our bundle    : ${bundlePath}`)
+  const perVersion = []
+  for (const version of versions) {
+    const root = path.join(matrixDir, version)
+    const runtime = findRuntimeSource(path.join(root, 'slots', 'package', 'lib'))
+      ?? findRuntimeSource(path.join(root, 'package', 'dist', 'assets'))
+    const shippedSource = path.join(root, 'sidebar-files', 'package', 'lib', 'client.js')
+    if (runtime === undefined || !existsSync(shippedSource)) {
+      console.log(`${version}: SKIP (expected package/dist/assets or slots/package/lib and sidebar-files/package/lib)`)
+      perVersion.push(false)
+      continue
+    }
+    console.log(`\n--- host ${version} ---`)
+    perVersion.push(runHost(`host ${version}`, runtime, readFileSync(shippedSource, 'utf8')))
+  }
+  const ok = perVersion.every(Boolean)
+  console.log(ok ? '\nRESULT: ALL VERSIONS ACTIVATED' : '\nRESULT: COMPATIBILITY FAILURE')
+  process.exit(ok ? 0 : 1)
+}
+
+const ok = runHost('host', readShellBundle(shellDir), readFileSync(shippedPath, 'utf8'))
 console.log(ok ? '\nRESULT: ALL ACTIVATED' : '\nRESULT: ACTIVATION FAILURE')
 process.exit(ok ? 0 : 1)

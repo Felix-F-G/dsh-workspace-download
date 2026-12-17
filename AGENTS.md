@@ -41,6 +41,7 @@ DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约
 node --test 'test/host/**/*.test.mjs'                     # 宿主单测
 node --test 'test/client/**/*.test.mjs'                    # 客户端契约 + 跨包组合测试
 node test/client/boot-smoke.mjs                             # 真实运行时组合冒烟（装真实 profile 前必跑）
+./scripts/compat-matrix.sh                                  # 兼容性矩阵：多个 DSH 版本（0.3.0-rc.2/rc.3）上的同一冒烟
 ./scripts/qa-e2e.sh                                        # 隔离实例全量 e2e（含重启持久化）
 ./scripts/qa-boot.sh start|stop|status                     # 手动起隔离实例
 ./scripts/install-local.sh install|rollback|status         # 真实 profile 安装/回滚（需审批）
