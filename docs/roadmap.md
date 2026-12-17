@@ -16,10 +16,9 @@
 - `P2-2` 死缓存 → `keepMounted` + 删 `TREE_CACHE`；`P2-3` 关自动刷新真断流；`P2-4` 畸形条目过滤 + `RenderBoundary`（带「重试」）；`P2-5` 软链 409 文案；`P2-11/12` 已修。
 - 证据：`reviews/REVIEW.md` §11，`test/client` 72 条、`boot-smoke` 4/4。
 
-### 3. ⬜ 断点续传（Range 请求） · P2
-- **为什么**：大文件下载中断后只能重来；本插件已经流式，加 Range 成本不高。
-- **做什么**：路由支持 `Range: bytes=` → `206 Partial Content` + `Content-Range`；`Accept-Ranges: bytes`；上限、围栏、鉴权都复用。
-- **代价**：宿主半 ~150 行 + 测试。**风险**：低（纯新增行为）。
+### 3. ✅ 断点续传（Range 请求） · P2（v0.5.0 完成）
+- 单文件 `Range` → 206 + `Content-Range`；416 `range-not-satisfiable`；`accept-ranges: bytes`；ZIP 忽略 Range；HEAD 同头零读取。
+- 浏览器 `<a download>` 由浏览器自己发 Range 续传。
 
 ### 4. ✅ 超大目录预扫描体验（v0.4.0 完成）
 - HEAD/GET 返回 `x-workspace-download-entries` / `total-bytes` / `excluded` / `skipped-symlinks`；客户端超 5000 条目或 1 GiB 先弹确认再下载。
@@ -27,16 +26,15 @@
 
 ## 二、提升日常使用价值
 
-### 5. 🟡 下载页与树增强 · P2（v0.4.0 完成多选 + 过滤）
+### 5. ✅ 下载页与树增强 · P2（v0.4.0 多选/过滤；v0.5.0 大小/mtime/排序）
 - ✅ **多选 + 批量下载**（树与下载页；`selection.zip`；单文件勾选下载自身）
 - ✅ **当前目录内过滤/搜索**（大小写不敏感、纯客户端）
-- ⬜ **排序切换**（名称/大小/修改时间）
-- ⬜ **显示大小与修改时间**（size 已显示，mtime 待做）
-- **风险**：低（纯 UI + 少量宿主参数）。
+- ✅ **排序切换**（名称/大小/修改时间，升降序，目录优先）
+- ✅ **显示大小与修改时间**（下载页；`kind=list` 提供 mtime）
 
 ### 6. 🟡 归档选项 · P2（v0.4.0 完成排除规则）
 - ✅ 打包排除规则（默认 `node_modules`/`.git`/`__pycache__`，可开关/自定义）
-- ⬜ 只打包、不下载（宿主侧生成并给路径）
+- ❌ 只打包、不下载 —— 2026-12-17 确认不做
 - ⬜ 未压缩（store 模式）
 - **风险**：低。
 
@@ -49,14 +47,15 @@
 
 ## 三、长期
 
-### 9. ⬜ 发布 npm 与官方市场
+### 9. ⬜ 发布 npm 与官方市场（暂不做，2026-12-17 确认）
 - 去掉 `private`，补 `engines.dsh`、`peerDependencies` 版本线，发布 `dsh-workspace-download`；提交到 awesome-dsh-plugin 目录。
 - **风险**：低，但需要维护兼容性矩阵。
 
-### 10. ⬜ 兼容性矩阵与 CI
-- 目前只在 DSH `0.2.1-rc.3`（Web profile）验证过。把 `boot-smoke.mjs` 改成可指定 shell 目录的矩阵测试，至少覆盖「当前镜像 + 最新 rc」；CI 平台待确认。
+### 10. 🟡 兼容性矩阵与 CI（v0.4.0 矩阵已完成）
+- ✅ 兼容性矩阵：`scripts/compat-matrix.sh` 覆盖 0.2.1-rc.3 / 0.3.0-rc.2 / 0.3.0-rc.3，`boot-smoke --matrix`。
+- ⬜ CI：锋哥目前没有 CI，暂不做（2026-12-17 确认）。
 
-### 11. ⬜ 桌面端 / 其他 profile
+### 11. ⬜ 桌面端 / 其他 profile（暂不做）
 - 当前只声明 `dsh.client.platform = web`；Desktop 需要单独验证。**风险**：中（本 Pod 无法验证）。
 
 ## 四、明确不做
@@ -65,6 +64,7 @@
 - **不做写操作**（上传/删除/移动）。
 - **不内置分享链接**。
 
-## 下一个迭代建议（v0.4.0「下载体验增强」）
+## 版本进度
 
-见 `docs/roadmap.md` 末尾「迭代建议」一节（与本次回复一致）。
+- v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`。
+- 下一步候选（未承诺）：`MAX_TOTAL_BYTES`/`MAX_FILE_BYTES` 可配置、未压缩模式、交付物联动、最近下载。
