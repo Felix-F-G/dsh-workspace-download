@@ -37,6 +37,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -163,6 +164,24 @@ function writeSession(id, cwd) {
   writeFileSync(path.join(dir, 'session.v4.jsonl.zstd'), frame)
 }
 
+/**
+ * Append one durable event row as its own checksummed zstd frame to a session fixture.
+ *
+ * v4 event rows must be contiguous from `seq: 0`; a row that breaks the chain is
+ * rejected by the reader (reported as a torn record). Call this after `writeSession`
+ * and before the CLI adoption probe, which appends later events after ours.
+ * @param id - session id written by {@link writeSession}.
+ * @param cwd - the session's cwd (selects the project directory).
+ * @param row - the event row: `{ type, seq, time, data }`.
+ */
+function appendSessionEvent(id, cwd, row) {
+  const file = path.join(SESSIONS_ROOT, projectKey(cwd), encodeSegment(id), 'session.v4.jsonl.zstd')
+  const frame = zlib.zstdCompressSync(Buffer.from(`${JSON.stringify(row)}\n`), {
+    params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 },
+  })
+  writeFileSync(file, Buffer.concat([readFileSync(file), frame]))
+}
+
 // --- main workspace: the normal download tree ---------------------------------
 mkdirSync(WORKSPACE, { recursive: true })
 writeText(path.join(WORKSPACE, 'tree', 'hello.txt'), 'hello world\n')
@@ -268,9 +287,31 @@ if (process.env.QA_E2E_MANY === '1' && !manyReady) {
   manyReady = true
 }
 
+// --- v0.6.0: deliverables fixture (SPEC.md §2.16) ---------------------------
+// The main session gets one `deliverables/presented` event at seq 0 (the fixture's
+// first event; the adoption probe appends later events after it). Its `files` list
+// covers: a plain file, a UTF-8 name, a directory (409) and a missing path (404).
+writeText(path.join(WORKSPACE, 'deliverables', 'report.txt'), 'report body\n')
+writeText(path.join(WORKSPACE, 'deliverables', '中文 交付物.txt'), '交付物内容\n')
+
 // --- persisted sessions ------------------------------------------------------
 mkdirSync(SESSIONS_ROOT, { recursive: true })
 writeSession(MAIN_SESSION_ID, WORKSPACE)
+appendSessionEvent(MAIN_SESSION_ID, WORKSPACE, {
+  type: 'deliverables/presented',
+  seq: 0,
+  time: 1760000001000,
+  data: {
+    turn: 1,
+    callId: 'call-qa-deliverable',
+    files: [
+      { path: 'deliverables/report.txt', description: 'the report' },
+      { path: 'deliverables/中文 交付物.txt' },
+      { path: 'deliverables' },
+      { path: 'deliverables/missing.txt' },
+    ],
+  },
+})
 writeSession(LIMITS_SESSION_ID, LIMITS)
 writeSession(ROOT_SESSION_ID, ROOT)
 
@@ -312,7 +353,13 @@ const manifest = {
     v5Hello: 'v5/known.txt',
     v5Empty: 'v5/empty.txt',
     v5KnownMtimeMs: 1700000000000,
+    deliverableReport: 'deliverables/report.txt',
+    deliverableChinese: 'deliverables/中文 交付物.txt',
+    deliverableChineseBaseName: '中文 交付物.txt',
+    deliverableDir: 'deliverables',
+    deliverableMissing: 'deliverables/missing.txt',
   },
+  deliverable: { sessionId: MAIN_SESSION_ID, seq: 0, indexes: { report: 0, chinese: 1, dir: 2, missing: 3 } },
   symlinksInTree: 3,
   // Whole-workspace scans cover tree (3 symlinks) + v5 (3 symlinks).
   symlinksInWorkspace: 6,
