@@ -96,3 +96,15 @@ if (typeof document !== 'undefined' && document.querySelector(`style[data-plugin
 
 沿用 `workspace-download` 命名空间；新增键（zh / en 都要）：
 `tree.title`、`tree.downloadSelected`、`tree.downloadWorkspace`、`tree.selectFolder`、`tree.expand`、`tree.collapse`、`tree.autoRefresh.enable`、`tree.autoRefresh.disable`、`tree.empty`、`tree.truncated`、`tree.error`、`tree.retry`、`tree.noWorkspace`、`tree.skippedLinks`。
+
+## 5. 最近下载菜单（v0.7.0，grilling 选型 A）
+
+需求澄清结论（2026-12-17，锋哥确认 Q1–Q5 全按推荐）：
+
+- **形态**：下载页头部时钟图标（`IconClockOutlineRegular`）作为官方 `Menu` 原语的 anchor；`portal: true`、`dense: true`、`align: 'end'`；浮层不挤占页面。
+- **行**：图标（交付物/文件夹/`FileTypeIcon`）+ 名称（单文件/目录名，多选「N 项」）+ 相对时间（`relativeTime` + 官方 `time.*` 文案）+ 失败标记（错误色「失败」+ 原因 tooltip）；成功行不显示状态文字；`title` 为绝对时间 +「点击重试下载」。
+- **整行 = 重试**：点击行（或 Enter/Space）走下载页共享的 `useDownloadAction`（HEAD 预检 + anchor）；点击后菜单关闭；失败错误显示在页面顶部（带「关闭」）。
+- **清空**：只做全部清除（不做单条删除）；Menu `footer` 一项「清空记录」（`danger: true`，`IconCloseOutlineRegular`）；清空当前会话并关闭。
+- **会话隔离**：只显示当前会话记录；每会话最多 10 条；成功与失败都保留；空状态「还没有下载记录」且无 footer。
+- 令牌/尺寸沿用 §1/§2；行高约 30px、`padding: 5px 10px`、圆角 `--dsw-radius-md`、悬停 `--dsw-alias-interactive-bg-hover`；浮层最大宽 360px、列表最高 320px 可滚动。
+- 已验证原语导出：`Menu`、`relativeTime`、`IconClockOutlineRegular`、`IconCloseOutlineRegular`、`IconRefreshOutlineRegular`、`IconDeliverDocRegular`（shell 预置模块）。

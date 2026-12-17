@@ -65,17 +65,17 @@
 
 ## v0.7.0 已确认范围（2026-12-17，锋哥同意）
 
-1. 列表缓存 `peekListing` 加 TTL / 容量上限，刷新失败时降级策略明确（不闪空）。
-2. `kind=deliverable` 的 **changed 成功路径** e2e（需 `workspace/changes` 摘要夹具）。
-3. `DeliverableAction` 接 `pending`（owner 语义）。
-4. `recent` 按会话隔离（只显示当前会话的记录）。
-5. 一次**独立复评**（reviewer 本轮多次失败未产出；0.7.0 前补）。
-6. **最近下载 UI 优化**（grilling 选型中，待锋哥决策）：
-   - 现状：下载页头部时钟图标 + 页内内联列表；清空为面板标题行 X 图标。
-   - 需求：更符合 DSH 官方 UI 规范；保留**全部清除**（不做单条删除）。
+1. ✅ 列表缓存 `peekListing` 加 TTL（30s）/ 容量上限（100），刷新失败保留旧列表 + 「刷新失败，显示的是上次结果」（不闪空）。
+2. ❌→ 记录：`kind=deliverable` 的 **changed 成功路径** e2e **不可行**——`workspaceChanges.summary` 由宿主在**实时会话**的 `session/event`（`turn/start`、`tool/result`、`turn/end`）上计算并只存在内存里，静态夹具无法产生摘要；e2e 保持 404/400/HEAD 覆盖，成功路径由宿主单测（按官方 `summary` 形状构造 fake 服务）覆盖。
+3. ✅ `DeliverableAction` 接 `pending`（owner 语义；`pending` 时按钮忙碌/禁用）。
+4. ✅ `recent` 按会话隔离（只显示当前会话的记录；清空只清当前会话；每会话最多 10 条）。
+5. ⬜ 一次**独立复评**（reviewer 多次失败未产出；以 lead 主评审为准，见 `reviews/REVIEW.md` §十四）。
+6. ✅ **最近下载 UI 优化**（grilling 选型 A；Q1–Q5 全按推荐）：
+   - 形态：头部时钟图标 + 官方 `Menu` 浮层（portal、dense、align end）；行=图标+名称+`relativeTime` 相对时间+失败标记；整行点击=重试；footer「清空记录」=全部清除（当前会话）并关闭；空状态；会话隔离。
+   - 详见 `SPEC.md` §4.5、`docs/ui-spec.md` §5。
 
 ## 版本进度
 
-- v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`；v0.6.0：`maxFileBytes`/`maxTotalBytes` 配置、store 压缩、交付物下载、最近下载、列表性能优化。
+- v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`；v0.6.0：`maxFileBytes`/`maxTotalBytes` 配置、store 压缩、交付物下载、最近下载、列表性能优化；v0.7.0：最近下载菜单重做（官方 Menu + 相对时间 + 整行重试 + 清空 footer + 会话隔离）、缓存 TTL/容量/刷新失败降级、`pending`、交付物按钮空路径修复。
 - 验收记录：v0.3.0 takeover 灰度、v0.4.0、v0.5.0、v0.6.0 均由锋哥在真实 GUI 验收通过（2026-12-17）。
 - 下一步候选（未承诺）：`MAX_TOTAL_BYTES`/`MAX_FILE_BYTES` 可配置、未压缩模式、交付物联动、最近下载。
