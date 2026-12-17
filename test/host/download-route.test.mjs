@@ -308,7 +308,7 @@ test('parameter validation rejects missing, empty, NUL, and unknown kind', () =>
     assert.throws(() => parseDownloadParams(requestFor(params).url), /invalid-params|is required|must not be empty|control|kind/u)
   }
   const valid = parseDownloadParams(requestFor({ sessionId: 's', path: 'p' }).url)
-  assert.deepEqual(valid, { sessionId: 's', paths: ['p'], kind: 'auto' })
+  assert.deepEqual(valid, { sessionId: 's', paths: ['p'], kind: 'auto', excludes: [] })
 })
 
 test('the target matrix matches SPEC.md §2.3', async () => {
@@ -1115,7 +1115,349 @@ test('multi-selection parameter validation: empty member and kind=file with repe
     /kind=file accepts exactly one path/u,
   )
   const parsed = parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', 'z.bin'], kind: 'zip' }).url)
-  assert.deepEqual(parsed, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'zip' })
+  assert.deepEqual(parsed, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'zip', excludes: [] })
   const auto = parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', 'z.bin'] }).url)
-  assert.deepEqual(auto, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'auto' })
+  assert.deepEqual(auto, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'auto', excludes: [] })
+})
+
+// --- v0.4.0 §2.9: exclude ------------------------------------------------
+
+/** Build a fixture workspace with node_modules, .git, __pycache__, and a nested node_modules. */
+async function excludeFixture() {
+  const base = await mkdtemp(join(tmpdir(), 'exclude-'))
+  const workspace = join(base, 'ws')
+  await mkdir(join(workspace, 'node_modules', 'pkg'), { recursive: true })
+  await mkdir(join(workspace, '.git', 'objects'), { recursive: true })
+  await mkdir(join(workspace, 'src', 'node_modules'), { recursive: true })
+  await mkdir(join(workspace, 'src', 'sub'), { recursive: true })
+  await mkdir(join(workspace, '__pycache__'), { recursive: true })
+  await writeFile(join(workspace, 'node_modules', 'pkg', 'index.js'), 'pkg\n')
+  await writeFile(join(workspace, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  await writeFile(join(workspace, 'src', 'node_modules', 'dep.js'), 'dep\n')
+  await writeFile(join(workspace, 'src', 'main.js'), 'main\n')
+  await writeFile(join(workspace, 'src', 'sub', 'util.js'), 'util\n')
+  await writeFile(join(workspace, '__pycache__', 'x.pyc'), 'pyc\n')
+  await writeFile(join(workspace, 'README.md'), 'readme\n')
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  return { workspace, fs: ctx.get('fs'), ctx, handler: createDownloadHandler(ctx) }
+}
+
+test('exclude drops matching entries and their subtrees from a single-directory archive', async () => {
+  const { workspace, handler } = await excludeFixture()
+  const defaults = ['node_modules', '.git', '__pycache__']
+  const response = await handler(
+    requestFor({ sessionId: 's', path: workspace, kind: 'zip', exclude: defaults }),
+  )
+  assert.equal(response.status, 200)
+  // Every matched entry counts once (node_modules, .git, __pycache__, and the nested
+  // src/node_modules); nothing inside a matched subtree is counted.
+  assert.equal(response.headers.get('x-workspace-download-excluded'), '4')
+  const archive = await archiveOf(response)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['src/', 'src/sub/', 'src/sub/util.js', 'src/main.js', 'README.md'],
+    'the nested node_modules is dropped too',
+  )
+  if (hasUnzip()) {
+    const path = join(workspace, '..', 'excluded.zip')
+    await writeFile(path, await bodyOf(await handler(requestFor({ sessionId: 's', path: workspace, kind: 'zip', exclude: defaults }))))
+    const result = spawnSync('unzip', ['-t', path], { encoding: 'utf8' })
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  }
+})
+
+test('exclude works for a multi-selection and counts every excluded entry', async () => {
+  const { workspace, handler } = await excludeFixture()
+  const response = await handler(
+    requestFor({
+      sessionId: 's',
+      path: [join(workspace, 'src'), workspace],
+      kind: 'zip',
+      exclude: ['node_modules', '.git', '__pycache__'],
+    }),
+  )
+  assert.equal(response.status, 200)
+  // src (selected dir) contributes its node_modules; ws contributes node_modules,
+  // .git, __pycache__, and the nested src/node_modules.
+  assert.equal(response.headers.get('x-workspace-download-excluded'), '5')
+  const archive = await archiveOf(response)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['src/', 'src/sub/', 'src/sub/util.js', 'src/main.js', 'ws/', 'ws/src/', 'ws/src/sub/', 'ws/src/sub/util.js', 'ws/src/main.js', 'ws/README.md'],
+    'top-level directories sort by name (src before ws)',
+  )
+  assert.equal(archive.entries.some((entry) => entry.name.includes('node_modules')), false)
+})
+
+test('without exclude nothing is dropped and the excluded header is 0', async () => {
+  const { workspace, handler } = await excludeFixture()
+  const response = await handler(requestFor({ sessionId: 's', path: workspace, kind: 'zip' }))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('x-workspace-download-excluded'), '0')
+  const archive = await archiveOf(response)
+  assert.equal(archive.entries.some((entry) => entry.name === 'node_modules/'), true)
+  assert.equal(archive.entries.some((entry) => entry.name === '.git/'), true)
+  assert.equal(archive.entries.some((entry) => entry.name === '__pycache__/'), true)
+})
+
+test('excluded entries do not count toward the entry cap', async () => {
+  const children = { node_modules: { type: 'directory', children: {} }, 'keep.txt': { type: 'file', size: 1, content: 'k' } }
+  for (let index = 0; index < 20000; index += 1) {
+    children.node_modules.children[`m${String(index).padStart(6, '0')}`] = { type: 'file', size: 0 }
+  }
+  const fs = virtualFs({ type: 'directory', children })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const handler = createDownloadHandler(ctx)
+  // Without exclude the 20001 entries are over the cap.
+  const refused = await handler(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }, 'HEAD'))
+  assert.equal(refused.status, 413)
+  // With node_modules excluded the archive has 2 entries and fits.
+  const allowed = await handler(
+    requestFor({ sessionId: 's', path: '/virtual', kind: 'zip', exclude: ['node_modules'] }, 'HEAD'),
+  )
+  assert.equal(allowed.status, 200)
+  assert.equal(allowed.headers.get('x-workspace-download-excluded'), '1')
+  assert.equal(allowed.headers.get('x-workspace-download-entries'), '1', 'only keep.txt remains')
+  assert.equal(allowed.headers.get('x-workspace-download-total-bytes'), '1')
+})
+
+test('excluded entries do not count toward the total-bytes cap', async () => {
+  const gib = 1024 * 1024 * 1024
+  const fs = virtualFs({
+    type: 'directory',
+    children: {
+      big: { type: 'directory', children: { 'a.bin': { type: 'file', size: 3 * gib } } },
+      'small.bin': { type: 'file', size: 10, content: '0123456789' },
+    },
+  })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const handler = createDownloadHandler(ctx)
+  const refused = await handler(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }, 'HEAD'))
+  assert.equal(refused.status, 413)
+  const allowed = await handler(
+    requestFor({ sessionId: 's', path: '/virtual', kind: 'zip', exclude: ['big'] }, 'HEAD'),
+  )
+  assert.equal(allowed.status, 200)
+  assert.equal(allowed.headers.get('x-workspace-download-entries'), '1', 'only small.bin remains')
+  assert.equal(allowed.headers.get('x-workspace-download-total-bytes'), '10')
+})
+
+test('a sanitized-top-level collision caused only by excluded entries never fires', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'exclude-collision-'))
+  const workspace = join(base, 'ws')
+  await mkdir(join(workspace, 'one'), { recursive: true })
+  await mkdir(join(workspace, 'two'), { recursive: true })
+  await writeFile(join(workspace, 'one', 'same.txt'), 'one\n')
+  await writeFile(join(workspace, 'two', 'same.txt'), 'two\n')
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  // Excluding `one/same.txt` removes the collision inside `one`; selecting both
+  // directories is then valid and yields only `two/same.txt`.
+  const response = await handler(
+    requestFor({ sessionId: 's', path: ['one', 'two'], kind: 'zip', exclude: ['same.txt'] }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('x-workspace-download-excluded'), '2')
+  const archive = await archiveOf(response)
+  assert.deepEqual(archive.entries.map((entry) => entry.name), ['one/', 'two/'])
+})
+
+test('exclude values are validated as single segment names', () => {
+  const invalid = ['a/b', 'a\\b', 'a\u0000b', '', '.', '..']
+  for (const value of invalid) {
+    assert.throws(
+      () => parseDownloadParams(requestFor({ sessionId: 's', path: 'p', exclude: value }).url),
+      /exclude must be a single segment name/u,
+      JSON.stringify(value),
+    )
+    const response = createDownloadHandler(
+      createFakeContext({
+        fs: createLocalFs(),
+        sessions: { get: () => ({ header: { cwd: '/tmp' } }) },
+        workspaceRoot: '/tmp',
+      }),
+    )(requestFor({ sessionId: 's', path: 'p', exclude: value }))
+    // The handler is async; the parse refusal must still surface as a 400.
+    return response.then((value) => {
+      assert.equal(value.status, 400)
+      return undefined
+    })
+  }
+  return undefined
+})
+
+test('exclude parsing accepts repeated values and deduplicates them', () => {
+  const parsed = parseDownloadParams(
+    requestFor({ sessionId: 's', path: 'p', exclude: ['node_modules', '.git', 'node_modules', '.git'] }).url,
+  )
+  assert.deepEqual(parsed.excludes, ['node_modules', '.git'])
+  const none = parseDownloadParams(requestFor({ sessionId: 's', path: 'p' }).url)
+  assert.deepEqual(none.excludes, [])
+})
+
+// --- v0.4.0 §2.10: HEAD pre-check statistics headers ---------------------
+
+test('HEAD of a single-directory zip carries entry and total-byte statistics', async () => {
+  const { handler } = await fixture()
+  const response = await handler(requestFor({ sessionId: 'session-1', path: 'docs', kind: 'zip' }, 'HEAD'))
+  assert.equal(response.status, 200)
+  assert.equal(response.body, null)
+  assert.equal(response.headers.get('x-workspace-download-entries'), '2', 'the two files; the download root itself is not an entry')
+  assert.equal(response.headers.get('x-workspace-download-total-bytes'), String(Buffer.byteLength('inner\n') + Buffer.byteLength('中文内容\n')))
+  assert.equal(response.headers.get('x-workspace-download-skipped-symlinks'), '0')
+  assert.equal(response.headers.get('x-workspace-download-excluded'), '0')
+  assert.equal(response.headers.get('content-length'), null)
+})
+
+test('HEAD statistics count the whole selection and respect exclusions', async () => {
+  const { workspace, handler } = await excludeFixture()
+  const response = await handler(
+    requestFor(
+      { sessionId: 's', path: ['src', workspace], kind: 'zip', exclude: ['node_modules', '.git', '__pycache__'] },
+      'HEAD',
+    ),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.body, null)
+  // src: src/ + sub/ + sub/util.js + main.js = 4 entries, 5 + 5 = 10 bytes
+  // ws: ws/ + ws/src/ + ws/src/sub/ + ws/src/sub/util.js + ws/src/main.js + README.md
+  //     = 6 entries, 5 + 5 + 7 = 17 bytes
+  const entries = Number(response.headers.get('x-workspace-download-entries'))
+  const totalBytes = Number(response.headers.get('x-workspace-download-total-bytes'))
+  assert.equal(entries, 10)
+  assert.equal(totalBytes, 10 + 17)
+  assert.equal(response.headers.get('x-workspace-download-excluded'), '5', 'src/node_modules plus four inside ws')
+})
+
+test('HEAD statistics headers are the same for GET, and GET still carries them', async () => {
+  const { workspace, handler } = await excludeFixture()
+  const params = { sessionId: 's', path: workspace, kind: 'zip', exclude: ['node_modules', '.git', '__pycache__'] }
+  const head = await handler(requestFor(params, 'HEAD'))
+  const get = await handler(requestFor(params))
+  assert.equal(head.status, get.status)
+  for (const header of [
+    'x-workspace-download-entries',
+    'x-workspace-download-total-bytes',
+    'x-workspace-download-skipped-symlinks',
+    'x-workspace-download-excluded',
+  ]) {
+    assert.equal(head.headers.get(header), get.headers.get(header), header)
+  }
+  await bodyOf(get)
+})
+
+test('HEAD statistics stay zero-read and a 413 carries no statistics headers', async () => {
+  const { fs, ctx } = await excludeFixture()
+  let reads = 0
+  const counting = {
+    ...fs,
+    async readByteRange(...args) {
+      reads += 1
+      return fs.readByteRange(...args)
+    },
+  }
+  const handler = createDownloadHandler(
+    createFakeContext({
+      fs: counting,
+      sessions: ctx.get('sessions'),
+      workspaceRoot: ctx.get('sandboxPolicy').workspaceRoot,
+    }),
+  )
+  const head = await handler(requestFor({ sessionId: 's', path: '.', kind: 'zip' }, 'HEAD'))
+  assert.equal(head.status, 200)
+  assert.equal(reads, 0, 'HEAD only scans metadata')
+  assert.ok(Number(head.headers.get('x-workspace-download-entries')) > 0)
+  // Over the entry cap: the pre-scan fails, so no statistics headers exist.
+  const children = { 'keep.txt': { type: 'file', size: 1, content: 'k' } }
+  for (let index = 0; index < 20001; index += 1) children[`f${index}`] = { type: 'file', size: 0 }
+  const overCtx = createFakeContext({
+    fs: virtualFs({ type: 'directory', children }),
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const over = await createDownloadHandler(overCtx)(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }, 'HEAD'))
+  assert.equal(over.status, 413)
+  assert.equal(over.headers.get('x-workspace-download-entries'), null)
+  assert.equal(over.headers.get('x-workspace-download-total-bytes'), null)
+})
+
+test('an excluded name counts as excluded even when it is a symbolic link', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'exclude-link-'))
+  const workspace = join(base, 'ws')
+  const outside = join(base, 'outside')
+  await mkdir(workspace, { recursive: true })
+  await mkdir(outside, { recursive: true })
+  await writeFile(join(outside, 'secret.txt'), 'secret\n')
+  await writeFile(join(workspace, 'a.txt'), 'alpha\n')
+  await symlink(outside, join(workspace, 'node_modules'))
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  const withExclude = await handler(
+    requestFor({ sessionId: 's', path: workspace, kind: 'zip', exclude: ['node_modules'] }, 'HEAD'),
+  )
+  assert.equal(withExclude.status, 200)
+  assert.equal(withExclude.headers.get('x-workspace-download-excluded'), '1')
+  assert.equal(withExclude.headers.get('x-workspace-download-skipped-symlinks'), '0', 'exclusion wins over the symlink skip count')
+  const withoutExclude = await handler(requestFor({ sessionId: 's', path: workspace, kind: 'zip' }, 'HEAD'))
+  assert.equal(withoutExclude.headers.get('x-workspace-download-excluded'), '0')
+  assert.equal(withoutExclude.headers.get('x-workspace-download-skipped-symlinks'), '1')
+})
+
+test('an excluded entry never triggers the in-directory name collision refusal', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'exclude-name-collision-'))
+  const workspace = join(base, 'ws')
+  await mkdir(workspace, { recursive: true })
+  // Both sanitize to `a_b.txt`; excluding one leaves a valid archive.
+  await writeFile(join(workspace, 'a\\b.txt'), 'backslash\n')
+  await writeFile(join(workspace, 'a_b.txt'), 'underscore\n')
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  const refused = await handler(requestFor({ sessionId: 's', path: workspace, kind: 'zip' }))
+  assert.equal(refused.status, 500)
+  const allowed = await handler(
+    requestFor({ sessionId: 's', path: workspace, kind: 'zip', exclude: ['a_b.txt'] }),
+  )
+  assert.equal(allowed.status, 200)
+  assert.equal(allowed.headers.get('x-workspace-download-excluded'), '1')
+  const archive = await archiveOf(allowed)
+  assert.deepEqual(archive.entries.map((entry) => entry.name), ['a_b.txt'])
+  assert.equal(archive.entries[0].content.toString('utf8'), 'backslash\n')
+})
+
+test('a single-file download ignores exclude and carries no archive statistics headers', async () => {
+  const { workspace, handler } = await fixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: 'a.txt', kind: 'file', exclude: ['node_modules'] }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+  assert.equal(response.headers.get('x-workspace-download-excluded'), null)
+  assert.equal(response.headers.get('x-workspace-download-entries'), null)
+  assert.equal(response.headers.get('x-workspace-download-total-bytes'), null)
+  assert.equal((await bodyOf(response)).toString('utf8'), 'alpha\n')
+  assert.equal(workspace.length > 0, true)
 })
