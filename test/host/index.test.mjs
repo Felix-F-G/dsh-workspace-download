@@ -17,8 +17,10 @@ import {
   apply,
   BOOT_MARKER_GLOBAL,
   configuredByteLimit,
+  configuredCompression,
   configuredLimits,
   configuredMaxEntries,
+  configuredPrecheck,
   DOWNLOAD_PATH,
   FILES_TREE_MODES,
   filesTreeMode,
@@ -296,7 +298,7 @@ test('the boot marker defaults to safe and rides ctx.effect', () => {
   const markerEffect = effects.find((effect) => effect.label === 'workspace-download: boot marker')
   assert.ok(markerEffect !== undefined, 'the marker listener is held by ctx.effect')
   assert.deepEqual(collectIndexInjections(), [
-    { kind: 'global', name: BOOT_MARKER_GLOBAL, value: { filesTree: 'safe' } },
+    { kind: 'global', name: BOOT_MARKER_GLOBAL, value: { filesTree: 'safe', precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024, compression: 'deflate' } },
   ])
   assert.equal(BOOT_MARKER_GLOBAL, '__DSH_WORKSPACE_DOWNLOAD__')
 })
@@ -305,7 +307,7 @@ test('the boot marker carries the configured filesTree mode', () => {
   const { ctx, collectIndexInjections } = fakeHost()
   apply(ctx, { filesTree: 'takeover' })
   assert.deepEqual(collectIndexInjections(), [
-    { kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'takeover' } },
+    { kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'takeover', precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024, compression: 'deflate' } },
   ])
 })
 
@@ -315,7 +317,7 @@ test('an unknown filesTree value falls back to safe with a warning', () => {
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /filesTree config value is not one of safe\|takeover/u)
   assert.deepEqual(collectIndexInjections(), [
-    { kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'safe' } },
+    { kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'safe', precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024, compression: 'deflate' } },
   ])
 })
 
@@ -325,7 +327,7 @@ test('the marker is emitted fresh on every index render', () => {
   const first = collectIndexInjections()
   const second = collectIndexInjections()
   assert.notEqual(first, second, 'each render gets its own table')
-  assert.deepEqual(second, [{ kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'takeover' } }])
+  assert.deepEqual(second, [{ kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value: { filesTree: 'takeover', precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024, compression: 'deflate' } }])
 })
 
 test('a context without ctx.on still registers the route and only warns', () => {
@@ -557,4 +559,45 @@ test('a throwing console.warn does not break configuration resolution', () => {
   }
   assert.equal(warnings.length, 1)
   assert.equal(configuredMaxEntries(ctx, { maxEntries: 0 }), MAX_ENTRIES)
+})
+
+// --- v0.9.0: precheck thresholds and default compression config -------------------
+
+test('configuredPrecheck validates positive integers and falls back with warnings', () => {
+  const { ctx, warnings } = fakeHost()
+  assert.deepEqual(configuredPrecheck(ctx, undefined), { precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024 })
+  assert.deepEqual(configuredPrecheck(ctx, {}), { precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024 })
+  assert.equal(warnings.length, 0)
+  assert.deepEqual(configuredPrecheck(ctx, { precheckEntries: 100, precheckBytes: 1024 }), { precheckEntries: 100, precheckBytes: 1024 })
+  assert.equal(warnings.length, 0, 'valid values never warn')
+  for (const invalid of [0, -1, 1.5, '100', null, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    const before = warnings.length
+    assert.deepEqual(configuredPrecheck(ctx, { precheckEntries: invalid, precheckBytes: invalid }), { precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024 }, JSON.stringify(invalid))
+    assert.equal(warnings.length, before + 2, JSON.stringify(invalid))
+    assert.match(warnings.at(-2), /precheckEntries config value must be a positive integer; using 5000/u)
+    assert.match(warnings.at(-1), /precheckBytes config value must be a positive integer; using 1073741824/u)
+  }
+})
+
+test('configuredCompression accepts deflate|store and falls back with a warning', () => {
+  const { ctx, warnings } = fakeHost()
+  assert.equal(configuredCompression(ctx, undefined), 'deflate')
+  assert.equal(configuredCompression(ctx, {}), 'deflate')
+  assert.equal(warnings.length, 0)
+  assert.equal(configuredCompression(ctx, { compression: 'store' }), 'store')
+  assert.equal(configuredCompression(ctx, { compression: 'deflate' }), 'deflate')
+  assert.equal(warnings.length, 0, 'valid values never warn')
+  assert.equal(configuredCompression(ctx, { compression: 'gzip' }), 'deflate')
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /compression config value is not one of deflate\|store; using deflate/u)
+})
+
+test('the boot marker carries the configured precheck thresholds and compression', () => {
+  const { ctx, collectIndexInjections } = fakeHost()
+  apply(ctx, { precheckEntries: 1000, precheckBytes: 2048, compression: 'store' })
+  assert.deepEqual(collectIndexInjections(), [{
+    kind: 'global',
+    name: '__DSH_WORKSPACE_DOWNLOAD__',
+    value: { filesTree: 'safe', precheckEntries: 1000, precheckBytes: 2048, compression: 'store' },
+  }])
 })

@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-17
+
+### Added
+
+- **Configurable pre-scan thresholds** (SPEC 2.17): `config.precheckEntries` (default 5000)
+  and `config.precheckBytes` (default 1 GiB) set when a large archive asks for
+  confirmation; invalid values warn and keep the defaults. The host carries them to the
+  browser through the boot marker (HMR, no restart).
+- **Default compression config** (SPEC 2.17): `config.compression` (`deflate` default /
+  `store`) sets the default ZIP compression; a stored user preference still wins.
+- **Download options panel** (SPEC 4.7): the store toggle moved out of the exclude panel
+  into its own options panel (sliders button) on the download page and in the taken-over tree;
+  the exclude panel now lists exclusions only.
+- **Tree parity** (SPEC 4.1/4.7): the taken-over tree sorts like the download page
+  (name / size / modified, ascending or descending, folders first), shows modification times
+  per row and carries the recent-downloads menu in its header.
+- Boot marker now carries `{ filesTree, precheckEntries, precheckBytes, compression }`.
+
 ## [0.8.0] - 2026-12-17
 
 ### Added

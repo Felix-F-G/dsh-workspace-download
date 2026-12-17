@@ -124,6 +124,8 @@ window.__ModuleLoader__.load({
       'sort.asc': '升序',
       'sort.desc': '降序',
       'compression.label': '不压缩（ZIP store，更快）',
+      'options.title': '下载选项',
+      'options.toggleAria': '切换下载选项',
       'compression.toggle': '切换 ZIP 压缩选项',
       'recent.title': '最近下载',
       'recent.empty': '还没有下载记录',
@@ -235,6 +237,8 @@ window.__ModuleLoader__.load({
       'sort.asc': 'Ascending',
       'sort.desc': 'Descending',
       'compression.label': 'No compression (ZIP store, faster)',
+      'options.title': 'Download options',
+      'options.toggleAria': 'Toggle download options',
       'compression.toggle': 'Toggle ZIP compression',
       'recent.title': 'Recent downloads',
       'recent.empty': 'No downloads yet',
@@ -407,6 +411,8 @@ window.__ModuleLoader__.load({
       '.dshwd-recentEmpty{color:var(--dsw-alias-label-tertiary);padding:8px 10px;font-size:12px;white-space:nowrap}',
       '.dshwd-retryError{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px}',
       '.dshwd-staleNote{display:flex;align-items:center;justify-content:space-between;gap:8px}',
+      '.dshwd-treeTools{display:flex;align-items:center;gap:4px;flex:none;padding:6px 8px 0 8px}',
+      '.dshwd-treeTools>.dshwd-filter{padding:0;flex:1;min-width:0}',
     ].join('')
 
     /**
@@ -1117,6 +1123,56 @@ window.__ModuleLoader__.load({
     const PRECHECK_ENTRY_THRESHOLD = 5000
     /** Total bytes above this value turn a HEAD preflight into a confirmation (SPEC 2.10). */
     const PRECHECK_BYTES_THRESHOLD = 1024 * 1024 * 1024
+    /** Default ZIP compression when no preference is stored (v0.9.0, SPEC 2.15). */
+    const DEFAULT_COMPRESSION = 'deflate'
+
+    /**
+     * Effective client settings (v0.9.0, SPEC 4.7): the host's boot marker carries
+     * the configured precheck thresholds and default compression; `apply` receives
+     * them and stores them here. `config` remains the fallback for unit tests.
+     */
+    let clientSettings = {
+      precheckEntries: PRECHECK_ENTRY_THRESHOLD,
+      precheckBytes: PRECHECK_BYTES_THRESHOLD,
+      compression: DEFAULT_COMPRESSION,
+    }
+
+    /**
+     * Normalize one positive integer setting (v0.9.0).
+     * @param value - the raw value.
+     * @param fallback - the default.
+     * @returns the value when it is a positive safe integer, else the fallback.
+     */
+    function normalizePositiveInteger(value, fallback) {
+      return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : fallback
+    }
+
+    /**
+     * Resolve the client settings from the boot marker (first) or the row config.
+     * @param config - the row's config object, when the loader passes one.
+     * @returns `{ precheckEntries, precheckBytes, compression }`.
+     */
+    function clientSettingsFrom(config) {
+      let injected
+      try {
+        injected = typeof globalThis !== 'undefined' ? globalThis[BOOT_MARKER] : undefined
+      } catch {
+        injected = undefined
+      }
+      const source = injected !== undefined && injected !== null && typeof injected === 'object'
+        ? injected
+        : (config !== undefined && config !== null && typeof config === 'object' ? config : {})
+      return {
+        precheckEntries: normalizePositiveInteger(source.precheckEntries, PRECHECK_ENTRY_THRESHOLD),
+        precheckBytes: normalizePositiveInteger(source.precheckBytes, PRECHECK_BYTES_THRESHOLD),
+        compression: source.compression === 'store' ? 'store' : DEFAULT_COMPRESSION,
+      }
+    }
+
+    /** @returns a copy of the effective client settings (for tests and the state probe). */
+    function clientSettingsSnapshot() {
+      return { ...clientSettings }
+    }
 
     /**
      * Read one non-negative numeric response header.
@@ -1146,8 +1202,8 @@ window.__ModuleLoader__.load({
       if (result === undefined || result === null) return false
       const entries = typeof result.entries === 'number' ? result.entries : undefined
       const totalBytes = typeof result.totalBytes === 'number' ? result.totalBytes : undefined
-      return (entries !== undefined && entries > PRECHECK_ENTRY_THRESHOLD)
-        || (totalBytes !== undefined && totalBytes > PRECHECK_BYTES_THRESHOLD)
+      return (entries !== undefined && entries > clientSettings.precheckEntries)
+        || (totalBytes !== undefined && totalBytes > clientSettings.precheckBytes)
     }
 
     /**
@@ -1225,8 +1281,15 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Compression preference shared by both surfaces; `store` = no ZIP compression. */
-    let compressionPreference = readStoredString(COMPRESSION_STORAGE_KEY) === 'store' ? 'store' : 'deflate'
+    /**
+     * Compression preference shared by both surfaces; `store` = no ZIP compression.
+     * A stored user preference wins; with none, `apply` applies the configured default
+     * (v0.9.0, SPEC 2.15).
+     */
+    const storedCompressionPreference = readStoredString(COMPRESSION_STORAGE_KEY)
+    let compressionPreference = storedCompressionPreference === 'store' || storedCompressionPreference === 'deflate'
+      ? storedCompressionPreference
+      : DEFAULT_COMPRESSION
     const compressionListeners = new Set()
 
     /** @returns the current compression preference. */
@@ -1931,6 +1994,25 @@ window.__ModuleLoader__.load({
               children: t('exclude.invalid'),
             })
             : null,
+        ],
+      })
+    }
+
+    /**
+     * The download options panel (v0.9.0): the ZIP compression choice lives here, no
+     * longer inside the exclude panel. Single choice `deflate` (default) / `store`.
+     * @param props - copy, current compression and toggle gesture.
+     * @returns the panel element.
+     */
+    function OptionsPanel(props) {
+      const t = props.t
+      const compression = props.compression === 'store' ? 'store' : 'deflate'
+      const onToggleCompression = typeof props.onToggleCompression === 'function' ? props.onToggleCompression : () => {}
+      return jsx.jsxs('div', {
+        className: 'dshwd-excludePanel',
+        'data-workspace-download': 'options-panel',
+        children: [
+          jsx.jsx('p', { className: 'dshwd-excludeTitle', children: t('options.title') }),
           jsx.jsxs('label', {
             className: 'dshwd-checkLabel dshwd-compression',
             title: t('compression.toggle'),
@@ -1942,10 +2024,8 @@ window.__ModuleLoader__.load({
                 'data-compression': 'store',
                 'aria-label': t('compression.toggle'),
                 title: t('compression.toggle'),
-                checked: props.compression === 'store',
-                onChange: () => {
-                  if (typeof props.onToggleCompression === 'function') props.onToggleCompression()
-                },
+                checked: compression === 'store',
+                onChange: () => onToggleCompression(),
               }),
               jsx.jsx('span', { children: t('compression.label') }),
             ],
@@ -2606,6 +2686,8 @@ window.__ModuleLoader__.load({
       const onToggleExcludeOpen = typeof props.onToggleExcludeOpen === 'function' ? props.onToggleExcludeOpen : () => {}
       const onToggleCompression = typeof props.onToggleCompression === 'function' ? props.onToggleCompression : () => {}
       const compression = props.compression === 'store' ? 'store' : 'deflate'
+      const optionsOpen = props.optionsOpen === true
+      const onToggleOptionsOpen = typeof props.onToggleOptionsOpen === 'function' ? props.onToggleOptionsOpen : () => {}
       const recent = Array.isArray(props.recent) ? props.recent : []
       const recentOpen = props.recentOpen === true
       const onClearRecent = typeof props.onClearRecent === 'function' ? props.onClearRecent : () => {}
@@ -2708,6 +2790,13 @@ window.__ModuleLoader__.load({
             icon: jsx.jsx(primitives.IconShieldOutlineRegular, {}),
             onClick: () => onToggleExcludeOpen(),
           }),
+          toolButton({
+            kind: 'options-toggle',
+            label: t('options.toggleAria'),
+            pressed: optionsOpen ? 'true' : 'false',
+            icon: jsx.jsx(primitives.IconSlidersTwoOutlineRegular, {}),
+            onClick: () => onToggleOptionsOpen(),
+          }),
           sortRow,
           toolButton({
             kind: 'reload',
@@ -2721,13 +2810,18 @@ window.__ModuleLoader__.load({
         ? jsx.jsx(ExcludePanel, {
           t,
           exclude: excludeValue,
-          compression,
           draft: props.excludeDraft,
           error: props.excludeError,
           onToggle: props.onToggleExclude,
           onRemove: props.onRemoveExclude,
           onDraftChange: props.onExcludeDraftChange,
           onAdd: props.onAddExclude,
+        })
+        : null
+      const optionsPanel = optionsOpen
+        ? jsx.jsx(OptionsPanel, {
+          t,
+          compression,
           onToggleCompression,
         })
         : null
@@ -2898,6 +2992,7 @@ window.__ModuleLoader__.load({
               ],
             }),
           excludePanel,
+          optionsPanel,
           recentPanel,
           filterRow,
           jsx.jsxs('div', {
@@ -3320,6 +3415,10 @@ window.__ModuleLoader__.load({
         typeof entry.size === 'number'
           ? jsx.jsx('span', { className: 'dshwd-size', children: primitives.fileSizeText(entry.size) })
           : null,
+        // v0.9.0: the tree shows the modification time like the download page.
+        formatMtime(entry.mtimeMs) === undefined
+          ? null
+          : jsx.jsx('span', { className: 'dshwd-mtime', 'data-files-mtime': 'true', children: formatMtime(entry.mtimeMs) }),
       ] })
       const downloadLabel = isFile
         ? t('row.downloadFile', { name: entry.name })
@@ -3430,7 +3529,7 @@ window.__ModuleLoader__.load({
           ],
         })]
       }
-      const ordered = orderEntries(level.entries)
+      const ordered = sortEntries(level.entries, props.sortKey, props.sortDir)
       const entries = filterEntries(ordered, props.filter)
       const rows = []
       if (level.stale === true) {
@@ -3513,6 +3612,25 @@ window.__ModuleLoader__.load({
       // props were referenced here but never passed from the tree body.
       const compression = props.compression === 'store' ? 'store' : 'deflate'
       const onToggleCompression = typeof props.onToggleCompression === 'function' ? props.onToggleCompression : () => {}
+      const optionsOpen = props.optionsOpen === true
+      const onToggleOptionsOpen = typeof props.onToggleOptionsOpen === 'function' ? props.onToggleOptionsOpen : () => {}
+      // v0.9.0: the tree sorts like the download page (name/size/mtime) and shows the
+      // same recent-downloads menu in its header.
+      const sortKey = SORT_KEYS.includes(props.sortKey) ? props.sortKey : 'name'
+      const sortDir = props.sortDir === 'desc' ? 'desc' : 'asc'
+      const onSortChange = typeof props.onSortChange === 'function' ? props.onSortChange : () => {}
+      const recent = Array.isArray(props.recent) ? props.recent : []
+      const recentOpen = props.recentOpen === true
+      const recentNow = typeof props.recentNow === 'number' ? props.recentNow : undefined
+      const onOpenRecent = typeof props.onOpenRecent === 'function' ? props.onOpenRecent : () => {}
+      const onCloseRecent = typeof props.onCloseRecent === 'function' ? props.onCloseRecent : () => {}
+      const onClearRecent = typeof props.onClearRecent === 'function' ? props.onClearRecent : () => {}
+      const onRetryRecent = typeof props.onRetryRecent === 'function' ? props.onRetryRecent : () => {}
+      const retryError = typeof props.retryError === 'string' && props.retryError !== '' ? props.retryError : undefined
+      const onDismissRetryError = typeof props.onDismissRetryError === 'function' ? props.onDismissRetryError : () => {}
+      const retryState = props.retryState !== undefined && props.retryState !== null ? props.retryState : { status: 'idle' }
+      const onRetryConfirm = typeof props.onRetryConfirm === 'function' ? props.onRetryConfirm : () => {}
+      const onRetryCancel = typeof props.onRetryCancel === 'function' ? props.onRetryCancel : () => {}
       const downloadLabel = checkedCount > 0
         ? t('tree.downloadSelected', { count: checkedCount })
         : t('tree.downloadWorkspace')
@@ -3563,6 +3681,24 @@ window.__ModuleLoader__.load({
               if (typeof props.onToggleExcludeOpen === 'function') props.onToggleExcludeOpen()
             },
           }),
+          toolButton({
+            kind: 'options-toggle',
+            label: t('options.toggleAria'),
+            pressed: optionsOpen ? 'true' : 'false',
+            icon: jsx.jsx(primitives.IconSlidersTwoOutlineRegular, {}),
+            onClick: () => onToggleOptionsOpen(),
+          }),
+          jsx.jsx(RecentDownloads, {
+            t,
+            sessionId: props.sessionId,
+            records: recent,
+            now: recentNow,
+            open: recentOpen,
+            onClear: onClearRecent,
+            onClose: onCloseRecent,
+            onMenuOpen: onOpenRecent,
+            onRetry: onRetryRecent,
+          }),
           clear,
           checkedCount > 0
             ? jsx.jsx(ToolbarDownloadButton, {
@@ -3592,13 +3728,18 @@ window.__ModuleLoader__.load({
         ? jsx.jsx(ExcludePanel, {
           t,
           exclude: excludeValue,
-          compression,
           draft: props.excludeDraft,
           error: props.excludeError,
           onToggle: props.onToggleExclude,
           onRemove: props.onRemoveExclude,
           onDraftChange: props.onExcludeDraftChange,
           onAdd: props.onAddExclude,
+        })
+        : null
+      const optionsPanel = optionsOpen
+        ? jsx.jsx(OptionsPanel, {
+          t,
+          compression,
           onToggleCompression,
         })
         : null
@@ -3608,14 +3749,42 @@ window.__ModuleLoader__.load({
         value: filter,
         onChange: props.onFilterChange,
       })
+      const sortRow = jsx.jsx(SortControl, {
+        t,
+        sortKey,
+        sortDir,
+        onSortChange,
+      })
+      const treeTools = jsx.jsxs('div', {
+        className: 'dshwd-treeTools',
+        'data-files-tools': 'true',
+        children: [filterRow, sortRow],
+      })
+      const retryErrorNote = retryError === undefined
+        ? null
+        : jsx.jsxs('div', {
+          className: 'dshwd-note dshwd-error dshwd-retryError',
+          role: 'alert',
+          'data-files-row': 'retry-error',
+          children: [
+            jsx.jsx('span', { children: retryError }),
+            jsx.jsx(primitives.Button, {
+              size: 'sm',
+              onClick: () => onDismissRetryError(),
+              children: t('retry.dismiss'),
+            }),
+          ],
+        })
       return jsx.jsxs('div', {
         className: 'dshwd-root',
         'data-files-state': 'tree',
         'data-files-root': root,
         children: [
           header,
+          retryErrorNote,
           excludePanel,
-          filterRow,
+          optionsPanel,
+          treeTools,
           jsx.jsx('div', {
             ref: props.bodyRef,
             className: 'dshwd-body',
@@ -3637,9 +3806,17 @@ window.__ModuleLoader__.load({
                 checked,
                 onToggleChecked: props.onToggleChecked,
                 filter,
+                sortKey,
+                sortDir,
                 exclude: excludeSegments,
               }),
             }),
+          }),
+          jsx.jsx(ConfirmDownload, {
+            state: retryState,
+            t,
+            onConfirm: onRetryConfirm,
+            onCancel: onRetryCancel,
           }),
         ],
       })
@@ -3696,7 +3873,12 @@ window.__ModuleLoader__.load({
       }, [sessionId, cwd, tabId])
       const [, setVersion] = react.useState(0)
       const [filter, setFilter] = react.useState('')
+      // v0.9.0: the tree sorts like the download page and carries the same
+      // recent-downloads menu in its header.
+      const [sortKey, setSortKey] = react.useState('name')
+      const [sortDir, setSortDir] = react.useState('asc')
       const [excludeOpen, setExcludeOpen] = react.useState(false)
+      const [optionsOpen, setOptionsOpen] = react.useState(false)
       const [excludeDraft, setExcludeDraft] = react.useState('')
       const [excludeError, setExcludeError] = react.useState(false)
       const [excludeVersion, setExcludeVersion] = react.useState(0)
@@ -3708,6 +3890,13 @@ window.__ModuleLoader__.load({
       const toggleCompression = react.useCallback(() => {
         setCompressionPreference(compressionSnapshot() === 'store' ? 'deflate' : 'store')
       }, [])
+      const changeSort = react.useCallback((next) => {
+        if (next === undefined || next === null) return
+        if (SORT_KEYS.includes(next.key)) setSortKey(next.key)
+        setSortDir(next.dir === 'desc' ? 'desc' : 'asc')
+      }, [])
+      const recentMenu = useRecentMenu(sessionId, t)
+      const { recent, recentOpen, recentNow, openRecent, closeRecent, clearRecent, retryRecent, retryAction } = recentMenu
       react.useEffect(() => {
         if (tree !== undefined) tree.setVisible(visible)
       }, [tree, visible])
@@ -3771,9 +3960,26 @@ window.__ModuleLoader__.load({
         },
         filter,
         onFilterChange: (value) => setFilter(typeof value === 'string' ? value : ''),
+        sortKey,
+        sortDir,
+        onSortChange: changeSort,
+        recent,
+        recentOpen,
+        recentNow,
+        onOpenRecent: openRecent,
+        onCloseRecent: closeRecent,
+        onClearRecent: clearRecent,
+        onRetryRecent: retryRecent,
+        retryError: retryAction.state.status === 'error' ? retryAction.state.message : undefined,
+        onDismissRetryError: retryAction.dismiss,
+        retryState: retryAction.state,
+        onRetryConfirm: retryAction.confirm,
+        onRetryCancel: retryAction.cancel,
         exclude,
         excludeOpen,
         onToggleExcludeOpen: () => setExcludeOpen((value) => !value),
+        optionsOpen,
+        onToggleOptionsOpen: () => setOptionsOpen((value) => !value),
         onToggleExclude: (name) => setExcludeEnabled(name, !excludeSnapshot().enabled.includes(name)),
         onRemoveExclude: (name) => removeExcludeSegment(name),
         excludeDraft,
@@ -4013,6 +4219,53 @@ window.__ModuleLoader__.load({
      * @param props - tab hook, standard session props and the listing face.
      * @returns the page element tree.
      */
+    /**
+     * The recent-downloads menu state shared by the download page and the taken-over
+     * tree (v0.9.0): per-session records, open/close, the 30 s relative-time ticker,
+     * clear-all, and the page-level retry action (so the confirm modal and the error
+     * line outlive the menu that closes on a row click).
+     * @param sessionId - the current Session.
+     * @param t - copy function.
+     * @returns the menu state and gestures.
+     */
+    function useRecentMenu(sessionId, t) {
+      const [recentVersion, setRecentVersion] = react.useState(0)
+      react.useEffect(() => subscribeRecent(() => setRecentVersion((value) => value + 1)), [])
+      // v0.7.0: records are isolated per Session (the current one only).
+      const recent = recentDownloadsFor(sessionId)
+      const [recentOpen, setRecentOpen] = react.useState(false)
+      const clearRecent = react.useCallback(() => {
+        clearRecentDownloads(sessionId)
+      }, [sessionId])
+      const closeRecent = react.useCallback(() => setRecentOpen(false), [])
+      const openRecent = react.useCallback(() => setRecentOpen(true), [])
+      // Relative labels refresh while the menu is open (v0.8.0: a 30 s ticker; the
+      // menu is short-lived, so nothing ticks while it is closed).
+      const [recentNow, setRecentNow] = react.useState(() => Date.now())
+      react.useEffect(() => {
+        if (!recentOpen) return undefined
+        setRecentNow(Date.now())
+        const timer = setInterval(() => setRecentNow(Date.now()), 30000)
+        return () => clearInterval(timer)
+      }, [recentOpen, recentVersion])
+      // The retry of a recent-download row runs through the shared action: the menu
+      // closes on the row click, so the confirm modal and the error line must live at
+      // the surface level, not inside the row (v0.7.0).
+      const retryAction = useDownloadAction({ sessionId, t })
+      const retryRecent = react.useCallback((record) => {
+        if (record === undefined || record === null) return
+        setRecentOpen(false)
+        retryAction.run({
+          paths: Array.isArray(record.paths) ? record.paths : [],
+          kind: record.kind,
+          deliverable: record.deliverable,
+          compression: record.compression,
+          exclude: record.exclude,
+        })
+      }, [retryAction.run])
+      return { recent, recentOpen, recentNow, openRecent, closeRecent, clearRecent, retryRecent, retryAction }
+    }
+
     function DownloadPane(props) {
       const t = react.useMemo(() => slotCopy(props.t), [props.t])
       const sessionId = props.sessionId
@@ -4040,6 +4293,7 @@ window.__ModuleLoader__.load({
       const [sortKey, setSortKey] = react.useState('name')
       const [sortDir, setSortDir] = react.useState('asc')
       const [excludeOpen, setExcludeOpen] = react.useState(false)
+      const [optionsOpen, setOptionsOpen] = react.useState(false)
       const [excludeDraft, setExcludeDraft] = react.useState('')
       const [excludeError, setExcludeError] = react.useState(false)
       const [excludeVersion, setExcludeVersion] = react.useState(0)
@@ -4048,43 +4302,11 @@ window.__ModuleLoader__.load({
       const [compressionVersion, setCompressionVersion] = react.useState(0)
       react.useEffect(() => subscribeCompression(() => setCompressionVersion((value) => value + 1)), [])
       const compression = compressionSnapshot()
-      const [recentVersion, setRecentVersion] = react.useState(0)
-      react.useEffect(() => subscribeRecent(() => setRecentVersion((value) => value + 1)), [])
-      // v0.7.0: records are isolated per Session (the current one only).
-      const recent = recentDownloadsFor(sessionId)
-      const [recentOpen, setRecentOpen] = react.useState(false)
       const toggleCompression = react.useCallback(() => {
         setCompressionPreference(compressionSnapshot() === 'store' ? 'deflate' : 'store')
       }, [])
-      const clearRecent = react.useCallback(() => {
-        clearRecentDownloads(sessionId)
-      }, [sessionId])
-      const closeRecent = react.useCallback(() => setRecentOpen(false), [])
-      const openRecent = react.useCallback(() => setRecentOpen(true), [])
-      // Relative labels refresh while the menu is open (v0.8.0: a 30 s ticker; the
-      // menu is short-lived, so nothing ticks while it is closed).
-      const [recentNow, setRecentNow] = react.useState(() => Date.now())
-      react.useEffect(() => {
-        if (!recentOpen) return undefined
-        setRecentNow(Date.now())
-        const timer = setInterval(() => setRecentNow(Date.now()), 30000)
-        return () => clearInterval(timer)
-      }, [recentOpen, recentVersion])
-      // The retry of a recent-download row runs through the page's own action: the
-      // menu closes on the row click, so the confirm modal and the error line must
-      // live at page level, not inside the row (v0.7.0).
-      const retryAction = useDownloadAction({ sessionId, t })
-      const retryRecent = react.useCallback((record) => {
-        if (record === undefined || record === null) return
-        setRecentOpen(false)
-        retryAction.run({
-          paths: Array.isArray(record.paths) ? record.paths : [],
-          kind: record.kind,
-          deliverable: record.deliverable,
-          compression: record.compression,
-          exclude: record.exclude,
-        })
-      }, [retryAction.run])
+      const recentMenu = useRecentMenu(sessionId, t)
+      const { recent, recentOpen, recentNow, openRecent, closeRecent, clearRecent, retryRecent, retryAction } = recentMenu
       const current = typeof path === 'string' && path !== '' ? path : root
       // The seat's inject face is read through a ref: one listing is one request
       // per path, not one per face identity, so a re-created face cannot restart it.
@@ -4242,6 +4464,8 @@ window.__ModuleLoader__.load({
         exclude,
         excludeOpen,
         onToggleExcludeOpen: toggleExcludeOpen,
+        optionsOpen,
+        onToggleOptionsOpen: () => setOptionsOpen((value) => !value),
         onToggleExclude: toggleExclude,
         onRemoveExclude: removeExclude,
         excludeDraft,
@@ -4682,6 +4906,12 @@ window.__ModuleLoader__.load({
           return
         }
         injectStyles(typeof document !== 'undefined' ? document : undefined)
+        // v0.9.0: the boot marker (or the row config fallback) carries the precheck
+        // thresholds and the default compression; a stored toggle still wins.
+        clientSettings = clientSettingsFrom(config)
+        if (storedCompressionPreference !== 'store' && storedCompressionPreference !== 'deflate') {
+          compressionPreference = clientSettings.compression
+        }
         const mode = filesTreeMode(config)
         const state = publishState(mode)
         whenAvailable(ctx, 'locale', (scope) => {
@@ -4810,11 +5040,14 @@ window.__ModuleLoader__.load({
       filterEntries,
       PRECHECK_ENTRY_THRESHOLD,
       PRECHECK_BYTES_THRESHOLD,
+      clientSettingsSnapshot,
+      clientSettingsFrom,
       needsPrecheckConfirmation,
       successNotice,
       ConfirmDownload,
       FilterRow,
       ExcludePanel,
+      OptionsPanel,
       checkedPaths,
       toggleCheckedPath,
       toggleCheckedAll,

@@ -27,6 +27,24 @@
 
 取值：整数 `1..9007199254740991`；缺省用默认；非法（0、负数、非整数、字符串、null）回退默认。三者（`maxEntries`/`maxFileBytes`/`maxTotalBytes`）互相独立。
 
+## `precheckEntries` / `precheckBytes`（v0.9.0）
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `precheckEntries` | 5000 | 下载页/树在 HEAD 预检发现条目数超过该值时先弹确认；正整数（1..2^53-1），非法 warn + 默认 |
+| `precheckBytes` | 1073741824（1 GiB） | 预检总字节超过该值时先弹确认；正整数（1..2^53-1），非法 warn + 默认 |
+
+## `compression`（v0.9.0）
+
+| 值 | 行为 |
+|---|---|
+| `deflate`（默认） | ZIP 默认压缩；无本地偏好时生效 |
+| `store` | ZIP 默认不压缩（与下载页「不压缩」开关等效的默认值） |
+| 非法值 | warn + `deflate` |
+
+> 用户在选项面板手动切换后写入 `localStorage`，**本地偏好优先于配置默认**。`compression` 只是客户端默认：宿主路由在客户端不带 `compression` 参数时仍默认 `deflate`。
+> 三个字段与 `filesTree` 一样经 boot marker 下发、改 patch 后 HMR 生效（无需重启）。非法值的告警走 `logger.warn` 并镜像 `console.warn`（`[workspace-download] …`），进入宿主日志。
+
 ## `filesTree`
 
 | 值 | 行为 |

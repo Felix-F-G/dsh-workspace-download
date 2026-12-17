@@ -165,7 +165,21 @@ test('exclude panel renders the defaults and custom entries with toggles', () =>
   const compressionBoxes = boxes.filter((node) => node.props['data-compression'] === 'store')
   assert.equal(excludeBoxes.length, 4)
   assert.equal(excludeBoxes.filter((node) => node.props.checked).length, 2)
-  assert.equal(compressionBoxes.length, 1)
+  // v0.9.0: the compression toggle moved to its own options panel.
+  assert.equal(compressionBoxes.length, 0)
+})
+
+test('the options panel carries the compression toggle (v0.9.0)', () => {
+  const { OptionsPanel } = seam()
+  const t = (key) => key
+  const changes = []
+  const tree = render(OptionsPanel({ t, compression: 'store', onToggleCompression: () => changes.push('toggle') }))
+  assert.ok(JSON.stringify(tree).includes('options.title'))
+  const boxes = findByProp(tree, 'data-compression', 'store')
+  assert.equal(boxes.length, 1)
+  assert.equal(boxes[0].props.checked, true)
+  boxes[0].props.onChange()
+  assert.deepEqual(changes, ['toggle'])
 })
 
 test('confirm download renders the message and the two actions', () => {

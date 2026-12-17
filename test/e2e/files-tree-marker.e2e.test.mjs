@@ -22,6 +22,7 @@ import {
   QA,
   ROOT,
   downloadUrl,
+  markerRaw,
   fileSha256,
   parseFilesTreeMarker,
   pluginBundle,
@@ -90,7 +91,7 @@ test('[12] default config: the page carries the safe boot marker and a clean boo
   writeFileSync(PATCH_FILE, DEFAULT_PATCH)
   const marker = await waitForFilesTreeMarker('safe', { timeoutMs: 10000 })
   assert.equal(marker.filesTree, 'safe', `default patch must yield filesTree=safe; got ${marker.raw}`)
-  assert.equal(marker.raw, '{"filesTree":"safe"}', `the injected global must be exactly {"filesTree":"safe"}; got ${marker.raw}`)
+  assert.equal(marker.raw, markerRaw('safe'), `the injected global must be exactly ${markerRaw('safe')}; got ${marker.raw}`)
 
   // `__DSH_WORKSPACE_DOWNLOAD_STATE__` is a runtime global published by the client
   // bundle: it is NOT in the HTML (only the host boot marker is), so the page check
@@ -118,7 +119,7 @@ test('[13] takeover config via live patch edit: marker flips without an instance
   writeFileSync(PATCH_FILE, TAKEOVER_PATCH)
   const marker = await waitForFilesTreeMarker('takeover', { timeoutMs: 15000 })
   assert.equal(marker.filesTree, 'takeover', `takeover patch must yield filesTree=takeover; got ${marker.raw}`)
-  assert.equal(marker.raw, '{"filesTree":"takeover"}', `the injected global must be exactly {"filesTree":"takeover"}; got ${marker.raw}`)
+  assert.equal(marker.raw, markerRaw('takeover'), `the injected global must be exactly ${markerRaw('takeover')}; got ${marker.raw}`)
 
   // No restart happened: the same process that served `safe` now serves `takeover`.
   // That is the HMR path from the configuration doc; the report records the timing.
@@ -150,13 +151,13 @@ test('[14] restoring the default patch brings the page back to the safe marker',
   // Explicit `safe` config first: proves the value is honoured, not only the default.
   writeFileSync(PATCH_FILE, SAFE_PATCH)
   const safe = await waitForFilesTreeMarker('safe', { timeoutMs: 15000 })
-  assert.equal(safe.raw, '{"filesTree":"safe"}', `explicit safe config must inject {"filesTree":"safe"}; got ${safe.raw}`)
+  assert.equal(safe.raw, markerRaw('safe'), `explicit safe config must inject ${markerRaw('safe')}; got ${safe.raw}`)
   assertCleanBootLog('explicit safe config (HMR reload)')
 
   // And the shipped default `[]` (no config row) yields the same safe marker.
   restorePatch()
   const restored = await waitForFilesTreeMarker('safe', { timeoutMs: 15000 })
-  assert.equal(restored.raw, '{"filesTree":"safe"}', `default [] patch must inject {"filesTree":"safe"}; got ${restored.raw}`)
+  assert.equal(restored.raw, markerRaw('safe'), `default [] patch must inject ${markerRaw('safe')}; got ${restored.raw}`)
   assert.equal(readFileSync(PATCH_FILE, 'utf8'), DEFAULT_PATCH, 'the isolated profile patch must be left as the shipped default []')
   assertCleanBootLog('restored default config')
 

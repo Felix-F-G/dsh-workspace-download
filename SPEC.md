@@ -224,6 +224,20 @@ GET|HEAD /api/workspace.download?sessionId=<id>&seq=<n>&index=<n>&source=present
 - `source=presented` 的工作区根用 `readEvent().session.cwd ?? §2.2 root`；`source=changed` 用 `summary.cwd ?? §2.2 root`；
 - 鉴权同路由（Connection）；响应头同单文件下载（`content-disposition` 用解析出的文件名）。
 
+### 2.17 客户端配置（`precheckEntries` / `precheckBytes` / `compression`，v0.9.0）
+
+profile patch 的 `- id: workspace-download` 行 `config` 新增三个可选字段，宿主经 boot marker（§4.1）下发给浏览器半：
+
+| 字段 | 默认 | 约束 | 作用 |
+|---|---|---|---|
+| `precheckEntries` | 5000 | 正整数（1..2^53-1）；非法 warn + 默认 | 大目录确认的条目阈值（§2.10 / §4.7） |
+| `precheckBytes` | 1073741824（1 GiB） | 正整数（1..2^53-1）；非法 warn + 默认 | 大目录确认的字节阈值 |
+| `compression` | `deflate` | `deflate` \| `store`；非法 warn + 默认 | ZIP 默认压缩；浏览器端本地偏好（用户手动切换）优先 |
+
+- boot marker 变为 `{ filesTree, precheckEntries, precheckBytes, compression }`（`__DSH_WORKSPACE_DOWNLOAD__` 全局）；改配置后经 HMR 生效、无需重启。
+- 非法值回退默认并 warn；告警经 `logger.warn` 且镜像 `console.warn('[workspace-download] …')`，进入宿主日志。
+- `compression` 配置只是**客户端默认**：宿主路由的默认仍是 `deflate`（客户端不带 `compression` 参数时）；`precheck*` 只影响客户端是否弹确认，不影响宿主上限。
+
 ## 3. ZIP 规范
 
 - 格式：标准 ZIP（`application/zip`），deflate 压缩，支持 UTF-8 文件名（通用标志位 bit 11）。
@@ -256,6 +270,9 @@ GET|HEAD /api/workspace.download?sessionId=<id>&seq=<n>&index=<n>&source=present
 |---|---|---|
 | 树头部下载按钮 | 接管后的 `files` body **自绘** | 有选中目录 → 下载选中目录（`kind=zip`）；无选中 → 下载工作区根 |
 | 树行下载按钮 | 接管后的 `files` body **自绘** | 目录 → 该目录 ZIP；文件 → 原文件 |
+| 树头部「最近下载」 | 接管后的 `files` body **自绘**（v0.9.0） | 与下载页同一 `Menu`（当前会话记录、整行重试、footer 清空） |
+| 树内排序/修改时间 | 接管后的 `files` body **自绘**（v0.9.0） | 与下载页同一排序控件（名称/大小/修改时间、升降序、目录优先）与行内 mtime |
+| 树头部「下载选项」 | 接管后的 `files` body **自绘**（v0.9.0） | 与下载页同一 `OptionsPanel`（压缩开关） |
 
 **关键约束（2026-12-16 事故的直接原因）**：接管时**不得声明** `sidebar.right.tab.files.actions` —— 该槽位由官方 `ui-sidebar-files` 声明，重复声明会让官方包激活失败并导致整页无法启动。接管后的树只 `renderSlot` 该槽位以承载第三方入口（如 `ui-open-in-app`），**不写 `children` 声明**。
 
@@ -293,6 +310,15 @@ GET|HEAD /api/workspace.download?sessionId=<id>&seq=<n>&index=<n>&source=present
 - **空状态**：无记录时浮层显示「还没有下载记录」，`footer` 为空（不显示清空）。
 - **相对时间刷新**：菜单打开期间每 30 秒刷新一次 `now`（关闭时不计时）。
 - 无障碍：整行是 `role="menuitem"` 的 `<button>`，`aria-label` 含名称（失败时含原因）；清空项由 Menu 的 `menuitem` 渲染。
+
+### 4.7 客户端设置与选项面板（v0.9.0）
+
+- **设置来源**：浏览器半读 boot marker（`__DSH_WORKSPACE_DOWNLOAD__`）的 `precheckEntries`/`precheckBytes`/`compression`（缺省回退默认；`config` 作为单测回退）。`apply` 把它们存为客户端设置；`needsPrecheckConfirmation` 用生效阈值。
+- **预检阈值**：HEAD 预检统计 `entries > precheckEntries` 或 `totalBytes > precheckBytes` 时弹确认；边界相等不弹。
+- **默认压缩**：`compressionPreference` 在无本地偏好时取配置默认；用户在选项面板切换后写入 `localStorage`，此后本地偏好优先。
+- **选项面板**：下载页与接管树各有一个「下载选项」按钮（`IconSlidersTwoOutlineRegular`，`data-workspace-download="options-toggle"`）打开 `OptionsPanel`（`data-workspace-download="options-panel"`），内含「不压缩（ZIP store，更快）」开关（`data-compression="store"`）。**「排除规则」面板（盾牌）只含排除项**，不再含压缩开关。
+- **树排序/修改时间**：接管树与下载页共用排序（`SORT_KEYS`、`SortControl`）：名称/大小/修改时间、升降序、目录优先；树行显示 `dshwd-size` 与 `dshwd-mtime`（`data-files-mtime`）。树工具行（`data-files-tools`）里过滤框 + 排序控件并排。
+- **树头部最近下载**：接管树头部同样渲染 `RecentDownloads`（同一 `Menu`、当前会话记录、整行重试、footer 清空）；重试的确认弹窗与错误条由树体在根部渲染。
 
 ### 4.6 列表缓存与「刷新失败」（v0.7.0）
 

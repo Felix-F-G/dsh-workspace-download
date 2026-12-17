@@ -218,6 +218,8 @@ test('the tree exclude panel renders the compression toggle (P1 regression)', ()
     t,
     sessionId: 'session-1',
     excludeOpen: true,
+    optionsOpen: true,
+    exclude: { items: [{ name: 'node_modules', enabled: true }, { name: '.git', enabled: true }], enabled: ['node_modules', '.git'] },
     compression: 'store',
     onToggleCompression: () => toggles.push('toggled'),
     onToggle: () => {},
@@ -226,8 +228,13 @@ test('the tree exclude panel renders the compression toggle (P1 regression)', ()
     onAutoRefresh: () => {},
     onScrolled: () => {},
   }))
+  // v0.9.0: the exclude panel is exclusions only; the compression toggle lives in
+  // the separate options panel — both render without throwing.
+  assert.equal(findByProp(tree, 'data-workspace-download', 'exclude-panel').length, 1)
+  assert.equal(findByProp(tree, 'data-workspace-download', 'options-panel').length, 1)
+  assert.equal(findAll(tree, 'input').filter((node) => node.props['data-exclude-toggle'] !== undefined).length, 2, 'the exclude panel lists the provided exclusions')
   const boxes = findByProp(tree, 'data-compression', 'store')
-  assert.equal(boxes.length, 1, 'the tree exclude panel shows the compression toggle')
+  assert.equal(boxes.length, 1, 'the tree options panel shows the compression toggle')
   assert.equal(boxes[0].props.checked, true)
   boxes[0].props.onChange()
   assert.deepEqual(toggles, ['toggled'])
@@ -302,4 +309,47 @@ test('parseDeliverableActionUrl rejects missing or empty coordinates', () => {
   assert.equal(parseDeliverableActionUrl('api/present.open?sessionId=s&seq=&index=1'), undefined)
   assert.equal(parseDeliverableActionUrl('api/present.open?sessionId=s&seq=1&index='), undefined)
   assert.deepEqual(parseDeliverableActionUrl('api/present.open?sessionId=s&seq=0&index=0'), { sessionId: 's', seq: 0, index: 0 })
+})
+
+// --- v0.9.0: client settings from the boot marker ------------------------------
+
+test('precheck thresholds come from the boot marker (v0.9.0)', () => {
+  const { clientSettingsFrom } = seam()
+  // Defaults without a marker.
+  assert.deepEqual(clientSettingsFrom(undefined), { precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024, compression: 'deflate' })
+  // The host marker carries the settings; invalid fields fall back to the defaults.
+  globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree: 'safe', precheckEntries: 100, precheckBytes: 2048, compression: 'store' }
+  restores.push(() => { delete globalThis.__DSH_WORKSPACE_DOWNLOAD__ })
+  assert.deepEqual(clientSettingsFrom(undefined), { precheckEntries: 100, precheckBytes: 2048, compression: 'store' })
+  globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree: 'safe', precheckEntries: 0, precheckBytes: -5, compression: 'gzip' }
+  assert.deepEqual(clientSettingsFrom(undefined), { precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024, compression: 'deflate' })
+  // needsPrecheckConfirmation uses the live settings (via apply) — the bundle module
+  // state is per loadBundle call, so apply and the assertion come from the SAME module.
+  const loaded = loadBundle()
+  const browser = createBrowserContext({})
+  globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree: 'safe', precheckEntries: 10, precheckBytes: 100 }
+  loaded.plugin.apply(browser.ctx, {})
+  const check = loaded.plugin.__test.needsPrecheckConfirmation
+  assert.equal(check({ entries: 11, totalBytes: 1 }), true, '11 entries is over the configured 10')
+  assert.equal(check({ entries: 10, totalBytes: 100 }), false, 'at the threshold does not confirm')
+  assert.equal(check({ entries: 5, totalBytes: 101 }), true, 'over the configured byte threshold')
+})
+
+test('the configured compression default applies when no preference is stored', () => {
+  // No stored preference: the boot marker's default wins.
+  installStorage()
+  const { plugin } = loadBundle()
+  const browser = createBrowserContext({})
+  globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree: 'safe', compression: 'store' }
+  restores.push(() => { delete globalThis.__DSH_WORKSPACE_DOWNLOAD__ })
+  plugin.apply(browser.ctx, {})
+  assert.equal(plugin.__test.compressionSnapshot(), 'store', 'marker default store')
+  // A stored preference overrides the configured default (install before loading: the
+  // module reads localStorage when it is evaluated).
+  installStorage({ 'dsh-workspace-download.compression': 'deflate' })
+  globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree: 'safe', compression: 'store' }
+  const { plugin: plugin2 } = loadBundle()
+  const browser2 = createBrowserContext({})
+  plugin2.apply(browser2.ctx, {})
+  assert.equal(plugin2.__test.compressionSnapshot(), 'deflate', 'stored preference wins over the marker default')
 })

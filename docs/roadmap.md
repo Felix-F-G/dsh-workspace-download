@@ -1,7 +1,7 @@
 # 路线（Roadmap）
 
-> 当前版本 **v0.3.0**：takeover 已灰度验收通过（锋哥真实 GUI），默认仍为 `safe`；
-> 开关通过 boot marker 真正到达客户端；树状态缺陷与 error boundary 已修。
+> 当前版本 **v0.9.0**：核心能力 + 体验一致性收尾完成（v0.2.0 → v0.9.0，均已在真实 GUI 验收）。
+> takeover 默认仍为 `safe`（灰度开启在真实 profile）；开关通过 boot marker 真正到达客户端。
 > 状态标记：✅ 已完成 · ⏳ 进行中/待灰度观察 · ⬜ 未开始。
 > 每项都标了为什么值得做、代价、风险等级。
 
@@ -74,8 +74,16 @@
    - 形态：头部时钟图标 + 官方 `Menu` 浮层（portal、dense、align end）；行=图标+名称+`relativeTime` 相对时间+失败标记；整行点击=重试；footer「清空记录」=全部清除（当前会话）并关闭；空状态；会话隔离。
    - 详见 `SPEC.md` §4.5、`docs/ui-spec.md` §5。
 
+## v0.9.0 已确认范围（2026-12-17，锋哥同意 A 1/2/3/4 全做）
+
+1. ✅ **预检阈值可配置**：`config.precheckEntries`（默认 5000）/ `config.precheckBytes`（默认 1 GiB）；经 boot marker 下发（同 `filesTree` 机制）、非法回退默认；`needsPrecheckConfirmation` 用生效阈值。
+2. ✅ **选项面板独立 + 默认压缩可配**：把「不压缩（store）」移出「排除规则」面板，下载页与接管树各有「下载选项」面板（滑杆图标）；`config.compression`（`deflate`/`store`，默认 `deflate`）设默认，用户本地偏好仍优先。
+3. ✅ **树内排序/修改时间 + 树头部最近下载**：接管树与下载页共用排序控件（名称/大小/修改时间、升降序、目录优先）；树行显示大小 + 修改时间；树头部渲染同一 `RecentDownloads` 菜单（当前会话、整行重试、footer 清空、重试确认弹窗与错误条在树根渲染）。
+4. ✅ **文档双语同步**：`README.zh.md` 补齐 0.6–0.9 功能；`README.md` 已知限制更新；`docs/acceptance.md` 补 0.6–0.9 验收项；`docs/roadmap.md` 头部版本号更新；`docs/ui-spec.md` §5/§6 更新；`docs/configuration.md` 新字段。
+
 ## 版本进度
 
+- v0.9.0：预检阈值/默认压缩可配置（boot marker 下发）、选项面板独立、树内排序/修改时间/最近下载入口、文档双语同步。
 - v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`；v0.6.0：`maxFileBytes`/`maxTotalBytes` 配置、store 压缩、交付物下载、最近下载、列表性能优化；v0.7.0：最近下载菜单重做（官方 Menu + 相对时间 + 整行重试 + 清空 footer + 会话隔离）、缓存 TTL/容量/刷新失败降级、`pending`、交付物按钮空路径修复；v0.8.0：收尾（changed 成功路径 e2e via QA 替身、告警可见、相对时间 ticker、stale 重试按钮、独立复评 + 2 P1/3 P2 修复、ZIP32 夹取）。
 - 验收记录：v0.3.0 takeover 灰度、v0.4.0、v0.5.0、v0.6.0、v0.7.0、v0.8.0 均由锋哥在真实 GUI 验收通过（2026-12-17）。
 - 下一步候选（未承诺）：`MAX_TOTAL_BYTES`/`MAX_FILE_BYTES` 可配置、未压缩模式、交付物联动、最近下载。

@@ -28,6 +28,7 @@ import {
   ROUTE,
   fileSha256,
   fixtures,
+  markerRaw,
   parseDisposition,
   request,
   run,
@@ -610,7 +611,7 @@ test('[37] maxEntries and filesTree: takeover coexist in one config row', async 
   // Both settings must take effect from the same reload: the page boot marker flips to
   // takeover and the listing is capped at 5.
   const marker = await waitForFilesTreeMarker('takeover', { timeoutMs: 15000 })
-  assert.equal(marker.raw, '{"filesTree":"takeover"}', `combined config must inject filesTree=takeover; got ${marker.raw}`)
+  assert.equal(marker.raw, markerRaw('takeover'), `combined config must inject filesTree=takeover; got ${marker.raw}`)
   const capped = await waitForListing((listing) => listing.truncated === true && listing.entries.length === 5, { label: 'combined config list' })
   assert.equal(capped.listing.entries.length, 5, 'maxEntries=5 must still cap the listing next to filesTree=takeover')
   assert.equal(instancePid(), pidBefore, 'combined config applies through HMR without a restart')
@@ -618,9 +619,9 @@ test('[37] maxEntries and filesTree: takeover coexist in one config row', async 
 
   restorePatch()
   const safe = await waitForFilesTreeMarker('safe', { timeoutMs: 15000 })
-  assert.equal(safe.raw, '{"filesTree":"safe"}', 'restoring [] must bring the boot marker back to safe')
+  assert.equal(safe.raw, markerRaw('safe'), 'restoring [] must bring the boot marker back to safe')
   await waitForDefaultCap('restore after combined config')
-  console.log('[evidence] filesTree=takeover + maxEntries=5 coexist: boot marker {"filesTree":"takeover"} and list capped at 5 from one config row; [] restores both')
+  console.log('[evidence] filesTree=takeover + maxEntries=5 coexist: boot marker carries filesTree=takeover and list capped at 5 from one config row; [] restores both')
 })
 
 // --- [38] invalid maxEntries values fall back to the default cap --------------------

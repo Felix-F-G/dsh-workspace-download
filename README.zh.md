@@ -15,15 +15,22 @@
 
 「下载」页从右侧栏的引导页（tab 条上的 `+`）进入。
 
-### v0.4.0 的便利功能
+### 功能一览
 
-- **多选批量下载**：在树或下载页勾选若干文件/文件夹，一次打成一个 ZIP；顶层同名冲突会给出可读提示；重复拼写/重叠按宿主去重规则处理。
-- **过滤**：下载页过滤框按名称筛选当前目录（不区分大小写、纯客户端、不发请求）。
+- **多选批量下载**：在树或下载页勾选若干文件/文件夹，一次打成一个 ZIP；顶层同名冲突会给出可读提示；重复拼写/重叠按宿主去重规则处理（v0.4.0）。
+- **过滤**：下载页/树过滤框按名称筛选当前目录（不区分大小写、纯客户端、不发请求）。
 - **排除规则**：打包时默认排除 `node_modules`、`.git`、`__pycache__`，可逐个开关或自定义段名（存 `localStorage`）。
-- **大目录确认**：预计超过 5000 个条目或 1 GiB 时，先弹确认再下载（依据 HEAD 预检统计头）。
-- **断点续传**：单文件下载返回 `accept-ranges: bytes` 并支持 `Range` 请求，下载中断后可续传（浏览器自动处理）。
-- **大小、修改时间与排序**：下载页每行显示大小与修改时间，可按 名称 / 大小 / 修改时间 升序或降序排序（目录始终在前）。
-- **`maxEntries` 配置**：`config.maxEntries`（整数 1..65535，默认 20000）约束 ZIP 预扫描与目录明细。
+- **大目录确认**：预计超过 5000 个条目或 1 GiB 时，先弹确认再下载（依据 HEAD 预检统计头）；阈值可用 `precheckEntries` / `precheckBytes` 配置（v0.9.0）。
+- **断点续传**：单文件下载返回 `accept-ranges: bytes` 并支持 `Range` 请求，下载中断后可续传（浏览器自动处理）（v0.5.0）。
+- **大小、修改时间与排序**：下载页与接管树每行显示大小与修改时间，可按 名称 / 大小 / 修改时间 升序或降序排序（目录始终在前）（v0.5.0；树内排序 v0.9.0）。
+- **`maxEntries` 配置**（v0.5.0）：`config.maxEntries`（整数 1..65535，默认 20000）约束 ZIP 预扫描与目录明细。
+- **`maxFileBytes` / `maxTotalBytes` 配置**（v0.6.0）：`config.maxFileBytes`（默认 512 MiB）/ `config.maxTotalBytes`（默认 2 GiB）覆盖单文件与目录总大小上限；ZIP 路径的生效上限夹取到 classic ZIP32 的 4 GiB（`0xffffffff`），超限预扫描直接 413。
+- **不压缩（store）模式**（v0.6.0）：`compression=store` 让 ZIP 条目以 method 0 写出；下载页「下载选项」面板（v0.9.0）有开关，`config.compression` 可设默认值。
+- **交付物下载**（v0.6.0）：交付物卡片（presented files）与变更文件审查行有「下载」动作（`kind=deliverable`）。
+- **最近下载**（v0.7.0）：下载页与接管树头部的时钟图标打开原生 `Menu` 菜单，显示当前会话最近 10 次下载（图标 + 名称 + 相对时间 + 失败标记）；整行点击重试，footer「清空记录」清空当前会话；成功与失败都保留。
+- **列表缓存与刷新失败降级**（v0.7.0）：`kind=list` 明细缓存 30 秒/100 条；刷新失败保留旧列表并显示「刷新失败，显示的是上次结果」+ 重试按钮（v0.8.0）。
+- **`deliverable` 动作 `pending`**（v0.7.0）：owner 的 `pending` 时按钮忙碌/禁用。
+- **配置**：`filesTree`、`maxEntries`、`maxFileBytes`、`maxTotalBytes`、`precheckEntries`、`precheckBytes`、`compression`；改 patch 后 HMR 生效（无需重启）；非法值回退默认并告警（宿主日志可见）。
 
 ### 两种模式
 
@@ -89,12 +96,12 @@ node --test 'test/**/*.test.mjs'     # 单测与客户端契约测试
 
 隔离实例不会碰真实 `~/.dsh`。本容器里 `pnpm` 必须带 `--store-dir`（默认 store 在工作区外）。
 
-## 已知限制（v0.5.0）
+## 已知限制（v0.9.0）
 
-- 树内行级下载需要开启 `filesTree: takeover`（默认 `safe` 不动官方树，用「下载」页或树头部的整工作区下载）。
+- 树内行级下载、树内排序/修改时间与最近下载入口需要开启 `filesTree: takeover`（默认 `safe` 不动官方树，用「下载」页或树头部的整工作区下载）。
 - 断点续传只对单文件生效；目录 ZIP 始终整体流式返回、忽略 `Range`。
-- `MAX_FILE_BYTES`（512 MiB）与 `MAX_TOTAL_BYTES`（2 GiB）仍是常量，只有 `maxEntries` 可配置。
-- 没有「只打包不下载」；尚未发 npm / 市场（私有 Gitee 仓库），GitHub 镜像待定。
+- ZIP 是 classic ZIP（无 ZIP64）：ZIP 路径的生效大小上限夹取到 4 GiB（`4294967295`）；`maxEntries` / `maxFileBytes` / `maxTotalBytes` 可配置（**单文件**不受 4 GiB 夹取）。
+- 没有「只打包不下载」；尚未发 npm / 市场（私有 Gitee 仓库），GitHub 镜像待定；无 CI。
 
 ## 许可
 

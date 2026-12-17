@@ -226,12 +226,26 @@ else
 fi
 restore_profile_patch
 
+# --- phase 6d/7: v0.9.0 suite (precheck thresholds + default compression config) --
+# Host/browser-marker only, same safe instance. The settings cases edit the isolated
+# profile patch through live HMR (no restart) and restore `[]` before returning.
+step "phase 6d/7: v0.9.0 suite (precheck thresholds + default compression config)"
+node --test --test-reporter=spec "$ROOT/test/e2e/v09.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
+V09_STATUS=${PIPESTATUS[0]}
+if [ "$V09_STATUS" -eq 0 ]; then
+  pass_phase "v0.9.0 suite" "precheck thresholds + compression config green"
+else
+  fail_phase "v0.9.0 suite" "exit $V09_STATUS"
+  STATUS=1
+fi
+restore_profile_patch
+
 # Preserve the download-phase server log: the persistence phase restarts the
 # instance, and a crash during the download suite must stay inspectable.
 cp "$QA_DIR/dsh.log" "$QA_DIR/dsh-download-phase.log" 2>/dev/null || true
 
-# --- phase 6d/7: restart + persistence suite ---------------------------------
-step "phase 6d/7: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
+# --- phase 6e/7: restart + persistence suite ---------------------------------
+step "phase 6e/7: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
 node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 PERSISTENCE_STATUS=${PIPESTATUS[0]}
 if [ "$PERSISTENCE_STATUS" -eq 0 ]; then
@@ -241,12 +255,12 @@ else
   STATUS=1
 fi
 
-# --- phase 6e/7: filesTree boot marker (safe -> takeover -> safe) -------------
+# --- phase 6f/7: filesTree boot marker (safe -> takeover -> safe) -------------
 # `filesTree` used to be a no-op because the client boot graph carries no config. The
 # host now injects `__DSH_WORKSPACE_DOWNLOAD__ = { filesTree }` into the page HTML.
 # This suite owns the isolated profile patch: it flips to takeover through a LIVE edit
 # (no restart), asserts both markers, and restores `[]` before returning.
-step "phase 6e/7: filesTree boot marker (safe -> takeover -> safe, live patch edit)"
+step "phase 6f/7: filesTree boot marker (safe -> takeover -> safe, live patch edit)"
 node --test --test-reporter=spec "$ROOT/test/e2e/files-tree-marker.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 MARKER_STATUS=${PIPESTATUS[0]}
 if [ "$MARKER_STATUS" -eq 0 ]; then
@@ -257,12 +271,12 @@ else
 fi
 restore_profile_patch
 
-# --- phase 6f/7: existing suites under takeover --------------------------------
+# --- phase 6g/7: existing suites under takeover --------------------------------
 # The switch is client-only, so every host/HTTP case must stay green under takeover.
 # Not folded into the primary e2e totals; reported on its own line.
 TAKEOVER_RERUN_STATUS='skipped'
 if [ "${QA_E2E_TAKEOVER_RERUN:-1}" = "1" ]; then
-  step "phase 6f/7: takeover re-run of the existing suites (filesTree=takeover)"
+  step "phase 6g/7: takeover re-run of the existing suites (filesTree=takeover)"
   printf -- '- id: workspace-download\n  config:\n    filesTree: takeover\n' > "$QA_DIR/home/profiles/web/cordis.patch.yml"
   if node --input-type=module -e "import { waitForFilesTreeMarker } from '$ROOT/test/e2e/lib/harness.mjs'; await waitForFilesTreeMarker('takeover', { timeoutMs: 15000 })" 9>&- 2>&1 | tee -a "$LOG"; then
     node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
@@ -309,16 +323,16 @@ fi
 # tests into the e2e totals would make the headline number meaningless.
 # Primary totals: the safe-config download suite + the restart/persistence suite.
 # The filesTree marker suite and the takeover re-run are reported on their own lines.
-E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} /^== phase 6e\/7:/{flag=0} flag' "$LOG")
+E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} /^== phase 6f\/7:/{flag=0} flag' "$LOG")
 PASS_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 FAIL_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
 SKIP_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ skipped [0-9]+' | awk '{s+=$3} END {print s+0}')
 # Deduplicate: a failed case is listed twice (inline ✖ and again under "failing tests:").
 CASES=$(printf '%s' "$E2E_SECTION" | grep -Eo '^(✔|✖) \[[0-9]+[a-z]?\]' | sort -u | wc -l | tr -d ' ')
-MARKER_SECTION=$(awk '/^== phase 6e\/7:/{flag=1} /^== phase 6f\/7:/{flag=0} /^== phase 7\/7:/{flag=0} flag' "$LOG")
+MARKER_SECTION=$(awk '/^== phase 6f\/7:/{flag=1} /^== phase 6g\/7:/{flag=0} /^== phase 7\/7:/{flag=0} flag' "$LOG")
 MARKER_PASS=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 MARKER_FAIL=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
-TAKEOVER_SECTION=$(awk '/^== phase 6f\/7:/{flag=1} /^== phase 7\/7:/{flag=0} flag' "$LOG")
+TAKEOVER_SECTION=$(awk '/^== phase 6g\/7:/{flag=1} /^== phase 7\/7:/{flag=0} flag' "$LOG")
 TAKEOVER_PASS=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 TAKEOVER_FAIL=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
 TAKEOVER_CASES=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo '^(✔|✖) \[[0-9]+[a-z]?\]' | sort -u | wc -l | tr -d ' ')
@@ -342,7 +356,7 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
   printf -- '- single-owner lock: `%s` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$E2E_LOCK"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
-  printf -- '- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0/v0.8.0 + persistence suites; v0.7.0 is client-only, covered by client contract tests): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf -- '- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0/v0.8.0 + v0.9.0 + persistence suites; v0.7.0 is client-only, covered by client contract tests): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf -- '- filesTree marker suite ([12][13][14]): pass=%s fail=%s\n' "$MARKER_PASS" "$MARKER_FAIL"
   if [ "$TAKEOVER_RERUN_STATUS" = "skipped" ]; then
     printf -- '- takeover re-run of the download suite: skipped (QA_E2E_TAKEOVER_RERUN=0)\n\n'

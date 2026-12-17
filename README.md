@@ -23,11 +23,12 @@ The **下载** page opens from the sidebar guide (the `+` control on the right s
 - **Large-archive confirmation**: when a folder would produce more than 5000 entries or more than 1 GiB, the download asks for confirmation first (based on the HEAD pre-scan statistics headers).
 - **Resumable downloads**: single-file downloads advertise `accept-ranges: bytes` and honour `Range` requests, so an interrupted download can resume (the browser does this itself).
 - **Size, modified time and sorting**: the download page shows each file's size and modification time and can sort by name / size / modified (ascending or descending, folders first).
-- **`maxEntries` config**: `config.maxEntries` (integer 1..65535, default 20000) caps ZIP pre-scans and directory listings; `config.maxFileBytes` / `config.maxTotalBytes` (v0.6.0) override the 512 MiB / 2 GiB defaults.
+- **`maxEntries` config**: `config.maxEntries` (integer 1..65535, default 20000) caps ZIP pre-scans and directory listings; `config.maxFileBytes` / `config.maxTotalBytes` (v0.6.0) override the 512 MiB / 2 GiB defaults (the ZIP path clamps the effective cap to the classic ZIP32 limit of 4 GiB / `0xffffffff`; single-file downloads keep the configured cap).
 - **Deliverables download**: download actions on presented-file cards and changed-file review rows.
-- **Recent downloads** (v0.7.0): the download page's clock opens a native menu of the current session's last 10 downloads — click a row to download again, "clear" in the footer; relative times; failures marked with their reason.
-- **Store (no compression) mode** on the download page.
-- **Faster listings**: one metadata stat per entry with bounded concurrency, plus a 30 s client listing cache (stale-while-revalidate) so reopening a directory shows results immediately; a failed refresh keeps the last listing with a note.
+- **Recent downloads** (v0.7.0): the clock in the download page and in the taken-over tree header opens a native menu of the current session's last 10 downloads — click a row to download again, "clear" in the footer; relative times; failures marked with their reason.
+- **Download options** (v0.9.0): a separate options panel (sliders button) carries the store (no compression) toggle; `config.compression` sets the default (`deflate` / `store`); `config.precheckEntries` / `config.precheckBytes` set the large-archive confirmation thresholds (defaults 5000 / 1 GiB).
+- **Tree parity** (v0.9.0): the taken-over tree sorts like the download page (name / size / modified), shows modification times per row and carries the recent-downloads menu.
+- **Faster listings**: one metadata stat per entry with bounded concurrency, plus a 30 s client listing cache (stale-while-revalidate) so reopening a directory shows results immediately; a failed refresh keeps the last listing with a note and a retry button.
 
 ### Two modes
 
@@ -95,12 +96,12 @@ node --test 'test/**/*.test.mjs'     # unit and client-contract tests
 
 The isolated instance never touches the real `~/.dsh` profile. On this container `pnpm` needs `--store-dir` because its default store lives outside the writable workspace.
 
-## Limitations (v0.5.0)
+## Limitations (v0.9.0)
 
-- Per-row download in the file tree requires `filesTree: takeover` (default `safe` leaves the shipped tree untouched; use the **下载** page or the tree header's whole-workspace download instead).
+- Per-row download, tree sorting/modified times and the tree's recent-downloads menu require `filesTree: takeover` (default `safe` leaves the shipped tree untouched; use the **下载** page or the tree header's whole-workspace download instead).
 - Resume is honoured for single files; directory ZIPs are always streamed whole and ignore `Range`.
-- `MAX_FILE_BYTES` (512 MiB) and `MAX_TOTAL_BYTES` (2 GiB) are constants; only `maxEntries` is configurable.
-- No "pack only, no download" mode, no npm/market publication yet (private Gitee repository), GitHub mirror pending.
+- The ZIP writer is classic ZIP (no ZIP64): the ZIP path clamps the effective size caps to 4 GiB (`0xffffffff`); `maxEntries` / `maxFileBytes` / `maxTotalBytes` are configurable (single-file downloads are not clamped).
+- No "pack only, no download" mode, no npm/market publication yet (private Gitee repository), GitHub mirror pending, no CI.
 
 ## License
 

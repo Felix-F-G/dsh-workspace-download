@@ -204,6 +204,19 @@ const MARKER_POLL_MS = 150
  * @returns `{ filesTree, raw }` for the last assignment on the page, or `undefined`
  *   when the page carries no marker at all.
  */
+/** The client settings the host boot marker carries by default (v0.9.0). */
+export const DEFAULT_MARKER_SETTINGS = { precheckEntries: 5000, precheckBytes: 1024 * 1024 * 1024, compression: 'deflate' }
+
+/**
+ * The exact JSON the host injects for a filesTree mode plus optional settings.
+ * @param filesTree - `safe` or `takeover`.
+ * @param overrides - settings that differ from the defaults.
+ * @returns the exact marker JSON string.
+ */
+export function markerRaw(filesTree, overrides = {}) {
+  return JSON.stringify({ filesTree, ...DEFAULT_MARKER_SETTINGS, ...overrides })
+}
+
 export function parseFilesTreeMarker(html) {
   const pattern = /globalThis\["__DSH_WORKSPACE_DOWNLOAD__"\]\s*=\s*(\{[^<]*?\})/gu
   let match
