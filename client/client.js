@@ -112,6 +112,7 @@ window.__ModuleLoader__.load({
       'select.clear': '清空选择',
       'select.count': '已选 {count} 项',
       'select.downloadSelected': '下载选中（{count}）项',
+      'error.duplicateNames': '选中的项目里有同名条目（{name}），无法放进同一个 ZIP；请取消其中一个后重试。',
       'error.invalidParams': '请求参数不合法。',
       'error.sessionNotFound': '会话不存在或已结束。',
       'error.notFound': '目标不存在，可能已被移动或删除。',
@@ -173,6 +174,7 @@ window.__ModuleLoader__.load({
       'select.clear': 'Clear selection',
       'select.count': '{count} selected',
       'select.downloadSelected': 'Download selected ({count})',
+      'error.duplicateNames': 'The selection has more than one item named "{name}"; they cannot share one ZIP. Deselect one and try again.',
       'error.invalidParams': 'The request parameters are invalid.',
       'error.sessionNotFound': 'The session does not exist or has ended.',
       'error.notFound': 'The target does not exist; it may have been moved or deleted.',
@@ -190,9 +192,13 @@ window.__ModuleLoader__.load({
       'error.unknown': 'Unknown error.',
     }
 
+    /** Client-side failure code for two selected targets sharing one archive name. */
+    const DUPLICATE_SELECTION_CODE = 'duplicate-selection-name'
+
     /** Failure codes from the Host route (SPEC 2.6) mapped to copy keys. */
     const FAILURE_KEYS = {
       'invalid-params': 'error.invalidParams',
+      [DUPLICATE_SELECTION_CODE]: 'error.duplicateNames',
       'session-not-found': 'error.sessionNotFound',
       'not-found': 'error.notFound',
       'outside-workspace': 'error.outsideWorkspace',
@@ -595,6 +601,34 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Find a top-level archive name that two selected targets would share.
+     *
+     * The Host puts every selected item at the archive root under its canonical
+     * basename, so two same-named items from different folders cannot share one ZIP
+     * and the whole order is refused with 400 invalid-params. This best-effort check
+     * turns that doomed request into a readable message before the HEAD preflight; the
+     * Host remains authoritative (it also resolves target spellings and sanitizes names).
+     * @param paths - selected target paths.
+     * @returns the duplicated top-level name, or undefined when all are distinct.
+     */
+    function duplicateSelectionName(paths) {
+      const list = normalizeDownloadPaths({ paths })
+      if (list.length < 2) return undefined
+      const targets = new Set()
+      const names = new Set()
+      for (const path of list) {
+        const key = String(path).replace(/^\.\//, '').replace(/[/\\]+$/, '')
+        if (targets.has(key)) continue
+        targets.add(key)
+        const name = basename(key)
+        if (name === '') continue
+        if (names.has(name)) return name
+        names.add(name)
+      }
+      return undefined
+    }
+
+    /**
      * Toggle one path in a selection.
      * @param current - current selection.
      * @param path - path to add or remove.
@@ -795,7 +829,9 @@ window.__ModuleLoader__.load({
       const byCode = code !== undefined && FAILURE_KEYS[code] !== undefined
         ? FAILURE_KEYS[code]
         : undefined
-      if (byCode !== undefined) return t(byCode)
+      if (byCode !== undefined) {
+        return failure.code === DUPLICATE_SELECTION_CODE ? t(byCode, { name: failure.message }) : t(byCode)
+      }
       const byStatus = typeof failure.status === 'number' && STATUS_KEYS[failure.status] !== undefined
         ? STATUS_KEYS[failure.status]
         : undefined
@@ -823,6 +859,10 @@ window.__ModuleLoader__.load({
         paths,
         kind: source.kind,
       })
+      const duplicateName = duplicateSelectionName(paths)
+      if (duplicateName !== undefined) {
+        return { ok: false, status: 0, code: DUPLICATE_SELECTION_CODE, message: duplicateName }
+      }
       const href = absoluteUrl(relative)
       const doFetch = typeof source.fetchImpl === 'function'
         ? source.fetchImpl
@@ -2920,6 +2960,7 @@ window.__ModuleLoader__.load({
       toggleCheckedPath,
       toggleCheckedAll,
       allChecked,
+      duplicateSelectionName,
       tabVisible,
       filesTreeMode,
       BOOT_MARKER,

@@ -475,3 +475,57 @@ test('a 409 tells the reader that symbolic links cannot be downloaded (P2-5)', (
     assert.match(en[key], /[Ss]ymbolic links/, `${key} names it in English`)
   }
 })
+
+
+test('a batch with two same-named targets is refused before any network request', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => headResponse(200))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { plugin } = loadBundle()
+  const { requestDownload, failureText, duplicateSelectionName, zh } = plugin.__test
+  assert.equal(duplicateSelectionName(['/workspace/a/x.txt', '/workspace/b/x.txt']), 'x.txt')
+  assert.equal(duplicateSelectionName(['/workspace/a/x.txt', '/workspace/b/y.txt']), undefined)
+  // The same target spelled with a trailing slash is one target, not a duplicate.
+  assert.equal(duplicateSelectionName(['/workspace/docs', '/workspace/docs/']), undefined)
+  assert.equal(duplicateSelectionName(['/workspace/a/x.txt']), undefined)
+
+  const failure = await requestDownload({
+    sessionId: 'session-1',
+    paths: ['/workspace/a/x.txt', '/workspace/b/x.txt'],
+    kind: 'zip',
+    fetchImpl,
+  })
+  assert.equal(failure.ok, false)
+  assert.equal(failure.code, 'duplicate-selection-name')
+  assert.equal(failure.message, 'x.txt')
+  assert.equal(fetchImpl.calls.length, 0, 'no doomed HEAD request is sent')
+  const t = createTranslator(zh)
+  const message = failureText(t, failure)
+  assert.match(message, /同名条目/u)
+  assert.match(message, /x\.txt/u)
+
+  // The tree header batch path shows the same refusal without touching the network.
+  const tree = render(plugin.__test.FilesTreeView({
+    snapshot: {
+      root: '/workspace/demo',
+      levels: { '/workspace/demo': { kind: 'ready', entries: [], truncated: false } },
+      expanded: ['/workspace/demo'],
+      selected: undefined,
+      checked: ['/workspace/a/x.txt', '/workspace/b/x.txt'],
+      autoRefresh: true,
+      scrollTop: 0,
+    },
+    t,
+    sessionId: 'session-1',
+  }))
+  const batchButton = findAll(tree, 'Button')[0]
+  await batchButton.props.onClick()
+  assert.equal(fetchImpl.calls.length, 0)
+  assert.equal(fakeDocument.clicked().length, 0)
+})

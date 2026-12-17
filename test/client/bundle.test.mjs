@@ -216,6 +216,7 @@ test('the dictionaries are registered in both languages with identical keys', ()
     'select.count',
     'select.downloadSelected',
     'error.invalidParams',
+    'error.duplicateNames',
     'error.sessionNotFound',
     'error.notFound',
     'error.outsideWorkspace',
