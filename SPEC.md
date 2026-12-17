@@ -10,7 +10,7 @@
 2. 下载文件夹（流式 ZIP，任意文件夹，不只是工作区根）。
 3. 三个入口：文件树头部、预览工具栏、独立「下载」页。
 
-非目标（v1.0 明确不做）：文件树行级下载、断点续传、批量多选、`.git` 排除规则、写操作。
+非目标（v1.0 明确不做，后续版本逐步放开）：断点续传、写操作。v0.4.0 起支持批量多选（§2.8）、目录排除（§2.9）、大目录预检（§2.10）。
 
 ## 2. 宿主路由契约
 
@@ -26,7 +26,7 @@ GET|HEAD /api/workspace.download?sessionId=<id>&path=<path>&kind=auto|file|zip
 | 参数 | 必填 | 说明 |
 |---|---|---|
 | `sessionId` | 是 | 非空字符串；会话作用域与授权锚点 |
-| `path` | 是 | 非空、无 NUL；绝对路径或相对工作区根的路径 |
+| `path` | 是 | 非空、无 NUL；绝对路径或相对工作区根的路径。**可出现多次**（批量选择，见 §2.8）；单 `path` 行为不变 |
 | `kind` | 否 | `auto`（默认，按目标类型决定）\| `file` \| `zip` |
 
 参数非法一律 `400`，错误体见 2.6。
@@ -112,6 +112,37 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 与 GET 走同一校验与头计算（参数、会话、围栏、上限全部生效，`400/403/404/409/413` 都能在 HEAD 上返回），**不产生响应体**，且**真的零文件读取**（目录只扫元数据）。ZIP 的 `content-length` 未知时省略该头。
 
 因此 HEAD 的错误响应**没有 JSON 错误体**，客户端只能按状态码映射文案（见 4.2）。
+
+### 2.8 多选（重复 `path`，v0.4.0）
+
+`path` 可出现多次：`?sessionId=…&path=a&path=b&kind=zip`。单 `path` 行为与 §2.3/§2.4 完全不变；`path` ≥ 2 时无论 `kind=auto` 还是 `kind=zip` 都产出**一个 ZIP**，`kind=file` + 多 `path` → `400 invalid-params`；任一 `path` 为空 → `400`。
+
+- 布局：每个选中项挂在归档根，顶层名取规范目标 basename（经 §3 的段清洗）；目录成为 `<name>/` 子树（空目录保留、内含符号链接跳过并计数），普通文件成为 `<name>` 条目。顶层顺序：目录优先、按名排序，再文件按名；目录内同 §3。
+- 围栏：每个选中目录都必须 `ctx.fs.contains` 工作区，任一越界 → 整单 `403 outside-workspace`；选中文件沿用 §2.3 预览权限。
+- 目标判定：选中项必须是普通文件或目录；符号链接 → `409 not-regular-file`（`kind: symlink`），其他 → 同码（`kind: other`），不存在 → `404 not-found`。任一失败即整单失败，**不返回部分 ZIP**；全部判定在响应头产生前完成。
+- 去重：按解析后的规范目标去重，保留首次出现；重叠选择（目录与其子项）各自保留，不折叠。
+- 同名碰撞：两个不同目标映射到同一顶层归档名 → `400 invalid-params`。
+- 上限：`MAX_ENTRIES`、`MAX_TOTAL_BYTES` 对整单所有 `path` 汇总；`MAX_FILE_BYTES` 对每个选中的顶层普通文件单独生效（`size` 未知按 §2.6 fail-closed），目录内文件只受 `MAX_TOTAL_BYTES` 约束（同单目录下载）。超限 → `413 too-large`（附 `limit`），在响应前。
+- 响应头：`content-type: application/zip`、`content-disposition` 文件名为 `selection.zip`、`x-content-type-options: nosniff`、`cache-control: no-store`、无 `content-length`；`x-workspace-download-skipped-symlinks` 为所有选中项跳过数之和。
+- HEAD 与 GET 同判定，无响应体、零文件读取。
+
+### 2.9 排除规则（`exclude`，v0.4.0）
+
+`exclude` 可重复：`&exclude=node_modules&exclude=.git`。每个值是一个**段名**；扫描目录时，任何名字等于某个 `exclude` 值的条目（文件或目录）连同其子树被跳过，不进入归档、不计入上限。未传 `exclude` 时行为不变（全部包含）。默认排除列表由客户端决定并显式传入（`node_modules`、`.git`、`__pycache__`），宿主不设默认值。
+
+- 适用单目录、多选；HEAD 与 GET 都按同一规则计算（影响条目数/总大小/跳过计数）。
+- 响应头新增 `x-workspace-download-excluded: <被排除的顶层条目数>`（仅统计被排除的条目个数，不含子树内部；无排除时为 0 或省略）。
+- `exclude` 值必须是单个段名（不含 `/`、`\`、NUL）；非法值 → `400 invalid-params`。
+
+### 2.10 大目录预检（HEAD 统计头，v0.4.0）
+
+`HEAD` 在 `kind=zip`（单目录或多选）时，除既有头外**额外返回**（仅在完成预扫描后）：
+
+- `x-workspace-download-entries: <n>` —— 归档条目总数（文件 + 目录，与 `MAX_ENTRIES` 同口径）；
+- `x-workspace-download-total-bytes: <n>` —— 归档内文件总字节数（与 `MAX_TOTAL_BYTES` 同口径）；
+- `x-workspace-download-skipped-symlinks: <n>`（既有，已有）。
+
+客户端在 HEAD 预检后若 `entries > 5000` 或 `total-bytes > 1 GiB`（阈值客户端常量），先弹确认再触发 GET 下载；用户取消则不发起 GET。HEAD 仍为零文件读取（只扫描元数据）。
 
 ## 3. ZIP 规范
 
