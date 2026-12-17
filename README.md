@@ -25,8 +25,9 @@ The **下载** page opens from the sidebar guide (the `+` control on the right s
 - **Size, modified time and sorting**: the download page shows each file's size and modification time and can sort by name / size / modified (ascending or descending, folders first).
 - **`maxEntries` config**: `config.maxEntries` (integer 1..65535, default 20000) caps ZIP pre-scans and directory listings; `config.maxFileBytes` / `config.maxTotalBytes` (v0.6.0) override the 512 MiB / 2 GiB defaults.
 - **Deliverables download**: download actions on presented-file cards and changed-file review rows.
-- **Recent downloads** and **store (no compression) mode** on the download page.
-- **Faster listings**: one metadata stat per entry with bounded concurrency, plus a client listing cache so reopening a directory shows results immediately.
+- **Recent downloads** (v0.7.0): the download page's clock opens a native menu of the current session's last 10 downloads — click a row to download again, "clear" in the footer; relative times; failures marked with their reason.
+- **Store (no compression) mode** on the download page.
+- **Faster listings**: one metadata stat per entry with bounded concurrency, plus a 30 s client listing cache (stale-while-revalidate) so reopening a directory shows results immediately; a failed refresh keeps the last listing with a note.
 
 ### Two modes
 

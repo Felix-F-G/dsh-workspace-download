@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-17
+
+### Changed
+
+- **Recent downloads redesigned** (SPEC 4.5): the header clock now opens the official `Menu`
+  primitive in a portal instead of an inline panel. Rows show the file icon, name, DSH
+  relative time (`relativeTime` + official `time.*` wording, absolute time on hover) and a
+  failure badge; the whole row retries the download (click / Enter / Space). The footer
+  carries a single "clear" action that clears the current session's records and closes the
+  menu. Records are isolated per session (max 10 each); success and failure rows are kept.
+- **Listing cache** (SPEC 4.6): 30 s TTL and a 100-entry cap; a failed refresh keeps the
+  last listing on screen with a "refresh failed — showing the last result" note instead of
+  blanking the page; ready levels stay visible while refreshing.
+- Deliverables/change-review download actions honour the owner's `pending` state.
+
+### Fixed
+
+- The deliverables download button rendered nothing: the shared toolbar button returned null
+  when it had no paths, which is always true for a deliverable (it carries coordinates).
+  It now returns null only when there is neither a path nor a deliverable target.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
