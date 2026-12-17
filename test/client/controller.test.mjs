@@ -228,7 +228,7 @@ test('the preview entry requests the previewed file', async () => {
   assert.equal(query.get('path'), '/workspace/demo/notes.md')
 })
 
-test('the tree header downloads the selected folder, or the workspace root', async () => {
+test('the tree header downloads the workspace root, or the selected batch', async () => {
   const fakeDocument = installFakeDocument()
   restores.push(() => fakeDocument.restore())
   const fetchImpl = createFetch(() => headResponse(200))
@@ -239,7 +239,6 @@ test('the tree header downloads the selected folder, or the workspace root', asy
     else globalThis.fetch = previousFetch
   })
   const { plugin } = loadBundle()
-  const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
   const translate = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
   const base = {
     root: '/workspace/demo',
@@ -250,24 +249,145 @@ test('the tree header downloads the selected folder, or the workspace root', asy
     autoRefresh: true,
     scrollTop: 0,
   }
+  // No selection: the header button downloads the whole workspace (root).
   const rootButton = findAll(render(plugin.__test.FilesTreeView({
-    snapshot: { ...base, selected: undefined },
+    snapshot: { ...base, selected: undefined, checked: [] },
     t: translate,
     sessionId: 'session-1',
   })), 'Button')[0]
   await rootButton.props.onClick()
-  const selectedButton = findAll(render(plugin.__test.FilesTreeView({
-    snapshot: { ...base, selected: '/workspace/demo/docs' },
+  // A selection: the header button downloads the batch as one ZIP (repeated `path`).
+  const batchButton = findAll(render(plugin.__test.FilesTreeView({
+    snapshot: {
+      ...base,
+      selected: '/workspace/demo/docs',
+      checked: ['/workspace/demo/docs', '/workspace/demo/notes.md'],
+    },
     t: translate,
     sessionId: 'session-1',
   })), 'Button')[0]
-  await selectedButton.props.onClick()
+  await batchButton.props.onClick()
   assert.equal(fetchImpl.calls.length, 2)
-  const kinds = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('kind'))
-  assert.deepEqual(kinds, ['zip', 'zip'])
-  const paths = fetchImpl.calls.map((call) => new URL(call.url).searchParams.get('path'))
-  assert.deepEqual(paths, ['/workspace/demo', '/workspace/demo/docs'])
-  assert.equal(t('tree.downloadWorkspace'), 'tree.downloadWorkspace')
+  const queries = fetchImpl.calls.map((call) => new URL(call.url).searchParams)
+  assert.deepEqual(queries.map((query) => query.get('kind')), ['zip', 'zip'])
+  assert.deepEqual(queries[0].getAll('path'), ['/workspace/demo'])
+  assert.deepEqual(queries[1].getAll('path'), [
+    '/workspace/demo/docs',
+    '/workspace/demo/notes.md',
+  ])
+  assert.equal(translate('tree.downloadWorkspace'), 'tree.downloadWorkspace')
+})
+
+test('a batch URL repeats path in stable order and encodes every target', () => {
+  const { plugin } = loadBundle()
+  const { downloadUrl } = plugin.__test
+  const paths = ['/workspace/a b.txt', '/workspace/中文.md', '/workspace/x&y=1']
+  const relative = downloadUrl({ sessionId: 'session-1', paths, kind: 'zip' })
+  assert.ok(!relative.startsWith('/'), 'still document-relative')
+  assert.ok(relative.startsWith('api/workspace.download?'), relative)
+  const query = new URLSearchParams(relative.slice(relative.indexOf('?') + 1))
+  assert.equal(query.get('sessionId'), 'session-1')
+  assert.deepEqual(query.getAll('path'), paths, 'one path param per target, same order')
+  assert.equal(query.get('kind'), 'zip')
+  assert.equal(relative.split('path=').length - 1, 3, 'path appears three times')
+  assert.ok(relative.includes('a+b.txt') || relative.includes('a%20b.txt'), 'space is encoded')
+  assert.ok(relative.includes('%E4%B8%AD%E6%96%87.md'), 'non-ASCII is percent-encoded')
+  // The order is the caller's, so the same selection always builds the same URL.
+  assert.equal(downloadUrl({ sessionId: 'session-1', paths, kind: 'zip' }), relative)
+  assert.notEqual(
+    downloadUrl({ sessionId: 'session-1', paths: [...paths].reverse(), kind: 'zip' }),
+    relative,
+    'order is preserved, not silently sorted by the URL builder',
+  )
+  // A single target still produces the original single `path=` shape.
+  assert.equal(
+    downloadUrl({ sessionId: 'session-1', path: '/workspace/notes.md', kind: 'file' }),
+    'api/workspace.download?sessionId=session-1&path=%2Fworkspace%2Fnotes.md&kind=file',
+  )
+})
+
+test('a batch preflight failure (413/403) never triggers a download', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => errorResponse(413, { error: 'too-large', message: 'too big' }))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { plugin } = loadBundle()
+  const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  const tree = render(plugin.__test.FilesTreeView({
+    snapshot: {
+      root: '/workspace/demo',
+      levels: { '/workspace/demo': { kind: 'ready', entries: [], truncated: false } },
+      expanded: ['/workspace/demo'],
+      selected: undefined,
+      checked: ['/workspace/demo/docs', '/workspace/demo/notes.md'],
+      autoRefresh: true,
+      scrollTop: 0,
+    },
+    t,
+    sessionId: 'session-1',
+  }))
+  const batchButton = findAll(tree, 'Button')[0]
+  await batchButton.props.onClick()
+  assert.equal(fetchImpl.calls.length, 1)
+  const [call] = fetchImpl.calls
+  assert.equal(call.init.method, 'HEAD')
+  assert.deepEqual(new URL(call.url).searchParams.getAll('path'), [
+    '/workspace/demo/docs',
+    '/workspace/demo/notes.md',
+  ])
+  assert.equal(fakeDocument.clicked().length, 0, 'no anchor is clicked on a failed preflight')
+  assert.equal(fakeDocument.created.filter((node) => node.tagName === 'a').length, 0)
+})
+
+test('a batch 2xx preflight hands the same multi-path URL to the browser', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => headResponse(200))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { plugin } = loadBundle()
+  const t = createTranslator(plugin.__test.zh)
+  const page = render(plugin.__test.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: {
+      status: 'ready',
+      entries: [
+        { name: 'archive', type: 'directory' },
+        { name: 'notes.md', type: 'file', size: 4 },
+        { name: 'socket', type: 'other' },
+      ],
+      truncated: false,
+    },
+    checked: ['/workspace/demo/archive', '/workspace/demo/notes.md'],
+    t,
+    sessionId: 'session-1',
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  const batchButton = findAll(page, 'Button').find((node) => node.props.children === '下载选中（2）项')
+  assert.ok(batchButton !== undefined)
+  await batchButton.props.onClick()
+  assert.equal(fetchImpl.calls.length, 1)
+  const [call] = fetchImpl.calls
+  assert.equal(call.init.method, 'HEAD')
+  assert.deepEqual(new URL(call.url).searchParams.getAll('path'), [
+    '/workspace/demo/archive',
+    '/workspace/demo/notes.md',
+  ])
+  const clicked = fakeDocument.clicked()
+  assert.equal(clicked.length, 1)
+  assert.equal(clicked[0].href, call.url, 'the anchor opens the very URL the preflight checked')
+  assert.equal(clicked[0].download, 'selection.zip', 'no content-disposition: batch fallback name')
 })
 
 test('the failure copy maps known codes, statuses and unknown messages', () => {

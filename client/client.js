@@ -81,8 +81,8 @@ window.__ModuleLoader__.load({
       'tree.title': '文件',
       'tree.guideTitle': '工作区文件',
       'tree.guideDescription': '浏览工作区文件，逐行下载文件或文件夹',
-      'tree.downloadSelected': '下载选中文件夹（ZIP）',
-      'tree.downloadWorkspace': '下载工作区（ZIP）',
+      'tree.downloadSelected': '下载选中（{count}）项（ZIP）',
+      'tree.downloadWorkspace': '下载整个工作区（ZIP）',
       'tree.selectFolder': '选择文件夹 {name}',
       'tree.expand': '展开 {name}',
       'tree.collapse': '收起 {name}',
@@ -104,6 +104,14 @@ window.__ModuleLoader__.load({
       'row.downloadDir': '下载文件夹 {name}（ZIP）',
       'row.downloadFile': '下载文件 {name}',
       'row.unsupported': '这不是普通文件或目录，无法下载。',
+      'select.item': '选择 {name}',
+      'select.selectAll': '全选',
+      'select.deselectAll': '取消全选',
+      'select.selectAllAria': '全选当前目录',
+      'select.deselectAllAria': '取消全选当前目录',
+      'select.clear': '清空选择',
+      'select.count': '已选 {count} 项',
+      'select.downloadSelected': '下载选中（{count}）项',
       'error.invalidParams': '请求参数不合法。',
       'error.sessionNotFound': '会话不存在或已结束。',
       'error.notFound': '目标不存在，可能已被移动或删除。',
@@ -134,8 +142,8 @@ window.__ModuleLoader__.load({
       'tree.title': 'Files',
       'tree.guideTitle': 'Workspace files',
       'tree.guideDescription': 'Browse workspace files and download a file or folder per row',
-      'tree.downloadSelected': 'Download the selected folder (ZIP)',
-      'tree.downloadWorkspace': 'Download the workspace (ZIP)',
+      'tree.downloadSelected': 'Download selected ({count} items, ZIP)',
+      'tree.downloadWorkspace': 'Download the whole workspace (ZIP)',
       'tree.selectFolder': 'Select folder {name}',
       'tree.expand': 'Expand {name}',
       'tree.collapse': 'Collapse {name}',
@@ -157,6 +165,14 @@ window.__ModuleLoader__.load({
       'row.downloadDir': 'Download folder {name} (ZIP)',
       'row.downloadFile': 'Download file {name}',
       'row.unsupported': 'Not a regular file or folder; it cannot be downloaded.',
+      'select.item': 'Select {name}',
+      'select.selectAll': 'Select all',
+      'select.deselectAll': 'Deselect all',
+      'select.selectAllAria': 'Select all in this folder',
+      'select.deselectAllAria': 'Deselect all in this folder',
+      'select.clear': 'Clear selection',
+      'select.count': '{count} selected',
+      'select.downloadSelected': 'Download selected ({count})',
       'error.invalidParams': 'The request parameters are invalid.',
       'error.sessionNotFound': 'The session does not exist or has ended.',
       'error.notFound': 'The target does not exist; it may have been moved or deleted.',
@@ -216,7 +232,7 @@ window.__ModuleLoader__.load({
     const CSS = [
       '.dshwd-root{height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);flex-direction:column;flex:auto;line-height:1.5;display:flex}',
       '.dshwd-header{box-sizing:border-box;border-bottom:.5px solid var(--dsw-alias-border-l3);flex:none;align-items:center;gap:4px;height:38px;padding:0 6px 0 16px;display:flex}',
-      '.dshwd-path{margin-right:12px;min-width:0}',
+      '.dshwd-path{flex:1 1 auto;margin-right:12px;min-width:0}',
       '.dshwd-body{scrollbar-gutter:stable;flex:auto;min-height:0;margin-right:2px;padding:8px 0 8px 8px;overflow:auto}',
       '.dshwd-breadcrumb{margin:0 0 6px;padding:0 8px;gap:2px;align-items:center;display:flex;flex-wrap:wrap;list-style:none}',
       '.dshwd-crumb{color:var(--dsw-alias-label-secondary);font:inherit;background:0 0;border:0;border-radius:var(--dsw-radius-sm);cursor:pointer;padding:2px 6px;max-width:14em;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}',
@@ -243,6 +259,12 @@ window.__ModuleLoader__.load({
       '.dshwd-name{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}',
       '.dshwd-size{color:var(--dsw-alias-label-tertiary);flex:none;font-size:12px}',
       '.dshwd-rowAction{flex:none;align-items:center;display:inline-flex}',
+      '.dshwd-check{width:14px;height:14px;margin:0;flex:none;accent-color:var(--dsw-alias-link);cursor:pointer}',
+      '.dshwd-check:disabled{cursor:default;opacity:.5}',
+      '.dshwd-checkLabel{display:inline-flex;align-items:center;gap:4px;flex:none;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);cursor:pointer;white-space:nowrap}',
+      '.dshwd-checkLabel:hover{color:var(--dsw-alias-label-primary)}',
+      '.dshwd-checkLabel[data-disabled=true]{cursor:default;opacity:.6}',
+      '.dshwd-count{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;white-space:nowrap}',
       '.dshwd-note{color:var(--dsw-alias-label-tertiary);margin:0;padding:3px 10px;font-size:12px}',
       '.dshwd-error{color:var(--dsw-alias-label-error);margin:0;padding:3px 10px;font-size:12px}',
       '.dshwd-status{flex-direction:column;gap:8px;padding:12px 10px;display:flex;align-items:flex-start}',
@@ -544,8 +566,90 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Normalize a single target or a selection into an ordered path list.
+     *
+     * `paths` keeps the caller's order (the selection helpers return a stable,
+     * sorted list); `path` is the single-target form every existing entry uses.
+     * @param params - `paths` (array) or `path` (string).
+     * @returns non-empty target paths, in URL order.
+     */
+    function normalizeDownloadPaths(params) {
+      const source = params === undefined || params === null ? {} : params
+      if (Array.isArray(source.paths)) {
+        return source.paths.filter((value) => typeof value === 'string' && value !== '')
+      }
+      if (typeof source.path === 'string' && source.path !== '') return [source.path]
+      return []
+    }
+
+    /**
+     * Normalize a selection into a stable, deduplicated path list.
+     * @param value - selected paths, whatever shape they arrived in.
+     * @returns unique non-empty paths, sorted so the batch URL is deterministic.
+     */
+    function checkedPaths(value) {
+      if (!Array.isArray(value)) return []
+      const unique = new Set()
+      for (const item of value) if (typeof item === 'string' && item !== '') unique.add(item)
+      return [...unique].sort()
+    }
+
+    /**
+     * Toggle one path in a selection.
+     * @param current - current selection.
+     * @param path - path to add or remove.
+     * @returns the next sorted selection.
+     */
+    function toggleCheckedPath(current, path) {
+      const selected = checkedPaths(current)
+      if (typeof path !== 'string' || path === '') return selected
+      const next = new Set(selected)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return [...next].sort()
+    }
+
+    /**
+     * Whether every target path is selected.
+     * @param selected - current selection.
+     * @param paths - target paths (one directory's downloadable entries).
+     * @returns true when there is at least one target and all of them are selected.
+     */
+    function allChecked(selected, paths) {
+      const targets = checkedPaths(paths)
+      if (targets.length === 0) return false
+      const chosen = new Set(checkedPaths(selected))
+      return targets.every((path) => chosen.has(path))
+    }
+
+    /**
+     * Toggle one directory's downloadable entries in a selection: when every target is
+     * already selected they are removed, otherwise all of them are added. Entries outside
+     * the directory stay as they are.
+     * @param current - current selection.
+     * @param paths - target paths of the current directory.
+     * @returns the next sorted selection.
+     */
+    function toggleCheckedAll(current, paths) {
+      const selected = checkedPaths(current)
+      const targets = checkedPaths(paths)
+      if (targets.length === 0) return selected
+      const remove = allChecked(selected, targets)
+      const next = new Set(selected)
+      for (const path of targets) {
+        if (remove) next.delete(path)
+        else next.add(path)
+      }
+      return [...next].sort()
+    }
+
+    /**
      * Build the document-relative download URL (SPEC 4.2 step 1).
-     * @param params - session, target path and kind.
+     *
+     * A single target stays `path=<one>`; a batch repeats `path` once per target in the
+     * given order (`URLSearchParams.append`), which the Host folds into one ZIP. Every
+     * target is encoded by URLSearchParams, and the order is stable for a given selection.
+     * @param params - session, target `path` or `paths`, and kind.
      * @returns the relative URL, never leading with a slash.
      */
     function downloadUrl(params) {
@@ -553,9 +657,7 @@ window.__ModuleLoader__.load({
       if (typeof params.sessionId === 'string' && params.sessionId !== '') {
         query.set('sessionId', params.sessionId)
       }
-      if (typeof params.path === 'string' && params.path !== '') {
-        query.set('path', params.path)
-      }
+      for (const path of normalizeDownloadPaths(params)) query.append('path', path)
       if (typeof params.kind === 'string' && params.kind !== '') {
         query.set('kind', params.kind)
       }
@@ -619,19 +721,25 @@ window.__ModuleLoader__.load({
 
     /**
      * Name the browser should save the target under.
+     *
+     * The Host's `content-disposition` is authoritative for both single and batch
+     * downloads; the fallback names one target after its basename and a batch
+     * `selection.zip` (the Host's own multi-selection archive name).
      * @param response - HEAD reply carrying the computed headers.
-     * @param path - target path.
+     * @param target - one target path or a list of paths.
      * @param kind - `file` or `zip`.
      * @returns the download filename.
      */
-    function filenameFor(response, path, kind) {
+    function filenameFor(response, target, kind) {
       const header = response !== undefined && response !== null && response.headers !== undefined
         && typeof response.headers.get === 'function'
         ? response.headers.get('content-disposition')
         : undefined
       const fromHeader = filenameFromDisposition(header)
       if (fromHeader !== undefined && fromHeader !== '') return fromHeader
-      const base = basename(path)
+      const paths = Array.isArray(target) ? target : (typeof target === 'string' && target !== '' ? [target] : [])
+      if (paths.length !== 1) return kind === 'zip' ? 'selection.zip' : 'download'
+      const base = basename(paths[0])
       if (kind === 'zip') return base === '' ? 'download.zip' : `${base}.zip`
       return base === '' ? 'download' : base
     }
@@ -699,14 +807,20 @@ window.__ModuleLoader__.load({
 
     /**
      * HEAD the download route and settle whether the browser may fetch it.
-     * @param options - session, target, kind, cancellation and an optional fetch.
+     *
+     * The preflight uses the very same URL the anchor will open — the same repeated
+     * `path` parameters for a batch — so a 413/403 for the whole order surfaces
+     * before any download starts.
+     * @param options - session, target `path` or `paths`, kind, cancellation and an
+     *   optional fetch.
      * @returns a 2xx settlement with URL and filename, or a failure.
      */
     async function requestDownload(options) {
       const source = options === undefined || options === null ? {} : options
+      const paths = normalizeDownloadPaths(source)
       const relative = downloadUrl({
         sessionId: source.sessionId,
-        path: source.path,
+        paths,
         kind: source.kind,
       })
       const href = absoluteUrl(relative)
@@ -738,7 +852,7 @@ window.__ModuleLoader__.load({
         return {
           ok: true,
           url: href,
-          filename: filenameFor(response, source.path, source.kind),
+          filename: filenameFor(response, paths, source.kind),
           skipped: skippedLinksFor(response),
         }
       }
@@ -774,21 +888,26 @@ window.__ModuleLoader__.load({
 
     /**
      * One download's gesture state: idle, in flight, or failed with copy.
-     * @param options - session, target, kind and copy.
+     *
+     * One gesture may carry one target (`path`) or a selection (`paths`); a batch is
+     * always one ZIP of the repeated `path` parameters.
+     * @param options - session, target `path` or `paths`, kind and copy.
      * @returns the state, the retryable gesture and its dismissal.
      */
     function useDownloadAction(options) {
       const [state, setState] = react.useState({ status: 'idle' })
       const controllerRef = react.useRef(undefined)
+      const paths = normalizeDownloadPaths(options)
+      const pathsKey = paths.join('\u0000')
       react.useEffect(() => () => {
         const controller = controllerRef.current
         if (controller !== undefined) controller.abort()
       }, [])
       const run = react.useCallback(async () => {
-        const path = options.path
         const sessionId = options.sessionId
-        if (typeof path !== 'string' || path === '') return
         if (typeof sessionId !== 'string' || sessionId === '') return
+        const target = normalizeDownloadPaths(options)
+        if (target.length === 0) return
         const previous = controllerRef.current
         if (previous !== undefined) previous.abort()
         const controller = typeof AbortController === 'function' ? new AbortController() : undefined
@@ -796,7 +915,7 @@ window.__ModuleLoader__.load({
         setState({ status: 'downloading' })
         const result = await requestDownload({
           sessionId,
-          path,
+          paths: target,
           kind: options.kind,
           signal: controller !== undefined ? controller.signal : undefined,
         })
@@ -810,7 +929,7 @@ window.__ModuleLoader__.load({
           return
         }
         setState({ status: 'error', message: failureText(options.t, result) })
-      }, [options.sessionId, options.path, options.kind, options.t])
+      }, [options.sessionId, pathsKey, options.kind, options.t])
       const dismiss = react.useCallback(() => {
         setState({ status: 'idle' })
       }, [])
@@ -883,25 +1002,26 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Toolbar download control: the preview toolbar's entry, and the taken-over tree's
-     * header button.
-     * @param props - `sessionId`, target `path`, `kind`, copy and either explicit
-     *   `label`/`ariaLabel` or the `labelKey`/`ariaKey` a registering entry names.
+     * Toolbar download control: the preview toolbar's entry, the taken-over tree's
+     * header button and the selection download buttons.
+     * @param props - `sessionId`, target `path` or `paths`, `kind`, copy and either
+     *   explicit `label`/`ariaLabel` or the `labelKey`/`ariaKey` a registering entry
+     *   names.
      * @returns the control, or null without a target.
      */
     function ToolbarDownloadButton(props) {
       const t = react.useMemo(() => slotCopy(props.t), [props.t])
-      const path = typeof props.path === 'string' ? props.path : ''
+      const paths = normalizeDownloadPaths({ paths: props.paths, path: props.path })
       const kind = props.kind === 'file' ? 'file' : 'zip'
       const labelKey = props.labelKey !== undefined ? props.labelKey : 'action.download'
       const ariaKey = props.ariaKey !== undefined ? props.ariaKey : labelKey
       const action = useDownloadAction({
         sessionId: props.sessionId,
-        path,
+        paths,
         kind,
         t,
       })
-      if (path === '') return null
+      if (paths.length === 0) return null
       return jsx.jsx(ToolbarDownloadView, {
         state: action.state,
         t,
@@ -1094,13 +1214,29 @@ window.__ModuleLoader__.load({
           title: t('row.unsupported'),
           children: jsx.jsx(primitives.IconDownloadOutlineRegular, {}),
         })
+      const checked = Array.isArray(props.checked) && props.checked.includes(path)
+      const checkbox = isFile || isDirectory
+        ? jsx.jsx('input', {
+          type: 'checkbox',
+          className: 'dshwd-check',
+          'data-workspace-download': 'row-check',
+          'data-check-path': path,
+          'aria-label': t('select.item', { name: entry.name }),
+          title: t('select.item', { name: entry.name }),
+          checked,
+          onChange: () => {
+            if (typeof props.onToggleChecked === 'function') props.onToggleChecked(path)
+          },
+        })
+        : null
       return jsx.jsxs('li', {
         className: 'dshwd-item',
         'data-workspace-download': 'row',
         'data-kind': entry.type,
         'data-path': path,
+        'data-checked': checked ? 'true' : 'false',
         children: [
-          jsx.jsx('div', { className: 'dshwd-rowWrap dshwd-rowWrapAlways', children: [main, action] }),
+          jsx.jsx('div', { className: 'dshwd-rowWrap dshwd-rowWrapAlways', children: [checkbox, main, action] }),
         ],
       })
     }
@@ -1134,6 +1270,62 @@ window.__ModuleLoader__.load({
       const rootLabel = basename(root) !== '' ? basename(root) : t('pane.root')
       const onNavigate = typeof props.onNavigate === 'function' ? props.onNavigate : () => {}
       const onReload = typeof props.onReload === 'function' ? props.onReload : () => {}
+      const onToggleChecked = typeof props.onToggleChecked === 'function' ? props.onToggleChecked : () => {}
+      const onToggleAll = typeof props.onToggleAll === 'function' ? props.onToggleAll : () => {}
+      const onClearChecked = typeof props.onClearChecked === 'function' ? props.onClearChecked : () => {}
+      const checked = checkedPaths(props.checked)
+      const checkedCount = checked.length
+      const downloadable = listing.status === 'ready'
+        ? orderEntries(listing.entries)
+          .filter((entry) => entry.type === 'file' || entry.type === 'directory')
+          .map((entry) => joinPath(current, entry.name))
+        : []
+      const allSelected = allChecked(checked, downloadable)
+      const selectAllLabel = t(allSelected ? 'select.deselectAll' : 'select.selectAll')
+      const selectAllAria = t(allSelected ? 'select.deselectAllAria' : 'select.selectAllAria')
+      const selectAll = downloadable.length === 0
+        ? null
+        : jsx.jsxs('label', {
+          className: 'dshwd-checkLabel',
+          'data-workspace-download': 'select-all',
+          title: selectAllAria,
+          children: [
+            jsx.jsx('input', {
+              type: 'checkbox',
+              className: 'dshwd-check',
+              'aria-label': selectAllAria,
+              title: selectAllAria,
+              checked: allSelected,
+              onChange: () => onToggleAll(downloadable),
+            }),
+            jsx.jsx('span', { children: selectAllLabel }),
+          ],
+        })
+      const selectionCount = checkedCount === 0
+        ? null
+        : jsx.jsx('span', {
+          className: 'dshwd-count',
+          'data-workspace-download': 'selected-count',
+          children: t('select.count', { count: checkedCount }),
+        })
+      const clearSelection = checkedCount === 0
+        ? null
+        : toolButton({
+          kind: 'clear-selection',
+          label: t('select.clear'),
+          icon: jsx.jsx(primitives.IconCloseOutlineRegular, {}),
+          onClick: () => onClearChecked(),
+        })
+      const downloadSelected = checkedCount === 0
+        ? null
+        : jsx.jsx(ToolbarDownloadButton, {
+          sessionId: props.sessionId,
+          paths: checked,
+          kind: 'zip',
+          label: t('select.downloadSelected', { count: checkedCount }),
+          ariaLabel: t('select.downloadSelected', { count: checkedCount }),
+          t,
+        })
       const header = jsx.jsxs('div', {
         className: 'dshwd-header',
         'data-workspace-download': 'header',
@@ -1143,6 +1335,10 @@ window.__ModuleLoader__.load({
             className: 'dshwd-path',
             'data-workspace-download': 'path',
           }),
+          selectAll,
+          selectionCount,
+          clearSelection,
+          downloadSelected,
           toolButton({
             kind: 'reload',
             label: t('action.refresh'),
@@ -1229,6 +1425,8 @@ window.__ModuleLoader__.load({
             t,
             sessionId: props.sessionId,
             onNavigate,
+            checked,
+            onToggleChecked,
           }))
           if (listing.truncated === true) {
             rows.push(jsx.jsx('li', {
@@ -1348,6 +1546,7 @@ window.__ModuleLoader__.load({
         this.selected = undefined
         this.autoRefresh = true
         this.visible = options.visible !== false
+        this.checked = new Set()
         this.scrollTop = 0
         this.listeners = new Set()
         this.reads = new Map()
@@ -1379,6 +1578,7 @@ window.__ModuleLoader__.load({
           selected: this.selected,
           autoRefresh: this.autoRefresh,
           visible: this.visible,
+          checked: [...this.checked].sort(),
           scrollTop: this.scrollTop,
         }
       }
@@ -1515,6 +1715,29 @@ window.__ModuleLoader__.load({
           if (this.shouldObserve()) this.observe(path)
         }
         this.selected = path
+        this.emit()
+      }
+
+      /**
+       * Toggle one row in the batch selection.
+       *
+       * The selection is independent of `selected` (the current directory the header path
+       * shows): clicking a row still navigates/expands it, while its checkbox only changes
+       * membership in the batch. It survives tab switches through the kept-mounted body and is
+       * not persisted anywhere.
+       * @param path - absolute path of a file or directory row.
+       */
+      toggleChecked(path) {
+        if (typeof path !== 'string' || path === '') return
+        if (this.checked.has(path)) this.checked.delete(path)
+        else this.checked.add(path)
+        this.emit()
+      }
+
+      /** Clear the batch selection. */
+      clearChecked() {
+        if (this.checked.size === 0) return
+        this.checked.clear()
         this.emit()
       }
 
@@ -1676,12 +1899,25 @@ window.__ModuleLoader__.load({
           label: downloadLabel,
         })
         : null
+      const checked = Array.isArray(props.checked) && props.checked.includes(path)
+      const checkbox = jsx.jsx('input', {
+        type: 'checkbox',
+        className: 'dshwd-check',
+        'data-files-check': path,
+        'aria-label': t('select.item', { name: entry.name }),
+        title: t('select.item', { name: entry.name }),
+        checked,
+        onChange: () => {
+          if (typeof props.onToggleChecked === 'function') props.onToggleChecked(path)
+        },
+      })
       return jsx.jsxs('li', {
         className: 'dshwd-item',
         'data-files-entry': entry.type,
         'data-files-path': path,
+        'data-files-checked': checked ? 'true' : 'false',
         children: [
-          jsx.jsx('div', { className: 'dshwd-rowWrap', children: [row, action] }),
+          jsx.jsx('div', { className: 'dshwd-rowWrap', children: [checkbox, row, action] }),
           expanded && isDirectory
             ? jsx.jsx('ul', { className: 'dshwd-level', children: treeRows({ ...props, path, parent: path }) })
             : null,
@@ -1768,7 +2004,21 @@ window.__ModuleLoader__.load({
       }
       const selected = typeof snapshot.selected === 'string' ? snapshot.selected : undefined
       const current = selected !== undefined ? selected : root
-      const downloadLabel = selected !== undefined ? t('tree.downloadSelected') : t('tree.downloadWorkspace')
+      const checked = checkedPaths(snapshot.checked)
+      const checkedCount = checked.length
+      const downloadLabel = checkedCount > 0
+        ? t('tree.downloadSelected', { count: checkedCount })
+        : t('tree.downloadWorkspace')
+      const clear = checkedCount > 0
+        ? toolButton({
+          kind: 'clear-selection',
+          label: t('select.clear'),
+          icon: jsx.jsx(primitives.IconCloseOutlineRegular, {}),
+          onClick: () => {
+            if (typeof props.onClearChecked === 'function') props.onClearChecked()
+          },
+        })
+        : null
       const header = jsx.jsxs('div', {
         className: 'dshwd-header',
         'data-files-header': true,
@@ -1797,14 +2047,24 @@ window.__ModuleLoader__.load({
               if (typeof props.onRefresh === 'function') props.onRefresh()
             },
           }),
-          jsx.jsx(ToolbarDownloadButton, {
-            sessionId: props.sessionId,
-            path: current,
-            kind: 'zip',
-            label: downloadLabel,
-            ariaLabel: downloadLabel,
-            t,
-          }),
+          clear,
+          checkedCount > 0
+            ? jsx.jsx(ToolbarDownloadButton, {
+              sessionId: props.sessionId,
+              paths: checked,
+              kind: 'zip',
+              label: downloadLabel,
+              ariaLabel: downloadLabel,
+              t,
+            })
+            : jsx.jsx(ToolbarDownloadButton, {
+              sessionId: props.sessionId,
+              path: root,
+              kind: 'zip',
+              label: downloadLabel,
+              ariaLabel: downloadLabel,
+              t,
+            }),
           typeof props.renderActions === 'function' ? props.renderActions(current) : null,
         ],
       })
@@ -1832,6 +2092,8 @@ window.__ModuleLoader__.load({
                 onToggle: props.onToggle,
                 onOpen: props.onOpen,
                 onRetry: props.onRetry,
+                checked,
+                onToggleChecked: props.onToggleChecked,
               }),
             }),
           }),
@@ -1925,7 +2187,7 @@ window.__ModuleLoader__.load({
       }, [tab, tree])
       const snapshot = tree !== undefined
         ? tree.snapshot()
-        : { root: cwd, levels: {}, expanded: [], selected: undefined, autoRefresh: true, visible: true, scrollTop: 0 }
+        : { root: cwd, levels: {}, expanded: [], selected: undefined, autoRefresh: true, visible: true, checked: [], scrollTop: 0 }
       return jsx.jsx(FilesTreeView, {
         snapshot,
         t,
@@ -1943,6 +2205,12 @@ window.__ModuleLoader__.load({
         },
         onRetry: (path) => {
           if (tree !== undefined) tree.load(path)
+        },
+        onToggleChecked: (path) => {
+          if (tree !== undefined) tree.toggleChecked(path)
+        },
+        onClearChecked: () => {
+          if (tree !== undefined) tree.clearChecked()
         },
         onAutoRefresh: (enabled) => {
           if (tree !== undefined) tree.setAutoRefresh(enabled)
@@ -2075,6 +2343,9 @@ window.__ModuleLoader__.load({
       const [path, setPath] = react.useState(undefined)
       const [listing, setListing] = react.useState({ status: 'loading' })
       const [revision, setRevision] = react.useState(0)
+      // The selection is a set of absolute paths, independent of the directory the
+      // page currently shows: navigating keeps it, so a batch can span folders.
+      const [checked, setChecked] = react.useState([])
       const current = typeof path === 'string' && path !== '' ? path : root
       // The seat's inject face is read through a ref: one listing is one request
       // per path, not one per face identity, so a re-created face cannot restart it.
@@ -2145,6 +2416,15 @@ window.__ModuleLoader__.load({
       const reload = react.useCallback(() => {
         setRevision((value) => value + 1)
       }, [])
+      const toggleChecked = react.useCallback((target) => {
+        setChecked((value) => toggleCheckedPath(value, target))
+      }, [])
+      const toggleAll = react.useCallback((paths) => {
+        setChecked((value) => toggleCheckedAll(value, paths))
+      }, [])
+      const clearChecked = react.useCallback(() => {
+        setChecked([])
+      }, [])
 
       return jsx.jsx(DownloadPaneView, {
         root,
@@ -2152,6 +2432,10 @@ window.__ModuleLoader__.load({
         listing,
         t,
         sessionId,
+        checked: checkedPaths(checked),
+        onToggleChecked: toggleChecked,
+        onToggleAll: toggleAll,
+        onClearChecked: clearChecked,
         onNavigate: navigate,
         onReload: reload,
       })
@@ -2631,6 +2915,11 @@ window.__ModuleLoader__.load({
       RenderErrorBlock,
       isListingEntry,
       sanitizeEntries,
+      normalizeDownloadPaths,
+      checkedPaths,
+      toggleCheckedPath,
+      toggleCheckedAll,
+      allChecked,
       tabVisible,
       filesTreeMode,
       BOOT_MARKER,

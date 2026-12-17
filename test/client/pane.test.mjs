@@ -10,9 +10,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   createBrowserContext,
+  createFetch,
   createTranslator,
   findByProp,
   findAll,
+  headResponse,
+  installFakeDocument,
   loadBundle,
   render,
 } from './harness.mjs'
@@ -429,4 +432,185 @@ test('the listing order puts directories first, then names', () => {
     { name: 'a-dir', type: 'directory' },
   ])
   assert.deepEqual(ordered.map((entry) => entry.name), ['a-dir', 'b-dir', 'alpha', 'zeta.md'])
+})
+
+
+test('the page rows offer checkboxes and a select-all for the current folder', () => {
+  const { seam, t } = loadPlugin()
+  const toggled = []
+  const toggledAll = []
+  let cleared = 0
+  const page = render(seam.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: LISTING,
+    checked: ['/workspace/demo/archive'],
+    t,
+    sessionId: 'session-1',
+    onToggleChecked: (path) => toggled.push(path),
+    onToggleAll: (paths) => toggledAll.push(paths),
+    onClearChecked: () => {
+      cleared += 1
+    },
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  // Only downloadable rows get a checkbox; the unsupported target has none.
+  const checks = findAll(page, 'input').filter((node) => node.props['data-workspace-download'] === 'row-check')
+  assert.deepEqual(checks.map((node) => node.props['data-check-path']), [
+    '/workspace/demo/archive',
+    '/workspace/demo/中文 目录',
+    '/workspace/demo/notes.md',
+  ])
+  const byPath = new Map(checks.map((node) => [node.props['data-check-path'], node]))
+  assert.equal(byPath.get('/workspace/demo/archive').props.checked, true)
+  assert.equal(byPath.get('/workspace/demo/notes.md').props.checked, false)
+  assert.equal(byPath.get('/workspace/demo/notes.md').props['aria-label'], '选择 notes.md')
+  assert.equal(byPath.get('/workspace/demo/notes.md').props.title, '选择 notes.md')
+  byPath.get('/workspace/demo/notes.md').props.onChange()
+  assert.deepEqual(toggled, ['/workspace/demo/notes.md'])
+
+  // Select-all covers the current folder's downloadable entries, in listing order.
+  const selectAll = findByProp(page, 'data-workspace-download', 'select-all')[0]
+  const selectAllBox = findAll(selectAll, 'input')[0]
+  assert.equal(selectAllBox.props['aria-label'], '全选当前目录')
+  assert.equal(selectAllBox.props.checked, false, 'partial selection is not all-selected')
+  assert.equal(selectAll.props.children[1].props.children, '全选')
+  selectAllBox.props.onChange()
+  assert.deepEqual(toggledAll, [[
+    '/workspace/demo/archive',
+    '/workspace/demo/中文 目录',
+    '/workspace/demo/notes.md',
+  ]])
+
+  // Selection count, clear and the batch download button appear with a selection.
+  assert.equal(findByProp(page, 'data-workspace-download', 'selected-count')[0].props.children, '已选 1 项')
+  const clear = findByProp(page, 'data-workspace-download', 'clear-selection')[0]
+  assert.equal(clear.props['aria-label'], '清空选择')
+  assert.equal(clear.props.title, '清空选择')
+  clear.props.onClick()
+  assert.equal(cleared, 1)
+  const batchButton = findAll(page, 'Button').find((node) => node.props.children === '下载选中（1）项')
+  assert.ok(batchButton !== undefined)
+  assert.equal(batchButton.props['aria-label'], '下载选中（1）项')
+})
+
+test('select-all shows a full selection and toggles it off', () => {
+  const { seam, t } = loadPlugin()
+  const toggledAll = []
+  const page = render(seam.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: LISTING,
+    checked: [
+      '/workspace/demo/archive',
+      '/workspace/demo/notes.md',
+      '/workspace/demo/中文 目录',
+    ],
+    t,
+    sessionId: 'session-1',
+    onToggleAll: (paths) => toggledAll.push(paths),
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  const selectAll = findByProp(page, 'data-workspace-download', 'select-all')[0]
+  const box = findAll(selectAll, 'input')[0]
+  assert.equal(box.props.checked, true, 'every downloadable entry is selected')
+  assert.equal(box.props['aria-label'], '取消全选当前目录')
+  assert.equal(selectAll.props.children[1].props.children, '取消全选')
+  box.props.onChange()
+  assert.deepEqual(toggledAll, [[
+    '/workspace/demo/archive',
+    '/workspace/demo/中文 目录',
+    '/workspace/demo/notes.md',
+  ]])
+})
+
+test('an empty or loading listing hides select-all but keeps a cross-folder selection', () => {
+  const { seam, t } = loadPlugin()
+  const loading = render(seam.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: { status: 'loading' },
+    checked: ['/workspace/other/a.md'],
+    t,
+    sessionId: 'session-1',
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  assert.equal(findByProp(loading, 'data-workspace-download', 'select-all').length, 0)
+  assert.equal(findByProp(loading, 'data-workspace-download', 'selected-count')[0].props.children, '已选 1 项')
+  assert.ok(findByProp(loading, 'data-workspace-download', 'clear-selection').length === 1)
+  assert.ok(findAll(loading, 'Button').some((node) => node.props.children === '下载选中（1）项'))
+
+  const empty = render(seam.DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: { status: 'ready', entries: [], truncated: false },
+    checked: ['/workspace/other/a.md', '/workspace/other/b.md'],
+    t,
+    sessionId: 'session-1',
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  assert.equal(findByProp(empty, 'data-workspace-download', 'select-all').length, 0)
+  assert.equal(findByProp(empty, 'data-workspace-download', 'selected-count')[0].props.children, '已选 2 项')
+  assert.ok(findAll(empty, 'Button').some((node) => node.props.children === '下载选中（2）项'))
+})
+
+test('the selection helpers dedupe, sort and toggle predictably', () => {
+  const { seam } = loadPlugin()
+  assert.deepEqual(seam.checkedPaths(['/b', '/a', '/b', '', null, 7]), ['/a', '/b'])
+  assert.deepEqual(seam.checkedPaths(undefined), [])
+  assert.deepEqual(seam.toggleCheckedPath(['/b'], '/a'), ['/a', '/b'])
+  assert.deepEqual(seam.toggleCheckedPath(['/a', '/b'], '/a'), ['/b'])
+  assert.deepEqual(seam.toggleCheckedPath(['/b'], ''), ['/b'])
+  // Select-all adds a directory's entries without touching other folders' picks.
+  assert.deepEqual(seam.toggleCheckedAll(['/other/x'], ['/b', '/a']), ['/a', '/b', '/other/x'])
+  // All in → all out; other folders stay.
+  assert.deepEqual(seam.toggleCheckedAll(['/a', '/b', '/other/x'], ['/b', '/a']), ['/other/x'])
+  // A partial selection completes the directory.
+  assert.deepEqual(seam.toggleCheckedAll(['/a', '/other/x'], ['/b', '/a']), ['/a', '/b', '/other/x'])
+  assert.deepEqual(seam.toggleCheckedAll(['/other/x'], []), ['/other/x'])
+  assert.equal(seam.allChecked([], []), false)
+  assert.equal(seam.allChecked(['/a', '/b'], ['/a', '/b']), true)
+  assert.equal(seam.allChecked(['/a'], ['/a', '/b']), false)
+})
+
+test('the page download-selected button preflights and downloads the batch', async () => {
+  const fakeDocument = installFakeDocument()
+  try {
+    const { seam, t } = loadPlugin()
+    const fetchImpl = createFetch(() => headResponse(200))
+    const previousFetch = globalThis.fetch
+    globalThis.fetch = fetchImpl
+    try {
+      const page = render(seam.DownloadPaneView({
+        root: '/workspace/demo',
+        path: '/workspace/demo',
+        listing: LISTING,
+        checked: ['/workspace/demo/archive', '/workspace/demo/notes.md'],
+        t,
+        sessionId: 'session-1',
+        onNavigate: () => {},
+        onReload: () => {},
+      }))
+      const batchButton = findAll(page, 'Button').find((node) => node.props.children === '下载选中（2）项')
+      await batchButton.props.onClick()
+      assert.equal(fetchImpl.calls.length, 1)
+      const [call] = fetchImpl.calls
+      assert.equal(call.init.method, 'HEAD')
+      assert.deepEqual(new URL(call.url).searchParams.getAll('path'), [
+        '/workspace/demo/archive',
+        '/workspace/demo/notes.md',
+      ])
+      assert.equal(new URL(call.url).searchParams.get('kind'), 'zip')
+      assert.equal(fakeDocument.clicked().length, 1)
+    } finally {
+      if (previousFetch === undefined) delete globalThis.fetch
+      else globalThis.fetch = previousFetch
+    }
+  } finally {
+    fakeDocument.restore()
+  }
 })

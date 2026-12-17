@@ -335,6 +335,7 @@ function snapshotOf(overrides = {}) {
     },
     expanded: ['/workspace/demo'],
     selected: undefined,
+    checked: [],
     autoRefresh: true,
     scrollTop: 0,
     ...overrides,
@@ -375,23 +376,39 @@ test('the tree header shows the workspace root and downloads it by default', () 
   assert.equal(path.props.path, '/workspace/demo')
   const download = findByProp(tree, 'data-workspace-download', 'action')[0]
   assert.equal(download.type, 'Button')
-  assert.equal(download.props.children, '下载工作区（ZIP）')
-  assert.equal(download.props['aria-label'], '下载工作区（ZIP）')
+  assert.equal(download.props.children, '下载整个工作区（ZIP）')
+  assert.equal(download.props['aria-label'], '下载整个工作区（ZIP）')
   assert.equal(download.props['aria-busy'], 'false')
+  // Nothing is checked: no clear-selection tool and no batch copy.
+  assert.equal(findByProp(tree, 'data-workspace-download', 'clear-selection').length, 0)
 })
 
-test('the tree header follows the selected folder', () => {
+test('the tree header switches to the selected batch', () => {
   const { seam, t } = loadPlugin()
+  let cleared = 0
   const tree = render(seam.FilesTreeView({
-    snapshot: snapshotOf({ selected: '/workspace/demo/docs', expanded: ['/workspace/demo', '/workspace/demo/docs'] }),
+    snapshot: snapshotOf({
+      selected: '/workspace/demo/docs',
+      expanded: ['/workspace/demo', '/workspace/demo/docs'],
+      checked: ['/workspace/demo/docs', '/workspace/demo/notes.md'],
+    }),
     t,
     sessionId: 'session-1',
+    onClearChecked: () => {
+      cleared += 1
+    },
   }))
+  // The path label still follows the current directory; the download button follows the batch.
   const path = findByProp(tree, 'data-files-path', true)[0]
   assert.equal(path.props.path, '/workspace/demo/docs')
   const download = findByProp(tree, 'data-workspace-download', 'action')[0]
-  assert.equal(download.props.children, '下载选中文件夹（ZIP）')
-  assert.equal(download.props['aria-label'], '下载选中文件夹（ZIP）')
+  assert.equal(download.props.children, '下载选中（2）项（ZIP）')
+  assert.equal(download.props['aria-label'], '下载选中（2）项（ZIP）')
+  const clear = findByProp(tree, 'data-workspace-download', 'clear-selection')[0]
+  assert.equal(clear.props['aria-label'], '清空选择')
+  assert.equal(clear.props.title, '清空选择')
+  clear.props.onClick()
+  assert.equal(cleared, 1)
 })
 
 test('the tree header exposes refresh, automatic refresh and the extension seat', () => {
@@ -579,6 +596,65 @@ function renderWithBoundary(element) {
     return render(instance.render())
   }
 }
+
+test('tree rows carry a checkbox independent of the current directory', () => {
+  const { seam, t } = loadPlugin()
+  const toggled = []
+  const navigated = []
+  const tree = render(seam.FilesTreeView({
+    snapshot: snapshotOf({
+      selected: '/workspace/demo/docs',
+      expanded: ['/workspace/demo', '/workspace/demo/docs'],
+      checked: ['/workspace/demo/docs'],
+    }),
+    t,
+    sessionId: 'session-1',
+    onToggle: (path) => navigated.push(path),
+    onToggleChecked: (path) => toggled.push(path),
+  }))
+  // Only downloadable rows get a checkbox; the unsupported target has none.
+  const checks = findAll(tree, 'input').filter((node) => node.props.type === 'checkbox')
+  assert.deepEqual(checks.map((node) => node.props['data-files-check']), [
+    '/workspace/demo/docs',
+    '/workspace/demo/docs/guide.md',
+    '/workspace/demo/notes.md',
+  ])
+  for (const check of checks) {
+    assert.equal(typeof check.props['aria-label'], 'string')
+    assert.equal(check.props.title, check.props['aria-label'])
+    assert.match(check.props['aria-label'], /^选择 /u)
+  }
+  const byPath = new Map(checks.map((node) => [node.props['data-files-check'], node]))
+  assert.equal(byPath.get('/workspace/demo/docs').props.checked, true, 'the checked directory is checked')
+  assert.equal(byPath.get('/workspace/demo/notes.md').props.checked, false, 'an unchecked sibling is not')
+  byPath.get('/workspace/demo/notes.md').props.onChange()
+  assert.deepEqual(toggled, ['/workspace/demo/notes.md'])
+
+  // Clicking the directory row itself still navigates/expands; the checkbox is separate.
+  const directoryRow = findAll(tree, 'button').find((node) => node.props['data-files-entry'] === 'directory')
+  directoryRow.props.onClick()
+  assert.deepEqual(navigated, ['/workspace/demo/docs'])
+})
+
+test('the tree controller toggles and clears its batch selection', async () => {
+  const { tree } = createTree({ tree: WORKSPACE })
+  tree.start()
+  await settle()
+  assert.deepEqual(tree.snapshot().checked, [])
+  tree.toggleChecked('/workspace/demo/notes.md')
+  tree.toggleChecked('/workspace/demo/docs')
+  assert.deepEqual(tree.snapshot().checked, ['/workspace/demo/docs', '/workspace/demo/notes.md'], 'stable sorted order')
+  tree.toggleChecked('/workspace/demo/notes.md')
+  assert.deepEqual(tree.snapshot().checked, ['/workspace/demo/docs'])
+  // Selection is independent of the current directory and survives a refresh.
+  tree.toggle('/workspace/demo/docs')
+  tree.refresh()
+  await settle()
+  assert.equal(tree.snapshot().selected, '/workspace/demo/docs')
+  assert.deepEqual(tree.snapshot().checked, ['/workspace/demo/docs'])
+  tree.clearChecked()
+  assert.deepEqual(tree.snapshot().checked, [])
+})
 
 test('malformed listing rows are dropped before any view sees them (P2-4)', async () => {
   const { seam, t } = loadPlugin()
