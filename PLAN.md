@@ -1,6 +1,6 @@
 # PLAN — dsh-workspace-download
 
-> 状态：**v0.5.0 已交付并验收**（v0.2.0 安全模式 → v0.3.0 takeover 灰度 → v0.4.0 多选/过滤/排除/预检/兼容矩阵 → v0.5.0 Range/大小与修改时间/排序/`maxEntries`）。
+> 状态：**v0.6.0 已交付并验收**（v0.2.0 → v0.6.0，见下方版本记录）。
 > 已推送私有 Gitee：`https://gitee.com/felix-f-g/dsh-file-download`（`main` 与本地同步）。
 > 复盘见 `docs/retrospective.md`；事故记录见 `docs/lessons.md`；后续路线见 `docs/roadmap.md`。
 
@@ -38,6 +38,7 @@ DSH-Plugin/                    # 仓库根（本目录即插件包）
 | 6 | 事故修复与机制补强（重复声明槽位 → 整页无法进入） | ✅ 复盘 + 真实运行时门禁 |
 | 7 | v0.4.0 多选/过滤/排除/大目录预检 + 兼容矩阵 | ✅ 已验收（2026-12-17） |
 | 8 | v0.5.0 Range 续传 / 大小与修改时间 / 排序 / `maxEntries` 可配置 | ✅ 已验收（2026-12-17） |
+| 9 | v0.6.0 `maxFileBytes`/`maxTotalBytes` 配置 / store 压缩 / 交付物下载 / 最近下载 / 列表性能优化 | ✅ 已验收（2026-12-17） |
 
 ## 当前默认行为（v0.2.0）
 
