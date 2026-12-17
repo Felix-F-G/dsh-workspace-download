@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-17
+
+### Added
+
+- **Resumable downloads** (SPEC 2.11): single-file responses advertise
+  `accept-ranges: bytes` and honour `Range` (`bytes=start-end`, `start-`, `-suffix`)
+  with `206 Partial Content` + `content-range`; unsatisfiable ranges answer `416` with
+  `range-not-satisfiable`; malformed or multi-range headers are ignored (full 200);
+  ZIP and list requests ignore `Range`.
+- **Directory details** `kind=list` (SPEC 2.12): JSON listing with `size` and
+  `mtimeMs`, workspace-fenced, capped by `maxEntries`.
+- **Download page**: size and modification time per row, sort by name / size /
+  modified (ascending or descending, directories first); listing prefers the plugin's
+  own `kind=list` and falls back to the official workspace-files listing.
+- **`maxEntries` config** (SPEC 2.13): `config.maxEntries` (integer 1..65535,
+  default 20000) caps ZIP pre-scans and `kind=list`; invalid values warn and keep
+  the default.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

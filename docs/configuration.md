@@ -8,6 +8,16 @@
     filesTree: safe       # 默认；官方文件树保持原样
 ```
 
+## `maxEntries`
+
+| 值 | 行为 |
+|---|---|
+| 整数 1..65535（默认 20000） | ZIP 预扫描（单目录/多选）与 `kind=list` 的条目上限；超限 413 的 `limit` 为生效值 |
+| 缺省 | 20000 |
+| 非法（0、负数、65536、非整数、字符串、null） | warn 一次，用默认 20000 |
+
+`MAX_FILE_BYTES`（512 MiB）与 `MAX_TOTAL_BYTES`（2 GiB）仍为常量，不可配置。
+
 ## `filesTree`
 
 | 值 | 行为 |

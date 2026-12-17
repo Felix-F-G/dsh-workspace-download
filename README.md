@@ -21,6 +21,9 @@ The **下载** page opens from the sidebar guide (the `+` control on the right s
 - **Filter**: type in the filter box to narrow the current directory (case-insensitive, client-side, no request).
 - **Exclusion rules**: `node_modules`, `.git`, `__pycache__` are excluded by default when packing (toggle them or add your own segment names; stored in `localStorage`).
 - **Large-archive confirmation**: when a folder would produce more than 5000 entries or more than 1 GiB, the download asks for confirmation first (based on the HEAD pre-scan statistics headers).
+- **Resumable downloads**: single-file downloads advertise `accept-ranges: bytes` and honour `Range` requests, so an interrupted download can resume (the browser does this itself).
+- **Size, modified time and sorting**: the download page shows each file's size and modification time and can sort by name / size / modified (ascending or descending, folders first).
+- **`maxEntries` config**: `config.maxEntries` (integer 1..65535, default 20000) caps ZIP pre-scans and directory listings.
 
 ### Two modes
 
