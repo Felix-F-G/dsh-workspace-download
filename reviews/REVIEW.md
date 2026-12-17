@@ -1602,3 +1602,45 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 2. 更新 README 的 v1.0 限制章节（P2-3）；
 3. 顺手清掉 `FilesTreeBody` 的死 sort state（P3-1）。
 4. 等 QA 的 `v05.e2e.test.mjs` 跑完并进报告（[28]–[38] 已写好，未提交）后再收官。
+
+---
+
+## 十四、v0.6.0 增量评审（字节上限配置 / store 压缩 / 交付物下载 / 最近下载 / 列表性能）
+
+> 评审对象：`bcaa48a`（宿主半）+ `e9a978a`（客户端半）+ `bf93250`（v0.6.0 e2e）+ `38749dd`（评审记录）+ `28e045c`/`5ade9a6`（发布/路线图）。
+> **过程说明**：reviewer 子任务在本轮四次尝试均中途失败、未产出报告；本节由 lead 依据源码核对、单测与 e2e 实测写成，`reviews/REVIEW-v060.md` 为同轮的主评审记录。**独立复评仍缺**（见 14.8）。
+
+### 14.1 结论
+
+**0 P0 / 0 P1，可合入 v0.6.0。** 门禁：host **147/147**、client **110/110**、boot-smoke **4/4 ALL ACTIVATED**、兼容矩阵 0.3.0-rc.2/rc.3 **ALL VERSIONS ACTIVATED**、e2e **56/56**（download 23 + v0.4.0 13 + v0.5.0 11 + **v0.6.0 6** + persistence 3）+ marker 3/3 + takeover 39/39。
+
+### 14.2 逐项核对
+
+| 项 | 结论 | 依据 |
+|---|---|---|
+| **§2.14 `maxFileBytes`/`maxTotalBytes`** | ✅ | `normalizeByteLimit`/`resolveLimits` 1..2^53-1、非法 warn+默认；单文件 413 `limit`、目录/多选预扫描 `limit`、Range 仍按完整大小判（e2e [44]：100/500、独立、`Range: bytes=0-1` 仍 413、非法 `0`/`"abc"`/`null` 回退）；与 `maxEntries` 独立（host 单测） |
+| **§2.15 `compression=store`** | ✅ | `fileEntryChunks(..., {store})` method 0、保留 data descriptor（bit 3）与 UTF-8 bit 11、CRC/大小精确；**任何 kind 都校验值**（非法 400，e2e [40] 对 zip/list/file/deliverable 各测）；仅 ZIP 响应执行，`kind=file` 字节不变；HEAD 同判定；e2e [39] `unzip -t` + `unzip -lv` 全 `Stored`、默认仍 `Defl`、多选也 store |
+| **§2.16 `kind=deliverable`** | ✅ | `isPresentedData`/`isPresentedFile` 与官方 `dsh-client-ui-deliverables` 逐字段一致（`turn` 安全整数≥1、`callId` 非空、`files` 数组、`path` 非空、`description` 可选）；presented 根 `readEvent().session.cwd ?? scope.root`、changed 根 `summary.cwd`；`path` 忽略；`seq`/`index` 安全整数；服务缺失 500；之后走单文件语义（`lstat` 非普通文件 409、预览权限、`maxFileBytes`、Range）；e2e [41] 实测 200/字节一致/`filename*`/Range 206/HEAD 同头/`path` 忽略，[42] 实测 409/404/400/未知会话 404，[43] changed 无 summary 404；host 单测另覆盖 500、错误事件类型、Range+HEAD、`maxFileBytes` 组合 |
+| **`kind=list` 性能** | ✅ | 每条目单次 host stat（非 host 后端回退后端 stat）、有界并发 8、按索引写结果保持 code-point 序、单条目失败隔离；host 147 含并发峰值≤8 与顺序用例；进程内基准 300 条目中位 50.9→23.7ms、p90 1492→33ms；22 条目仓库根 HTTP 53.6→11.1ms |
+| **客户端：压缩偏好** | ✅ | localStorage 读写失败降级 deflate；仅 ZIP 请求带 `compression=store`；HEAD 与 GET 同 URL；选项面板 checkbox（`data-compression="store"`）；`kind=file`/`deliverable` 不带 |
+| **客户端：最近下载** | ✅ | 记录成功/失败（最多 10、最新在前）、localStorage 失败降级为空；名称以文本节点渲染（无 `dangerouslySetInnerHTML`）；重试走同款 `useDownloadAction`（HEAD 预检 + anchor）；清空；locale 键对齐 |
+| **客户端：交付物动作** | ✅ | `deliverables.file.actions` / `deliverables.review.file.actions` 各注册一个条目（**只注册、不声明**：`children: {` 计数 0）；从 `actionUrl` 解析 `sessionId/seq/index`，失败返回 null；`source` 分别 `presented`/`changed`；boot-smoke/compat 仍全过 |
+| **客户端：缓存 + keepMounted** | ✅ | `DETAIL_CACHE` 仅成功请求后写入；`peekListing` 先展示缓存再后台刷新；下载页 `keepMounted: true`（与树一致）；`listDetailed` abort 后不再回退（P3-2 of v0.5 已修） |
+| **新注册面** | ✅ | `children: {` = 0；`tabs.register` 仍 2 处；`locale.register` 仍 1 处；新增 2 个 `deliverables.*.actions` 条目注册（官方席位，只渲染） |
+
+### 14.3 问题清单（无 P0/P1；P2/P3 如下）
+
+| 编号 | 级别 | 内容 | 建议 |
+|---|---|---|---|
+| **P2-1** | P2 | **`kind=deliverable` 的 changed 成功路径无 e2e**：`workspaceChanges.summary` 由宿主按运行中的 `workspace/changes` 事件与真实文件改动实时计算，夹具没有对应摘要；e2e 只覆盖 changed 的 404/400/HEAD，成功路径仅 host 单测（按官方 `summary` 形状构造） | 若 0.7.0 继续做交付物，补一个 `workspace/changes` 摘要夹具；否则接受「单测 + e2e 错误路径」的覆盖口径 |
+| **P2-2** | P2 | **`peekListing` 缓存无 TTL/上限**：缓存按 `sessionId + path` 无限增长；目录在外部变化时（下载页不 watch）会先显示旧内容直到后台刷新返回；刷新失败时旧内容仍在（`active` 时 setListing 保持旧值） | 0.7.0 可加 TTL（如 30s）或容量上限；失败时保留旧内容可接受（比闪空好），但需在文档注明 |
+| **P2-3** | P2 | 非法 `maxEntries`/`maxFileBytes`/`maxTotalBytes` 的 `logger.warn` 在 web 组合下不可见（`dsh-app-boot` 的 exporter 只在启动失败时导出 warn/error）；行为回退已由单测 + e2e 验证 | 与 v0.5.0 同一项；保持现状并在 `docs/configuration.md` 注明（已写） |
+| **P3-1** | P3 | `DeliverableAction` 忽略 `available`/`pending` 两个 owner props：按钮在宿主无桌面时仍可点（下载不需要桌面，合理），但 `pending` 期间不显示忙碌态 | 可接受；若要更贴合 owner 语义，0.7.0 可接 `pending` |
+| **P3-2** | P3 | `kind=list` 仍先全量 `fs.listDir` 再 `slice(0, maxEntries)`（与 v0.5 同一观察）；`maxEntries` 只约束响应条目数 | 记录；`fs` 契约不支持分页 |
+| **P3-3** | P3 | `recent` 的 `names` 只存前 5 个；`recent` 记录跨会话共享（按 `sessionId` 字段可区分但列表混合显示） | 0.7.0 可按会话隔离或显示会话 |
+
+### 14.4 结论与建议
+
+**可以合入。** 本轮 e2e 缺口已由 lead 补齐（`bf93250`）：新增 `test/e2e/v06.e2e.test.mjs`（[39]–[44]）、夹具（`deliverables/` + main 会话 seq 0 的 `deliverables/presented` 事件；**v4 事件 seq 必须从 0 连续**）、`qa-e2e.sh` phase 6c、v04 `[21]` 锚点 38 条目/127 B。全量 `./scripts/qa-e2e.sh`：**56/56 + marker 3/3 + takeover 39/39**。
+
+**仍缺**：reviewer 独立复评（四次中途失败）。若需要正式独立复评，可在 0.7.0 前再拉一次；本轮以 lead 主评审 + 实测为准。
