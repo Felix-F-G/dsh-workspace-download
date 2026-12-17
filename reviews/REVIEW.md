@@ -1644,3 +1644,56 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 **可以合入。** 本轮 e2e 缺口已由 lead 补齐（`bf93250`）：新增 `test/e2e/v06.e2e.test.mjs`（[39]–[44]）、夹具（`deliverables/` + main 会话 seq 0 的 `deliverables/presented` 事件；**v4 事件 seq 必须从 0 连续**）、`qa-e2e.sh` phase 6c、v04 `[21]` 锚点 38 条目/127 B。全量 `./scripts/qa-e2e.sh`：**56/56 + marker 3/3 + takeover 39/39**。
 
 **仍缺**：reviewer 独立复评（四次中途失败）。若需要正式独立复评，可在 0.7.0 前再拉一次；本轮以 lead 主评审 + 实测为准。
+
+---
+
+## 十五、v0.7.0 评审（最近下载菜单 / 缓存 TTL 与 stale 降级 / `pending` / 交付物按钮修复）
+
+> 评审对象：`3276b1f`（客户端）+ `1839f88`/`583b5d8`/`8378845`（发布与文档）；SPEC §4.5/§4.6、`docs/ui-spec.md` §5。
+> **过程说明**：reviewer 子任务本轮又多次中途失败（第 5 次），未产出报告；本节由 lead 依据源码核对、单测、boot-smoke 与 e2e 实测写成。**独立复评仍缺**（见 15.5）。
+
+### 15.1 结论
+
+**0 P0 / 0 P1（修复后）**；门禁：host **147/147**、client **119/119**、boot-smoke **4/4 ALL ACTIVATED**、兼容矩阵 0.3.0-rc.2/rc.3 **ALL VERSIONS ACTIVATED**、e2e **56/56** + marker 3/3 + takeover 39/39。
+
+**本轮发现并修复了一个 v0.6.0 的 P1**（见 15.4）：`ToolbarDownloadButton` 在 `paths.length === 0` 时 `return null`，而交付物动作只有坐标、没有 `path` —— **交付物/变更审查的「下载」按钮在真实 UI 里从未显示**。v0.6.0 评审漏了（只检查 `DeliverableAction` 返回元素的 props，没有渲染到 Button），v0.6.0 的 e2e 也测不到 UI 渲染。v0.7.0 已修复并补渲染测试。
+
+### 15.2 最近下载菜单（§4.5，grilling 选型 A）
+
+| 点 | 结论 | 依据 |
+|---|---|---|
+| 形态 | ✅ 头部时钟图标（`toolButton`，`data-workspace-download="recent-toggle"`）作为 `primitives.Menu` 的 `anchor`；`portal: true, dense: true, align: 'end', autoFocus: true`；行在 `children`、清空在 `footer` | 代码 `RecentDownloads`；官方 `Menu` 原语签名核对（items/children/footer/onSelect/anchor/portal） |
+| 行 | ✅ 图标（交付物 `IconDeliverDocRegular` / 目录 `IconFolderCloseRegular` / 文件 `FileTypeIcon`）+ 名称（多选「N 项」）+ 相对时间（`relativeTime` + 官方 `time.*` 文案）+ 失败标记（错误色「失败」+ 原因 tooltip）；成功行不显示状态文字；`title` = 绝对时间 +「点击重试下载」 | client 测试（Menu 渲染、相对时间 5 分钟 → `time.minutes`、失败标记 1 条）；`recentTimeLabel` 对缺失/0/NaN 时间戳返回 undefined |
+| 整行重试 | ✅ 行是 `button[role="menuitem"]`，点击 → `onRetry(record)` → 页面 `retryAction.run({paths, kind, deliverable, compression, exclude})`（共享 `useDownloadAction`，HEAD 预检 + anchor + 预检确认）；点击后菜单关闭；重试失败 → 页面顶部错误条 + 「关闭」；`useDownloadAction` 新增 `run(override)` | client 测试（override 的 HEAD URL 含 path/kind/exclude、记录自身尝试）；v060 测试（行点击调用 onRetry、footer 清空调用 onClear+onClose） |
+| 清空 | ✅ 只做全部清除（不做单条删除）；Menu `footer` 一项 `{id:'clear', danger:true, icon:IconCloseOutlineRegular, label:recent.clear}`；`onSelect('clear')` → 清空**当前会话**记录 + 关闭浮层；空状态时 footer 为空 | client 测试（`recent: records are isolated per session…`：清 s1 不影响 s2）；`RecentDownloads` 测试（footer id、onSelect 调用 onClear+onClose） |
+| 会话隔离 | ✅ 只显示当前会话（`recentDownloadsFor(sessionId)`）；每会话最多 10 条（写入时按会话截断、其他会话保留）；成功与失败都保留；清空只清当前会话 | client 测试（12 条 s1 → 10 条；s2 不受影响；`clearRecentDownloads('s1')` 保留 s2） |
+| 空状态 | ✅ 「还没有下载记录」；无 footer | client 测试 |
+| 新注册面 | ✅ 无：`children: {` = 0；`tabs.register` 2 处、`locale.register` 1 处不变；只用 shell 预置原语（`Menu`/`relativeTime`/图标，已核对 shell 导出） | 静态计数 + boot-smoke + 兼容矩阵 |
+
+### 15.3 缓存 TTL / 容量 / stale 降级（§4.6）
+
+- ✅ TTL 30 s、容量 100：`peekListing(session, path, now)` 过期即删；`rememberListing` 超出上限淘汰最旧；只有成功响应写缓存（`listDetailed` 在 `body.entries` 数组校验后）。
+- ✅ 页面：同目录 ready 列表刷新期间保持显示（不闪「正在读取」）；刷新失败保留旧列表 + `stale: true` + 「刷新失败，显示的是上次结果」；首次加载失败仍走错误块 + 重试。
+- ✅ 树：`DirectoryTree.load` 保持 ready 级别；失败 → `failLevel` 保留 entries + `stale: true`（无 entries 才 failed）；`treeRows` 顶部 `data-files-row="stale"` 提示。
+- ✅ 测试：TTL 边界（TTL-1 命中、TTL+1 未命中、过期不复活）；容量（超 1 条淘汰最旧、最新保留）；页面 stale 提示 + 缓存行仍在；树失败保留 ready + stale；树视图 stale 行。
+- 风险（P2）：stale 状态下若一直刷新失败，旧列表会一直显示（有提示、不误报成功）——可接受；0.8.0 可加自动重试/时间戳。
+
+### 15.4 `pending` 与交付物按钮空路径修复
+
+- ✅ `DeliverableAction` 透传 `pending` → `ToolbarDownloadButton` → `ToolbarDownloadView`：`pending === true` 时 `busy`（`aria-busy="true"`、禁用、加载图标）；`available` 不用于禁用（下载不依赖桌面，合理）。
+- ✅ **P1 修复**：`ToolbarDownloadButton` 原 `if (paths.length === 0) return null` 在交付物动作（无 path）下恒成立 → 按钮不渲染；改为 `paths.length === 0 && normalizeDeliverable(props.deliverable) === undefined` 才 return null。回归：v070 测试把 `DeliverableAction` 渲染到 `Button`（`aria-busy`/`disabled`），单文件/多选路径仍走原逻辑；host 147 + client 119 无回归。
+- ⚠️ 这个 bug 说明「只测组件返回元素的 props」不够——本轮起，新增/改动动作至少有一条渲染到底的测试。
+
+### 15.5 未完成 / 风险清单
+
+| 编号 | 级别 | 内容 | 建议 |
+|---|---|---|---|
+| **P2-1** | P2 | **独立复评未完成**：reviewer 本轮 5 次中途失败，v0.6.0/v0.7.0 均只有 lead 主评审 | 0.8.0 前再拉一次；或接受以 lead 评审 + 实测为准 |
+| **P2-2** | P2 | `kind=deliverable` 的 **changed 成功路径**仍无 e2e：`workspaceChanges.summary` 只存在于实时会话内存（`session/event` 驱动），静态夹具无法产生摘要；e2e 保持 404/400/HEAD，成功路径仅 host 单测 | 记录为不可行；若将来 QA 需要，需在隔离实例里跑一个真实 turn（需 LLM key / mock 模型） |
+| **P3-1** | P3 | `recent` 相对时间在菜单打开期间不跳动（`now` 在打开/记录变化时取一次）——短生命周期菜单可接受 | 记录 |
+| **P3-2** | P3 | 0.7.0 之前的旧 `recent` 记录没有 `exclude` 字段，重试时按无排除处理（新记录已存 `exclude`） | 兼容可接受 |
+| **P3-3** | P3 | `DeliverableAction` 的 `available` 未用于禁用（下载不需要桌面）；`pending` 时只置忙碌不阻止已在进行中的下载 | 可接受 |
+
+### 15.6 结论与建议
+
+**可以合入 v0.7.0。** 最近下载菜单按 grilling 选型 A 落地（官方 `Menu` + `relativeTime` + 整行重试 + footer 清空 + 会话隔离 + 空状态）；缓存 TTL/容量与 stale 降级在页面与树都生效；`pending` 已接；v0.6.0 的交付物按钮空路径 P1 已修复并补渲染回归测试。**仍缺独立复评**（reviewer 多次失败）；建议下一轮或 0.8.0 前补一次，并请锋哥在真实 GUI 验收：下载页时钟菜单、清空、按会话隔离、失败行、刷新失败 stale 提示、交付物卡片「下载」按钮（本轮修复后应能看到）。
