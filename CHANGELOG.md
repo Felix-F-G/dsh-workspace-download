@@ -19,6 +19,22 @@ All notable changes to this project are documented here. The format follows
 - **Recent menu polish**: relative labels refresh every 30 s while the menu is open; the
   "refresh failed" note in the page and the tree now carries a retry button.
 
+### Fixed
+
+- **Takeover tree: opening the exclude panel no longer crashes** — `FilesTreeView` read
+  `compression` / `onToggleCompression` that the tree body never passed; the whole tree
+  fell into the render boundary error block (P1 from the independent review).
+- **ZIP byte caps above 4 GiB are clamped before the response** — classic ZIP cannot
+  address 32-bit sizes/offsets; the ZIP path (single directory and multi-selection) now
+  clamps the effective caps to `0xffffffff` and answers 413 with the clamped `limit`
+  instead of failing mid-stream after a 200 (P1 from the independent review). Single-file
+  and deliverable downloads keep the configured cap.
+- Recent retries honour the recorded compression instead of the current preference; the
+  recent list is capped per session on reload (other sessions survive) and malformed
+  entries/names are sanitized; failed deliverable records show "Deliverable" instead of
+  "0 items"; single-directory records draw the folder icon; malformed deliverable action
+  URLs no longer default to seq/index 0.
+
 ## [0.7.0] - 2026-12-17
 
 ### Changed
