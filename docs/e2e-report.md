@@ -1,4 +1,4 @@
-# e2e 报告 — dsh-workspace-download（v0.8.0：changed 交付物成功路径（QA 替身） / 配置告警可见 / 最近菜单与 stale 打磨 + 启动门禁 + filesTree boot marker）
+# e2e 报告 — dsh-workspace-download（v0.9.0：预检阈值/默认压缩配置 · 选项面板 · 树内排序/mtime/最近下载 + 启动门禁 + filesTree boot marker）
 
 > 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**、
 > `filesTree` 开关的 boot marker 实测与 v0.4.0/v0.5.0 宿主特性实测。任何人不装浏览器、不碰真实 profile，
@@ -10,8 +10,9 @@
 
 ## 一句话结论
 
-**preflight 3 条门禁全过；e2e（安全态）57/57 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**。
-v0.8.0 新增 1 条（`[45]`：`kind=deliverable&source=changed` 成功路径，经 QA-only `workspaceChanges` 替身；`[39]`–`[44]` 仍全绿）；
+**preflight 3 条门禁全过；e2e（安全态）58/58 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**。
+v0.9.0 新增 1 条（`[46]`：`precheckEntries`/`precheckBytes`/`compression` 经 boot marker 下发、HMR 生效、非法回退 + 日志告警）；
+v0.8.0 的 `[45]`（`kind=deliverable&source=changed` 成功路径，经 QA 替身）与 `[39]`–`[44]` 仍全绿；
 v0.6.0 新增 6 条（`[39]`–`[44]`：`compression=store` 的 Stored ZIP、非法 compression 400、`kind=deliverable` 的 presented 下载/Range/HEAD、坐标 400/404/409、changed 无 summary 404、`maxFileBytes`/`maxTotalBytes` 配置与非法值回退）全部通过；
 v0.5.0 的 11 条、v0.4.0 的 13 条与既有用例保持全绿（含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化）。
 `filesTree`、`maxEntries`、`maxFileBytes`/`maxTotalBytes` 改 patch 后**不需要重启实例**（同一 PID 下 HMR 生效，约 1–3s 后页面/列表变化），跑完 patch 自动恢复 `[]`。
@@ -108,6 +109,14 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 3. 边界观察：`maxEntries=11` 时 v5 列表截断（12 个直接子项）但 ZIP 200（10 个归档条目）——列表上限按直接子项、ZIP 上限按归档条目，同一配置两种口径，与 SPEC §2.13 一致。
 4. 新增 v5 夹具后，整工作区扫描的符号链接数 3 → 6、默认排除后的统计变为 35 条目/99 B/excluded=7（已更新既有 `[3]`/`[21]` 锚点；v5 自身无默认排除名）。
 
+## v0.9.0 实测（预检阈值 / 默认压缩配置 / 树内排序、mtime、最近下载，2026-12-17）
+
+| # | 覆盖点 | 关键断言 |
+|---|---|---|
+| 46 | 客户端设置经 boot marker 下发（§2.17 / §4.7） | 默认 patch：marker = `{filesTree:"safe", precheckEntries:5000, precheckBytes:1073741824, compression:"deflate"}`；写 `precheckEntries: 100` + `precheckBytes: 2048` + `compression: store` → HMR（PID 不变）后 marker 带 100/2048/store；写非法值 `0`/`-1`/`"gzip"` → marker 回默认、宿主日志含 `[workspace-download] the precheckEntries/precheckBytes/compression …` 三条告警；恢复 `[]` → 默认 marker、PID 不变、日志零激活失败 |
+
+**说明**：v0.9.0 的选项面板拆分、树内排序/修改时间/最近下载入口是浏览器端行为，由 `test/client/v090.test.mjs`（树排序、mtime、工具行、头部最近下载菜单、页面选项/排除面板分离）与 boot-smoke 覆盖；e2e 只验宿主下发。marker 断言统一用 `markerRaw(mode, overrides)`（含新字段的完整 JSON），旧套件 `[12]`–`[14]`、v05 `[37]` 同步更新。
+
 ## v0.8.0 实测（changed 交付物成功路径 / 配置告警可见 / 菜单与 stale 打磨，2026-12-17）
 
 | # | 覆盖点 | 关键断言 |
@@ -161,7 +170,7 @@ main 会话的 v4 日志在 header 帧后追加一个 `deliverables/presented` �
   说明开关只影响客户端注册，不影响宿主路由/围栏/鉴权/重启；boot-smoke 的 4 行矩阵本就含两种 filesTree 模式。
 - 所有 marker 断言同时检查 boot 日志 `did not activate` 为 0、无 `Failed to load plugins`。
 
-## e2e 用例清单（57 条：下载 23 + v0.4.0 13 + v0.5.0 11 + v0.6.0 6 + v0.8.0 1 + 重启持久化 3；另 3 条 filesTree marker）
+## e2e 用例清单（58 条：下载 23 + v0.4.0 13 + v0.5.0 11 + v0.6.0 6 + v0.8.0 1 + v0.9.0 1 + 重启持久化 3；另 3 条 filesTree marker）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -198,6 +207,7 @@ main 会话的 v4 日志在 header 帧后追加一个 `deliverables/presented` �
 | 28–38 | **v0.5.0 Range / kind=list / maxEntries** | 见 v0.5.0 一节表格（11 条） |
 | 39–44 | **v0.6.0 store 压缩 / 字节上限配置 / deliverable** | 见 v0.6.0 一节表格（6 条） |
 | 45 | **v0.8.0 changed 成功路径（QA 替身）** | 见 v0.8.0 一节 |
+| 46 | **v0.9.0 客户端设置经 boot marker 下发** | 见 v0.9.0 一节 |
 
 ## 就绪与稳定性（本轮修的两处）
 

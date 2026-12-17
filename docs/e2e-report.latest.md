@@ -1,6 +1,6 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-17T09:55:57Z
+- generated: 2026-12-17T10:17:36Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
@@ -9,7 +9,7 @@
 - full log: `/tmp/dsh-wd-qa/e2e.log`; downloaded artifacts: `/tmp/dsh-wd-qa/e2e-artifacts/`
 - single-owner lock: `/tmp/dsh-wd-qa-port-46050.e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)
 - MAX_ENTRIES case this run: executed (20001-entry fixture present)
-- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0/v0.8.0 + persistence suites; v0.7.0 is client-only, covered by client contract tests): pass=57 fail=0 skipped=0 cases=57
+- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0/v0.8.0 + v0.9.0 + persistence suites; v0.7.0 is client-only, covered by client contract tests): pass=58 fail=0 skipped=0 cases=58
 - filesTree marker suite ([12][13][14]): pass=3 fail=0
 - takeover re-run of the existing suites (download + v0.4.0 + persistence under filesTree=takeover): pass=39 fail=0 cases=39
 
@@ -24,6 +24,7 @@
 | v0.4.0 suite | PASS | multi-select + exclude + pre-scan headers green |
 | v0.5.0 suite | PASS | Range + kind=list + maxEntries config green |
 | v0.6.0 suite | PASS | store compression + byte caps + deliverable green |
+| v0.9.0 suite | PASS | precheck thresholds + compression config green |
 | persistence suite | PASS | plugin reloads after restart |
 | filesTree marker | PASS | safe/takeover/safe markers verified; patch restored to [] |
 | takeover re-run | PASS | download + v0.4.0 + persistence suites green under filesTree=takeover |
@@ -32,8 +33,8 @@
 
 | gate | result | output |
 |---|---|---|
-| host units (node --test test/host) | PASS | ℹ tests 150 ℹ pass 150 ℹ fail 0 ℹ skipped 0 |
-| client units (node --test test/client) | PASS | ℹ tests 125 ℹ pass 125 ℹ fail 0 ℹ skipped 0 |
+| host units (node --test test/host) | PASS | ℹ tests 153 ℹ pass 153 ℹ fail 0 ℹ skipped 0 |
+| client units (node --test test/client) | PASS | ℹ tests 133 ℹ pass 133 ℹ fail 0 ℹ skipped 0 |
 | real-runtime boot smoke (test/client/boot-smoke.mjs) | PASS | ALL ACTIVATED |
 - 完整 preflight 输出：`/tmp/dsh-wd-qa/preflight/`（host.out / client.out / boot-smoke.out）。
 
@@ -131,12 +132,12 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
 [evidence] zip whole workspace: unzip -t ok, entries=52, skipped-symlinks=6, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=1343, bytes=3841475, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=1355, bytes=3876933, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=f215b3c1efd0","rev":"f215b3c1efd0"}
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=2b61812d814f","rev":"2b61812d814f"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=f215b3c1efd0 200, 206540 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=2b61812d814f 200, 217228 bytes, files-kind marker present
 [evidence] multi-selection: 7 entries, 15 bytes, unzip -t ok, selection.zip
 [evidence] exclude: tree plain 21 entries/104B -> exclude=node_modules 15/66B (excluded=3) -> defaults 9/34B (excluded=6, skipped=2)
 [evidence] exclude on workspace root: default excludes -> entries=38, bytes=127, excluded=7; plain -> entries=52, excluded=0
@@ -151,7 +152,7 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] kind=list errors: 403/404/409/400 on GET and HEAD; HEAD repeats the JSON headers with no body
 [evidence] kind=list ignores exclude and Range: identical full JSON for both, node_modules still listed
 [evidence] maxEntries=5 via live HMR (pid unchanged): list truncated to 5, tree ZIP 413 limit=5, v5 ZIP 413 limit=5, multi 413 limit=5, 6 excluded -> 3 entries 200; maxEntries=1 -> limit=1; maxEntries=11 -> list truncated/10-entry ZIP 200; restored []
-[evidence] filesTree=takeover + maxEntries=5 coexist: boot marker {"filesTree":"takeover"} and list capped at 5 from one config row; [] restores both
+[evidence] filesTree=takeover + maxEntries=5 coexist: boot marker carries filesTree=takeover and list capped at 5 from one config row; [] restores both
 [evidence] invalid maxEntries (0, 70000, abc, null, -1, 3.5): each falls back to the default cap (12-entry list not truncated, 10-entry v5 ZIP 200); no restart; [] restored
 [evidence] compression=store: v5 ZIP 1098B stored, unzip -lv all Stored; deflate default has Defl; multi-selection stored; HEAD same headers; kind=file unchanged
 [evidence] compression=gzip on kind=zip: 400 invalid-params
@@ -169,17 +170,18 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] kind=deliverable changed: no summary -> 404 not-found; bad seq -> 400; HEAD 404
 [evidence] maxFileBytes/maxTotalBytes: limits 100/500 via HMR (pid unchanged); independent; Range still 413; invalid values fall back to 512MiB/2GiB; [] restored
 [evidence] kind=deliverable changed (QA workspaceChanges stub, cwd=workspace/deliverables != session cwd): 200 report/UTF-8, dir 409, missing 404, Range 206, HEAD parity; [] restored
+[evidence] precheckEntries/precheckBytes/compression: marker carries configured 100/2048/store; invalid values fall back to 5000/1073741824/deflate with log warnings; [] restored
 [evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] filesTree=safe: HTML marker {"filesTree":"safe"} (waited 165ms), bundle 206540 bytes with STATE marker, boot log clean
-[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover"} after 2207ms live HMR edit (pid 80729 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
-[evidence] patch restored: explicit safe -> {"filesTree":"safe"} (2323ms), default [] -> {"filesTree":"safe"} (155ms), boot log clean
+[evidence] filesTree=safe: HTML marker {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (waited 23ms), bundle 217228 bytes with STATE marker, boot log clean
+[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} after 2284ms live HMR edit (pid 85174 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
+[evidence] patch restored: explicit safe -> {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (2194ms), default [] -> {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (20ms), boot log clean
 [evidence] zip whole workspace: unzip -t ok, entries=52, skipped-symlinks=6, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=1343, bytes=3841475, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=1393, bytes=4061896, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=f215b3c1efd0","rev":"f215b3c1efd0"}
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=2b61812d814f","rev":"2b61812d814f"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=f215b3c1efd0 200, 206540 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=2b61812d814f 200, 217228 bytes, files-kind marker present
 [evidence] multi-selection: 7 entries, 15 bytes, unzip -t ok, selection.zip
 [evidence] exclude: tree plain 21 entries/104B -> exclude=node_modules 15/66B (excluded=3) -> defaults 9/34B (excluded=6, skipped=2)
 [evidence] exclude on workspace root: default excludes -> entries=38, bytes=127, excluded=7; plain -> entries=52, excluded=0
