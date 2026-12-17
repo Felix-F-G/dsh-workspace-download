@@ -1,23 +1,25 @@
-# e2e 报告 — dsh-workspace-download（v1.1 + 启动门禁 + filesTree boot marker）
+# e2e 报告 — dsh-workspace-download（v0.4.0：多选 / exclude / 预检头 + 启动门禁 + filesTree boot marker）
 
-> 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**与
-> `filesTree` 开关的 boot marker 实测。任何人不装浏览器、不碰真实 profile，按下面命令即可复现。
+> 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**、
+> `filesTree` 开关的 boot marker 实测与 v0.4.0 宿主特性实测。任何人不装浏览器、不碰真实 profile，
+> 按下面命令即可复现。
 >
 > 环境：Pod（Linux）+ Node 24 + DSH `0.2.1-rc.3`；无浏览器，浏览器侧由 `test/client/`
 > 契约测试 + `test/client/boot-smoke.mjs` 真实运行时冒烟覆盖，本报告覆盖「门禁 → 宿主路由 →
-> 组合 → 重启持久化 → 客户端 bundle 可加载 → filesTree 开关」。
+> 组合 → 重启持久化 → 客户端 bundle 可加载 → filesTree 开关 → 多选/exclude/预检头」。
 
 ## 一句话结论
 
-**preflight 3 条门禁全过；e2e — 安全态 26/26 + filesTree marker 3/3 + takeover 下重跑既有 26/26 全绿**
-（含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化）。
+**preflight 3 条门禁全过；e2e（安全态）39/39 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**（提交 `ad0bb60`）。
+其中 v0.4.0 新增 13 条（`[15]`–`[27]`：多选、exclude、预检统计头、HEAD 零读取、排除后上限豁免）全部通过；
+含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化。
 `filesTree` 改 patch 后**不需要重启实例**（同一 PID 下 HMR 生效，约 2–3s 后页面 marker 变化），跑完 patch 自动恢复 `[]`。
 
 ## 怎么复现
 
 ```bash
 cd DSH-Plugin
-QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 26 用例 → 重启 → marker 3 用例 → takeover 重跑 26 → 停止
+QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 26 + v0.4.0 13 用例 → 重启 → marker 3 → takeover 重跑 39 → 停止
 QA_E2E_TAKEOVER_RERUN=0 ./scripts/qa-e2e.sh  # 跳过 takeover 重跑（默认开启）
 cat "$QA_DIR/e2e-report.md"            # 本次运行的机器报告（默认 /tmp/dsh-wd-qa/e2e-report.md）
 cat docs/e2e-report.latest.md          # 同一份机器报告在仓库内的镜像（每次运行覆盖）
@@ -55,6 +57,32 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 - **启动日志结论**：实例首次启动与重启后，`did not activate` 计数 0 / 0，`Failed to load plugins` 0 / 0 次
   （由 e2e `[10]` 与 `[11b]` 显式断言；client boot 是全有全无，一条注册期异常就会把用户锁在 DSH 外）。
 
+## v0.4.0 实测（多选 / exclude / 预检头，2026-12-17）
+
+用例文件 `test/e2e/v04.e2e.test.mjs`，13 条（`[15]`–`[27]`）。期望的条目集合与统计数字由一个**独立的 fixture 模型**
+（`walkArchive`/`multiModel`，直接遍历磁盘）算出，再与响应头/`unzip -Z1` 对比，并钉了几个字面锚点防止模型随实现漂移。
+
+| # | 覆盖点 | 关键断言 |
+|---|---|---|
+| 15 | 多选混合 | `path=alpha.txt&path=nested&path=empty&path=beta.txt` → 一个 ZIP，`selection.zip`，无 `content-length`；目录优先按名、再文件按名（深度优先）；空目录保留；`unzip -t`；stats 7 entries / 15 B |
+| 16 | kind 语义 | `kind=auto` 与 `kind=zip` 对多选产出相同归档；`kind=file`+多 path → 400；空 path、缺 path → 400；HEAD 同规则 |
+| 17 | 去重 | 同一文件三种写法（重复、相对、绝对）只出现一次；目录与带尾斜杠写法只出现一次；目录与其子项**重叠不折叠**（两者都保留） |
+| 18 | 整单失败 | 越界目录 403、缺失 404、符号链接成员 409（`kind: symlink`）、同名碰撞 400（两文件同名 / 文件撞目录名），无部分 ZIP 字节；HEAD 同判定 |
+| 19 | 权限边界 | 选中的工作区外文件按预览权限 200；选中越界目录 403 |
+| 20 | 单目录 exclude | `exclude=node_modules` 去掉两处 node_modules 子树；`subnode_modules` 不匹配；名字是 `node_modules` 的符号链接计 excluded 不计 skipped；`x-workspace-download-excluded` 计数；默认三项（node_modules/.git/__pycache__）：21 条目/104 B → 9/34 B（excluded=6, skipped=2）；未传 exclude 不变（excluded=0） |
+| 21 | 工作区根 exclude | 默认排除后 24 条目/71 B/excluded=7；不传 exclude 全部保留（38 条目） |
+| 22 | 多选 exclude | 选中目录里的排除生效；`tree`+`alpha.txt` 混合 17/72 B |
+| 23 | 显式顶层豁免 | 显式选中的 `node_modules` 顶层目录保留；显式 `hello.txt` 与 `tree`（exclude=hello.txt）：顶层保留、`tree/hello.txt` 被排除（22/104 B, excluded=1） |
+| 24 | 非法 exclude | `.`、`..`、`a/b`、`a\b`、空、含 NUL → 400；单文件 + 合法 exclude 忽略且不带统计头 |
+| 25 | 预检头 | HEAD 与 GET 同头（entries/total-bytes/skipped-symlinks/excluded）；带 exclude 变小；单文件无任何 `x-workspace-download-*`；413（单文件/目录/多选）无统计头；多选统计含顶层条目与顶层文件 |
+| 26 | HEAD 零读取 | `unreadable/`（内含 mode 000 文件）：HEAD 200 且 stats 正确（2 条目/24 B）；同路径 GET 读不出内容、归档无效（curl 18） |
+| 27 | 排除后上限豁免 | `oversize/` 无 exclude 413、排除三个 1 GiB 文件后 200（空归档 22 B，excluded=3）；limits 根排除 oversize/huge/unreadable 后因 `many/`（20001 条目）仍 413（limit=20000，`[5b]` 已单独钉住），再排除 `many` 后 200（空归档，excluded=4）；多选顶层文件超限报 `limit=512MiB`、汇总超限报 `limit=2GiB`，排除了也不豁免显式选中的顶层文件 |
+
+**发现/备注**：
+1. 无功能缺陷。`[15]` 最初按"目录优先"误写了锚点：SPEC §3 的排序是**每个父目录内**目录优先、名字排序、深度优先——`nested/a.txt` 在 `nested/deep/` 之前，实现与规格一致，是测试锚点写错（已按模型修正）。
+2. 本 Pod 的 `/tmp` 是 NFS，主机负载 130 时 20001 条目预扫描从 5 s 慢到 128 s+（server CPU 空闲，纯 NFS 元数据延迟）。因此 `[5b]` 的超时放宽到 480 s；`[27]` 不重复做第二次全量扫描，用 `[5b]` 413 + 排除后 200 成对证明豁免。
+3. `[23]` 的一个观察：`exclude=hello.txt` 时顶层显式选中的 `hello.txt` 与扫描到的 `tree/hello.txt` 不构成同名碰撞（顶层名 `hello.txt` vs `tree/hello.txt` 不同），符合 SPEC。
+
 ## filesTree 开关实测（boot marker，2026-12-16）
 
 `filesTree` 之前是空操作（客户端 boot 图不携带 config）；现在宿主经 `webserver/index-inject`
@@ -77,7 +105,7 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
   说明开关只影响客户端注册，不影响宿主路由/围栏/鉴权/重启；boot-smoke 的 4 行矩阵本就含两种 filesTree 模式。
 - 所有 marker 断言同时检查 boot 日志 `did not activate` 为 0、无 `Failed to load plugins`。
 
-## e2e 用例清单（26 条：下载 23 + 重启持久化 3；另 3 条 filesTree marker）
+## e2e 用例清单（39 条：下载 23 + v0.4.0 13 + 重启持久化 3；另 3 条 filesTree marker）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -110,6 +138,7 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 | 12 | 默认配置 boot marker | HTML 含 `{"filesTree":"safe"}`、HTML 不含 STATE 全局、bundle 含 STATE 标记、启动日志干净 |
 | 13 | takeover 实时切换 | 写 takeover patch **不重启**，同一 PID 下 marker 变 `{"filesTree":"takeover"}`；bundle 仍 200；宿主路由 200 / 围栏 403 / 匿名 401 不变；日志干净 |
 | 14 | 恢复默认 | 显式 safe → `{"filesTree":"safe"}`；恢复 `[]` → safe；patch 文件确为 `[]` |
+| 15–27 | **v0.4.0 多选 / exclude / 预检头** | 见上一节表格（13 条） |
 
 ## 就绪与稳定性（本轮修的两处）
 
@@ -122,8 +151,10 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 
 ## fixture 做法（不依赖浏览器或真实会话）
 
-1. **工作区**（`$QA_DIR/`）：`workspace/`（会话 `main`：中文名、嵌套、空目录、2 个符号链接）、
-   `workspace-limits/`（会话 `limits`：600 MiB 稀疏、3×1 GiB 稀疏目录、20001 条目目录）、`outside/`（围栏用例）。
+1. **工作区**（`$QA_DIR/`）：`workspace/`（会话 `main`：中文名、嵌套、空目录、3 个符号链接；v0.4.0 起 `tree/` 加
+   `node_modules`×2、`.git`×2、`__pycache__`、`subnode_modules/keep.txt`、名为 `node_modules` 的符号链接；`v4/` 多选树）、
+   `workspace-limits/`（会话 `limits`：600 MiB 稀疏、3×1 GiB 稀疏目录、20001 条目目录、`unreadable/` 含 mode 000 文件）、
+   `outside/`（围栏用例）。
 2. **session fixture**：会话存储是 `<DSH_HOME>/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`，文件为多帧 zstd
    拼接，第一帧即 header 行（`{"type":"session","version":4,"id":…,"cwd":…}`）。`scripts/qa-fixtures.mjs`
    用 `zlib.zstdCompressSync(header+"\n", { params: { ZSTD_c_checksumFlag: 1 } })` 写一帧，并用
@@ -138,7 +169,7 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 |---|---|
 | 单文件 / 小目录 ZIP | 数十毫秒（热）/ 亚秒级（冷） |
 | 整工作区根 ZIP（约 800 条目、~1.2 MB） | 约 1–3 s |
-| 20001 条目目录 → 413 | 热缓存 5–35 s 波动（沙箱 FS stat 成本），冷缓存可到分钟级；结果为 413 且实例不崩 |
+| 20001 条目目录 → 413 | 热缓存 5–35 s（安静时）到 128 s+（主机高负载时，NFS 元数据延迟）；结果为 413 且实例不崩 |
 
 ## 遗留风险
 

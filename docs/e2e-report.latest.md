@@ -1,6 +1,6 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-16T12:02:00Z
+- generated: 2026-12-17T01:34:24Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
@@ -9,9 +9,9 @@
 - full log: `/tmp/dsh-wd-qa/e2e.log`; downloaded artifacts: `/tmp/dsh-wd-qa/e2e-artifacts/`
 - single-owner lock: `/tmp/dsh-wd-qa-port-46050.e2e.lock` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)
 - MAX_ENTRIES case this run: executed (20001-entry fixture present)
-- totals (safe config: download suite + persistence): pass=26 fail=0 skipped=0 cases=26
+- totals (safe config: download + v0.4.0 + persistence suites): pass=39 fail=0 skipped=0 cases=39
 - filesTree marker suite ([12][13][14]): pass=3 fail=0
-- takeover re-run of the existing suites (download + persistence under filesTree=takeover): pass=26 fail=0 cases=26
+- takeover re-run of the existing suites (download + v0.4.0 + persistence under filesTree=takeover): pass=39 fail=0 cases=39
 
 | phase | result | detail |
 |---|---|---|
@@ -21,16 +21,17 @@
 | boot | PASS | instance up on http://127.0.0.1:46050 |
 | auth cookie | PASS | HTTP 303 with set-cookie |
 | download suite | PASS | all cases green |
+| v0.4.0 suite | PASS | multi-select + exclude + pre-scan headers green |
 | persistence suite | PASS | plugin reloads after restart |
 | filesTree marker | PASS | safe/takeover/safe markers verified; patch restored to [] |
-| takeover re-run | PASS | download + persistence suites green under filesTree=takeover |
+| takeover re-run | PASS | download + v0.4.0 + persistence suites green under filesTree=takeover |
 
 ## 回归门禁（preflight，无实例阶段）
 
 | gate | result | output |
 |---|---|---|
-| host units (node --test test/host) | PASS | ℹ tests 72 ℹ pass 72 ℹ fail 0 ℹ skipped 0 |
-| client units (node --test test/client) | PASS | ℹ tests 72 ℹ pass 72 ℹ fail 0 ℹ skipped 0 |
+| host units (node --test test/host) | PASS | ℹ tests 108 ℹ pass 108 ℹ fail 0 ℹ skipped 0 |
+| client units (node --test test/client) | PASS | ℹ tests 95 ℹ pass 95 ℹ fail 0 ℹ skipped 0 |
 | real-runtime boot smoke (test/client/boot-smoke.mjs) | PASS | ALL ACTIVATED |
 - 完整 preflight 输出：`/tmp/dsh-wd-qa/preflight/`（host.out / client.out / boot-smoke.out）。
 
@@ -45,6 +46,14 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 - boot-smoke 要求最后输出 `ALL ACTIVATED`；只测一种加载顺序会漏掉事故（shipped-first 通过、ours-first 挂掉）。
 - 启动日志：实例首次启动/重启后 `did not activate` 计数 0 / 0，`Failed to load plugins` 0 / 0 次（e2e [10]、[11b] 断言）。
 
+## v0.4.0 实测（多选 / exclude / 预检头）
+
+- **多选（§2.8）**：重复 `path` 产出一个 ZIP，文件名 `selection.zip`，无 `content-length`；顶层目录优先按名排序、再顶层文件按名排序；`kind=auto` 与 `kind=zip` 等价；`kind=file`+多 path → 400；按规范目标去重（相对/绝对/尾斜杠同一目标只出现一次），目录与其子项的重叠选择不折叠；越界目录 403、缺失 404、符号链接成员 409（`kind: symlink`）、同名碰撞 400，任一失败整单失败不返回部分 ZIP；选中的工作区外文件按预览权限保留，选中目录仍围栏。
+- **exclude（§2.9）**：精确段名匹配，整棵子树不进入归档、不计入上限；`x-workspace-download-excluded` 统计所有深度命中条目数（每个命中计 1，不含子树内部）；被排除的符号链接计入 excluded 而非 skipped-symlinks；`subnode_modules` 不匹配 `node_modules`；显式选中的顶层 path（即使名字等于 exclude）保留；非法值（`.`/`..`/含 `/`、`\`、NUL、空）→ 400；未传 exclude 行为不变（excluded=0）。
+- **预检头（§2.10）**：HEAD 与 GET 同头（`entries`/`total-bytes`/`skipped-symlinks`/`excluded`），数值与 fixture 模型一致，带默认 exclude 后变小；单文件不带任何 `x-workspace-download-*` 头；413 无统计头；多选统计含顶层条目与顶层文件。
+- **HEAD 零读取**：`unreadable/` 目录里有一个 mode 000 的文件——HEAD 仍 200 且统计正确（entries=2、total-bytes=24），同一路径 GET 读不出内容、归档不完整（curl 传输中断）。
+- **排除后上限豁免**：同一个 `oversize/` 目录无 exclude 时 413、排除三个 1GiB 文件后 200（空归档、excluded=3）；limits 根（含 20001 条目的 `many/`）排除 oversize/huge/unreadable 后仍 413（limit=20000），再排除 `many` 后 200（空归档、excluded=4）。
+
 ## filesTree 开关实测（boot marker）
 
 - 默认 patch `[]` → 页面 HTML：`globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}`（由宿主 `webserver/index-inject` 注入）。
@@ -52,7 +61,7 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 - 切换方式：**改 patch 后不需要重启实例**。实测同一进程（PID 不变）下 HMR 重载插件行，刷新页面后 marker 从 safe 变为 takeover；首帧可能仍是旧值，需等 HMR 完成（本套件轮询等待，耗时见下方 evidence）。
 - `__DSH_WORKSPACE_DOWNLOAD_STATE__` 是客户端 bundle 执行后设置的**运行时全局**，HTML 里 grep 不到（断言确认 HTML 不含它）；HTML 只能验宿主注入的 boot marker。bundle 文本含 STATE 标记已断言。
 - 跑完 patch 恢复为 `[]` 并再次断言页面回到 `{"filesTree":"safe"}`；`qa-e2e.sh` 的 EXIT trap 也会兜底恢复。
-- takeover 只影响客户端注册：takeover 下重跑既有 download + persistence 套件（共 26 条），宿主路由/围栏/鉴权/重启断言保持全绿（见 totals 的 takeover 行）。
+- takeover 只影响客户端注册：takeover 下重跑既有 download + v0.4.0 + persistence 套件，宿主路由/围栏/鉴权/重启断言保持全绿（见 totals 的 takeover 行）。
 
 ## Case coverage
 
@@ -74,6 +83,19 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 | 12 | default config: HTML boot marker `{"filesTree":"safe"}` + bundle STATE + clean boot log | `files-tree-marker.e2e.test.mjs` |
 | 13 | takeover via live patch edit (no restart): marker flips, host route/fence/auth unchanged | `files-tree-marker.e2e.test.mjs` |
 | 14 | explicit safe + restored `[]`: page back to safe marker; patch left as `[]` | `files-tree-marker.e2e.test.mjs` |
+| 15 | multi-select mixed file+dir+empty: one ZIP, `selection.zip`, unzip -t, entry set/order, stats | `v04.e2e.test.mjs` |
+| 16 | kind=auto == kind=zip for multi; kind=file + multi -> 400; empty path -> 400 | `v04.e2e.test.mjs` |
+| 17 | dedupe by canonical target (same path / absolute / trailing slash); overlap not folded | `v04.e2e.test.mjs` |
+| 18 | multi failures fail whole request: 403 outside / 404 missing / 409 symlink / 400 name collision; HEAD same | `v04.e2e.test.mjs` |
+| 19 | selected file outside workspace allowed (preview permission); selected dir outside -> 403 | `v04.e2e.test.mjs` |
+| 20 | exclude on one dir: subtree dropped, exact-name matching, excluded symlink counted as excluded, header counts | `v04.e2e.test.mjs` |
+| 21 | default excludes on whole workspace shrink entries/bytes; no exclude = unchanged | `v04.e2e.test.mjs` |
+| 22 | exclude applies to every selected directory in a multi-selection | `v04.e2e.test.mjs` |
+| 23 | explicitly selected top-level path survives its own exclude name | `v04.e2e.test.mjs` |
+| 24 | invalid exclude (`.`/`..`/`/`/`\`/NUL/empty) -> 400; valid exclude on single file ignored, no stats headers | `v04.e2e.test.mjs` |
+| 25 | pre-scan headers on HEAD+GET (entries/total-bytes/skipped/excluded), shrink under exclude, absent on file/413 | `v04.e2e.test.mjs` |
+| 26 | HEAD zero-read: unreadable file still yields HEAD statistics; GET cannot complete an archive | `v04.e2e.test.mjs` |
+| 27 | excluded entries exempt from caps: 413 -> 200 once the oversized children/subtree are excluded; multi 413 limits | `v04.e2e.test.mjs` |
 
 ## Evidence (captured from this run)
 
@@ -81,30 +103,41 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] session fixture adopted by dsh headless --session-id session-qa-main-0001 (cwd=/tmp/dsh-wd-qa/workspace)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
-[evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=939, bytes=1593791, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] zip whole workspace: unzip -t ok, entries=38, skipped-symlinks=3, filename*=UTF-8''workspace.zip
+[evidence] whole workspace root ZIP: 200, entries=1080, bytes=2301920, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b","rev":"6d7988bf3c1b"}
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=1bb04ea34179","rev":"1bb04ea34179"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b 200, 107572 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=1bb04ea34179 200, 155122 bytes, files-kind marker present
+[evidence] multi-selection: 7 entries, 15 bytes, unzip -t ok, selection.zip
+[evidence] exclude: tree plain 21 entries/104B -> exclude=node_modules 15/66B (excluded=3) -> defaults 9/34B (excluded=6, skipped=2)
+[evidence] exclude on workspace root: default excludes -> entries=24, bytes=71, excluded=7; plain -> entries=38, excluded=0
+[evidence] HEAD zero-read: unreadable/ HEAD 200 entries=2 bytes=24; GET curl exit=18 (read refused), archive invalid as expected
+[evidence] exclude cap exemption: oversize 413 -> excluded-all 200 (empty, excluded=3); limits root with the 20001-entry many subtree excluded -> 200 (empty, excluded=4; [5b] pins many alone = 413 limit=20000)
 [evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] filesTree=safe: HTML marker {"filesTree":"safe"} (waited 23ms), bundle 107572 bytes with STATE marker, boot log clean
-[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover"} after 2323ms live HMR edit (pid 21872 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
-[evidence] patch restored: explicit safe -> {"filesTree":"safe"} (2390ms), default [] -> {"filesTree":"safe"} (22ms), boot log clean
-[evidence] zip whole workspace: unzip -t ok, entries=8, skipped-symlinks=2, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=939, bytes=1593791, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] filesTree=safe: HTML marker {"filesTree":"safe"} (waited 149ms), bundle 155122 bytes with STATE marker, boot log clean
+[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover"} after 2361ms live HMR edit (pid 40355 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
+[evidence] patch restored: explicit safe -> {"filesTree":"safe"} (2568ms), default [] -> {"filesTree":"safe"} (175ms), boot log clean
+[evidence] zip whole workspace: unzip -t ok, entries=38, skipped-symlinks=3, filename*=UTF-8''workspace.zip
+[evidence] whole workspace root ZIP: 200, entries=1080, bytes=2301920, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b","rev":"6d7988bf3c1b"}
+[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=1bb04ea34179","rev":"1bb04ea34179"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=6d7988bf3c1b 200, 107572 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=1bb04ea34179 200, 155122 bytes, files-kind marker present
+[evidence] multi-selection: 7 entries, 15 bytes, unzip -t ok, selection.zip
+[evidence] exclude: tree plain 21 entries/104B -> exclude=node_modules 15/66B (excluded=3) -> defaults 9/34B (excluded=6, skipped=2)
+[evidence] exclude on workspace root: default excludes -> entries=24, bytes=71, excluded=7; plain -> entries=38, excluded=0
+[evidence] HEAD zero-read: unreadable/ HEAD 200 entries=2 bytes=24; GET curl exit=18 (read refused), archive invalid as expected
+[evidence] exclude cap exemption: oversize 413 -> excluded-all 200 (empty, excluded=3); limits root with the 20001-entry many subtree excluded -> 200 (empty, excluded=4; [5b] pins many alone = 413 limit=20000)
 [evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
 ```
 
 ## Fixture and environment notes
 
 - **Session fixtures** (verified, see evidence): the on-disk format is v4, one concatenated-zstd header frame per session at `\$DSH_HOME/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`. `scripts/qa-fixtures.mjs` writes that header (`{"type":"session","version":4,...,"cwd":...}`) and proves adoption with `dsh headless --session-id <id>` (an unknown id errors instead). The route resolves these cold sessions through `ctx.sessionPersistence.stat()`, exactly the SPEC §2.2 fallback. Three sessions: `main` (fixture tree), `limits` (sparse/entry caps) and `root` (cwd = repository, the real "download the whole workspace" case).
+- **v0.4.0 fixtures**: `workspace/tree` carries `node_modules` (two depths), `.git` (two depths), `__pycache__`, `subnode_modules/keep.txt` and a symlink named `node_modules`; `workspace/v4` is the multi-select tree (files, nested dirs, empty dir, duplicate basenames, a file named `nested`); `workspace-limits/unreadable/secret.bin` is mode 000 for the HEAD zero-read proof.
 - **MAX_ENTRIES (20001 files)**: opt-in via `QA_E2E_MANY=1 ./scripts/qa-e2e.sh`; this filesystem needs minutes to create 20001 files (sandboxed overlay), so the default run skips only that one case and still covers the 413 file-bytes and total-bytes paths.
 - **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).
 - Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=/tmp/dsh-wd-qa/home` (outside the repo) and port 46050.
