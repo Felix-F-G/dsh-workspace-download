@@ -23,7 +23,10 @@ The **下载** page opens from the sidebar guide (the `+` control on the right s
 - **Large-archive confirmation**: when a folder would produce more than 5000 entries or more than 1 GiB, the download asks for confirmation first (based on the HEAD pre-scan statistics headers).
 - **Resumable downloads**: single-file downloads advertise `accept-ranges: bytes` and honour `Range` requests, so an interrupted download can resume (the browser does this itself).
 - **Size, modified time and sorting**: the download page shows each file's size and modification time and can sort by name / size / modified (ascending or descending, folders first).
-- **`maxEntries` config**: `config.maxEntries` (integer 1..65535, default 20000) caps ZIP pre-scans and directory listings.
+- **`maxEntries` config**: `config.maxEntries` (integer 1..65535, default 20000) caps ZIP pre-scans and directory listings; `config.maxFileBytes` / `config.maxTotalBytes` (v0.6.0) override the 512 MiB / 2 GiB defaults.
+- **Deliverables download**: download actions on presented-file cards and changed-file review rows.
+- **Recent downloads** and **store (no compression) mode** on the download page.
+- **Faster listings**: one metadata stat per entry with bounded concurrency, plus a client listing cache so reopening a directory shows results immediately.
 
 ### Two modes
 

@@ -16,7 +16,16 @@
 | 缺省 | 20000 |
 | 非法（0、负数、65536、非整数、字符串、null） | 回退默认 20000（插件调用 `logger.warn`；web 组合默认不把插件 warn 写到 `dsh.log`，行为回退已验证） |
 
-`MAX_FILE_BYTES`（512 MiB）与 `MAX_TOTAL_BYTES`（2 GiB）仍为常量，不可配置。
+`MAX_FILE_BYTES`（512 MiB）与 `MAX_TOTAL_BYTES`（2 GiB）为默认值。
+
+## `maxFileBytes` / `maxTotalBytes`（v0.6.0）
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `maxFileBytes` | 536870912（512 MiB） | 单文件下载上限（按完整文件大小判，Range 请求也同样）；413 的 `limit` 为生效值 |
+| `maxTotalBytes` | 2147483648（2 GiB） | 目录/多选 ZIP 的总大小上限；413 的 `limit` 为生效值 |
+
+取值：整数 `1..9007199254740991`；缺省用默认；非法（0、负数、非整数、字符串、null）回退默认。三者（`maxEntries`/`maxFileBytes`/`maxTotalBytes`）互相独立。
 
 ## `filesTree`
 

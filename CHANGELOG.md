@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-17
+
+### Added
+
+- **Configurable byte caps** (SPEC 2.14): `config.maxFileBytes` / `config.maxTotalBytes`
+  (integers 1..2^53-1, defaults 512 MiB / 2 GiB; invalid warns and keeps the default).
+- **Store compression** (SPEC 2.15): `compression=store` writes ZIP entries uncompressed
+  (method 0) — faster for already-compressed files; download page toggle persisted in
+  localStorage.
+- **Deliverables download** (SPEC 2.16): download actions on presented-file cards and
+  changed-file review rows (`kind=deliverable`); paths resolved by the host from session
+  coordinates.
+- **Recent downloads**: the download page lists the last 10 downloads with retry and clear.
+
+### Changed
+
+- **Faster directory listings**: `kind=list` does one metadata stat per entry (bounded
+  concurrency 8, order-preserving) instead of two serial stats; the client shows the last
+  listing of a directory immediately and refreshes in place (stale-while-revalidate), and
+  the download page stays mounted across tab switches — no more "reading…" flash on
+  reopening a directory.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added
