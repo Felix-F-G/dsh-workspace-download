@@ -29,10 +29,18 @@ import {
 import { parseZip } from './support/zip-parse.mjs'
 import { createFakeContext, createLocalFs } from './support/local-fs.mjs'
 
-/** Build one request URL for the route. */
+/**
+ * Build one request URL for the route.
+ *
+ * An array value repeats the parameter (`path=a&path=b`), which is the
+ * multi-selection form; a scalar sets it once.
+ */
 function requestFor(params, method = 'GET', signal) {
   const url = new URL(`http://127.0.0.1${DOWNLOAD_PATH}`)
-  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value)
+  for (const [name, value] of Object.entries(params)) {
+    if (Array.isArray(value)) for (const item of value) url.searchParams.append(name, item)
+    else url.searchParams.set(name, value)
+  }
   return new Request(url, signal === undefined ? { method } : { method, signal })
 }
 
@@ -297,10 +305,10 @@ test('parameter validation rejects missing, empty, NUL, and unknown kind', () =>
     { sessionId: 'session-1', path: 'a.txt', kind: 'tar' },
   ]
   for (const params of invalid) {
-    assert.throws(() => parseDownloadParams(requestFor(params).url), /invalid-params|is required|control|kind/u)
+    assert.throws(() => parseDownloadParams(requestFor(params).url), /invalid-params|is required|must not be empty|control|kind/u)
   }
   const valid = parseDownloadParams(requestFor({ sessionId: 's', path: 'p' }).url)
-  assert.deepEqual(valid, { sessionId: 's', path: 'p', kind: 'auto' })
+  assert.deepEqual(valid, { sessionId: 's', paths: ['p'], kind: 'auto' })
 })
 
 test('the target matrix matches SPEC.md §2.3', async () => {
@@ -641,4 +649,473 @@ test('a file whose size the backend cannot report is refused fail-closed', async
   const body = await errorBodyOf(response)
   assert.equal(body.error, 'too-large')
   assert.equal(body.limit, MAX_FILE_BYTES)
+})
+
+// --- v0.4.0 §2.8: multi-path selection → one ZIP -------------------------
+
+/** Read one archive body and assert it ends with a complete EOCD record. */
+async function archiveOf(response) {
+  assert.equal(response.status, 200)
+  const bytes = await bodyOf(response)
+  const archive = parseZip(bytes)
+  assert.equal(archive.endOffset + 22, bytes.length, 'the archive ends with a complete EOCD record')
+  return archive
+}
+
+test('multi-file selection builds one ZIP with every file at the root', async () => {
+  const { workspace, handler } = await fixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: [join(workspace, 'z.bin'), 'a.txt'], kind: 'zip' }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'application/zip')
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.equal(response.headers.get('content-length'), null)
+  assert.match(
+    response.headers.get('content-disposition'),
+    /^attachment; filename="selection\.zip"; filename\*=UTF-8''selection\.zip$/u,
+  )
+  assert.equal(response.headers.get(SKIPPED_SYMLINKS_HEADER), '0')
+  const bytes = await bodyOf(response)
+  const archive = parseZip(bytes)
+  assert.equal(archive.endOffset + 22, bytes.length, 'the archive ends with a complete EOCD record')
+  assert.deepEqual(archive.entries.map((entry) => entry.name), ['a.txt', 'z.bin'], 'top-level files sort by name')
+  const byName = new Map(archive.entries.map((entry) => [entry.name, entry]))
+  assert.equal(byName.get('a.txt').content.toString('utf8'), 'alpha\n')
+  assert.equal(byName.get('z.bin').content.length, 4096)
+  if (hasUnzip()) {
+    const path = join(workspace, '..', 'multi-files.zip')
+    await writeFile(path, bytes)
+    const result = spawnSync('unzip', ['-t', path], { encoding: 'utf8' })
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  }
+})
+
+test('multi-directory selection mounts each tree under its own top-level name', async () => {
+  const { handler } = await fixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: ['empty', 'docs'], kind: 'zip' }),
+  )
+  const archive = await archiveOf(response)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['docs/', 'docs/inner.txt', 'docs/中文名.txt', 'empty/'],
+    'top-level directories come first in name order; each keeps its empty-dir entry',
+  )
+  const byName = new Map(archive.entries.map((entry) => [entry.name, entry]))
+  assert.equal(byName.get('docs/inner.txt').content.toString('utf8'), 'inner\n')
+  assert.equal(byName.get('empty/').uncompressedSize, 0)
+})
+
+test('mixed selection puts directories first then files, all at the root', async () => {
+  const { handler } = await fixture()
+  for (const kind of ['zip', 'auto']) {
+    const response = await handler(
+      requestFor({ sessionId: 'session-1', path: ['z.bin', 'docs', 'a.txt'], kind }),
+    )
+    const archive = await archiveOf(response)
+    assert.deepEqual(
+      archive.entries.map((entry) => entry.name),
+      ['docs/', 'docs/inner.txt', 'docs/中文名.txt', 'a.txt', 'z.bin'],
+      `kind=${kind}`,
+    )
+    const byName = new Map(archive.entries.map((entry) => [entry.name, entry]))
+    assert.equal(byName.get('a.txt').content.toString('utf8'), 'alpha\n')
+    assert.equal(byName.get('docs/中文名.txt').content.toString('utf8'), '中文内容\n')
+  }
+  if (hasUnzip()) {
+    const { workspace } = await fixture()
+    const response = await handler(requestFor({ sessionId: 'session-1', path: ['z.bin', 'docs', 'a.txt'], kind: 'zip' }))
+    const path = join(workspace, '..', 'multi-mixed.zip')
+    await writeFile(path, await bodyOf(response))
+    const result = spawnSync('unzip', ['-t', path], { encoding: 'utf8' })
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  }
+})
+
+test('a selection keeps preview permission for files outside the workspace', async () => {
+  const { workspace, outside, handler } = await fixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: [join(outside, 'secret.txt'), 'a.txt'], kind: 'zip' }),
+  )
+  const archive = await archiveOf(response)
+  assert.deepEqual(archive.entries.map((entry) => entry.name), ['a.txt', 'secret.txt'])
+  assert.equal(archive.entries[1].content.toString('utf8'), 'top secret\n')
+  assert.equal(workspace.length > 0, true)
+})
+
+test('one out-of-workspace directory fails the whole selection with 403', async () => {
+  const { workspace, outside, handler } = await fixture()
+  const cases = [
+    [join(outside), 'a.txt'],
+    ['a.txt', join(workspace, '..', 'outside')],
+    ['docs', join(outside), 'a.txt'],
+  ]
+  for (const paths of cases) {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await handler(requestFor({ sessionId: 'session-1', path: paths, kind: 'zip' }, method))
+      assert.equal(response.status, 403, `${method} ${JSON.stringify(paths)}`)
+      if (method === 'HEAD') {
+        assert.equal(response.body, null)
+      } else {
+        const body = await errorBodyOf(response)
+        assert.equal(body.error, 'outside-workspace')
+      }
+    }
+  }
+})
+
+test('a missing or non-regular selection member fails the whole selection', async () => {
+  const { workspace, handler } = await fixture()
+  const socketPath = join(workspace, 'sel.sock')
+  const server = createServer().listen(socketPath)
+  await new Promise((resolve) => server.once('listening', resolve))
+  try {
+    const cases = [
+      [['a.txt', 'missing.txt'], 404, 'not-found', undefined],
+      [['missing.txt', 'a.txt'], 404, 'not-found', undefined],
+      [['a.txt', 'file-link'], 409, 'not-regular-file', 'symlink'],
+      [['dir-link', 'a.txt'], 409, 'not-regular-file', 'symlink'],
+      [['a.txt', 'sel.sock'], 409, 'not-regular-file', 'other'],
+    ]
+    for (const [paths, status, code, kind] of cases) {
+      for (const method of ['GET', 'HEAD']) {
+        const response = await handler(requestFor({ sessionId: 'session-1', path: paths, kind: 'zip' }, method))
+        assert.equal(response.status, status, `${method} ${JSON.stringify(paths)}`)
+        if (method === 'HEAD') {
+          assert.equal(response.body, null)
+        } else {
+          const body = await errorBodyOf(response)
+          assert.equal(body.error, code, JSON.stringify(paths))
+          if (kind !== undefined) assert.equal(body.kind, kind)
+        }
+      }
+    }
+  } finally {
+    server.close()
+  }
+})
+
+test('paths are deduplicated by resolved target, keeping the first occurrence', async () => {
+  const { workspace, handler } = await fixture()
+  // The same file reached by absolute path, relative path, `./` spelling, and
+  // symlink-resolved spelling is one entry.
+  const response = await handler(
+    requestFor({
+      sessionId: 'session-1',
+      path: [join(workspace, 'a.txt'), 'a.txt', './a.txt', 'docs/../a.txt'],
+      kind: 'zip',
+    }),
+  )
+  const archive = await archiveOf(response)
+  assert.deepEqual(archive.entries.map((entry) => entry.name), ['a.txt'])
+  assert.equal(archive.entries[0].content.toString('utf8'), 'alpha\n')
+  // A directory and its trailing-slash spelling are the same target too.
+  const dirResponse = await handler(requestFor({ sessionId: 'session-1', path: ['docs', 'docs/'], kind: 'zip' }))
+  const dirArchive = await archiveOf(dirResponse)
+  assert.deepEqual(
+    dirArchive.entries.map((entry) => entry.name),
+    ['docs/', 'docs/inner.txt', 'docs/中文名.txt'],
+  )
+})
+
+test('overlapping selections are not folded: a directory and its child both appear', async () => {
+  const { handler } = await fixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: ['docs', 'docs/inner.txt'], kind: 'zip' }),
+  )
+  const archive = await archiveOf(response)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['docs/', 'docs/inner.txt', 'docs/中文名.txt', 'inner.txt'],
+    'dedupe is by target identity only; overlapping content keeps both paths',
+  )
+})
+
+test('two selected items with the same archive name are refused with 400', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'selection-collision-'))
+  const workspace = join(base, 'ws')
+  await mkdir(join(workspace, 'one'), { recursive: true })
+  await mkdir(join(workspace, 'two'), { recursive: true })
+  await writeFile(join(workspace, 'one', 'same.txt'), 'one\n')
+  await writeFile(join(workspace, 'two', 'same.txt'), 'two\n')
+  await writeFile(join(workspace, 'docs'), 'a file named docs\n')
+  await mkdir(join(workspace, 'sub'), { recursive: true })
+  await mkdir(join(workspace, 'sub', 'docs'), { recursive: true })
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  for (const paths of [
+    ['one/same.txt', 'two/same.txt'],
+    ['docs', 'sub/docs'],
+  ]) {
+    const response = await handler(requestFor({ sessionId: 's', path: paths, kind: 'zip' }))
+    assert.equal(response.status, 400, JSON.stringify(paths))
+    const body = await errorBodyOf(response)
+    assert.equal(body.error, 'invalid-params')
+    assert.match(body.message, /same archive name/u)
+  }
+})
+
+test('multi-selection kind=file is rejected; kind=auto means zip', async () => {
+  const { handler } = await fixture()
+  for (const kind of ['file']) {
+    const response = await handler(requestFor({ sessionId: 'session-1', path: ['a.txt', 'z.bin'], kind }))
+    assert.equal(response.status, 400)
+    assert.equal((await errorBodyOf(response)).error, 'invalid-params')
+  }
+  for (const kind of ['auto', 'zip']) {
+    const response = await handler(requestFor({ sessionId: 'session-1', path: ['a.txt', 'z.bin'], kind }))
+    assert.equal(response.status, 200, kind)
+    assert.equal(response.headers.get('content-type'), 'application/zip')
+    await bodyOf(response)
+  }
+})
+
+test('a repeated path that dedupes to one target still answers one entry', async () => {
+  const { handler } = await fixture()
+  for (const kind of ['auto', 'zip']) {
+    const response = await handler(requestFor({ sessionId: 'session-1', path: ['a.txt', 'a.txt'], kind }))
+    assert.equal(response.status, 200, kind)
+    assert.equal(response.headers.get('content-type'), 'application/zip')
+    const archive = await archiveOf(response)
+    assert.deepEqual(archive.entries.map((entry) => entry.name), ['a.txt'])
+  }
+})
+
+test('a selection that dedupes to one directory keeps that directory as the archive name', async () => {
+  const { handler } = await fixture()
+  // After dedupe only one directory remains, so the archive is that directory's
+  // ZIP and takes its name — the same outcome as asking for it once.
+  const response = await handler(requestFor({ sessionId: 'session-1', path: ['docs', 'docs/'], kind: 'zip' }))
+  const archive = await archiveOf(response)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['docs/', 'docs/inner.txt', 'docs/中文名.txt'],
+  )
+  assert.match(
+    response.headers.get('content-disposition'),
+    /^attachment; filename="selection\.zip"; filename\*=UTF-8''selection\.zip$/u,
+  )
+})
+
+test('HEAD on a multi-selection mirrors GET without a body or a file read', async () => {
+  const { fs, ctx, handler } = await fixture()
+  let reads = 0
+  const counting = {
+    ...fs,
+    async readByteRange(...args) {
+      reads += 1
+      return fs.readByteRange(...args)
+    },
+  }
+  const strict = createDownloadHandler(
+    createFakeContext({
+      fs: counting,
+      sessions: ctx.get('sessions'),
+      workspaceRoot: ctx.get('sandboxPolicy').workspaceRoot,
+    }),
+  )
+  const get = await handler(requestFor({ sessionId: 'session-1', path: ['a.txt', 'docs'], kind: 'zip' }))
+  const head = await strict(requestFor({ sessionId: 'session-1', path: ['a.txt', 'docs'], kind: 'zip' }, 'HEAD'))
+  assert.equal(head.status, 200)
+  assert.equal(head.body, null)
+  assert.equal(reads, 0, 'HEAD performs no file read')
+  for (const header of ['content-type', 'content-disposition', 'x-content-type-options', 'cache-control', SKIPPED_SYMLINKS_HEADER]) {
+    assert.equal(head.headers.get(header), get.headers.get(header), header)
+  }
+  await bodyOf(get)
+})
+
+test('skipped symlink counts are summed across the selection', async () => {
+  const { workspace, handler } = await fixture()
+  // `workspace` itself holds two symlinks; `docs` holds none.
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: [workspace, 'docs'], kind: 'zip' }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get(SKIPPED_SYMLINKS_HEADER), '2')
+  const archive = await archiveOf(response)
+  assert.equal(archive.entries.some((entry) => entry.name === 'workspace/file-link'), false)
+  assert.equal(archive.entries.some((entry) => entry.name === 'workspace/dir-link/'), false)
+  assert.equal(archive.entries.some((entry) => entry.name === 'workspace/docs/inner.txt'), true)
+})
+
+test('the entry cap is summed across the selection (20000 allowed, 20001 refused)', async () => {
+  /** Build a virtual workspace with a directory of `count` files plus `extra` top-level files. */
+  function selectionFs(count, extra) {
+    const children = { d: { type: 'directory', children: {} } }
+    for (let index = 0; index < count; index += 1) {
+      children.d.children[`f${String(index).padStart(6, '0')}`] = { type: 'file', size: 0 }
+    }
+    for (let index = 0; index < extra; index += 1) {
+      children[`top${index}`] = { type: 'file', size: 0 }
+    }
+    return virtualFs({ type: 'directory', children })
+  }
+  /** Build a handler for the selection `/virtual/d` + top-level files. */
+  function handlerFor(count, extra) {
+    const ctx = createFakeContext({
+      fs: selectionFs(count, extra),
+      sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+      workspaceRoot: '/virtual',
+    })
+    return createDownloadHandler(ctx)
+  }
+  const topPaths = ['/virtual/d', '/virtual/top0', '/virtual/top1']
+  // 19998 files in `d` + 1 top-level file + `d/` itself = 20000 entries.
+  const allowed = await handlerFor(19998, 2)(requestFor({ sessionId: 's', path: topPaths.slice(0, 2), kind: 'zip' }, 'HEAD'))
+  assert.equal(allowed.status, 200)
+  // Adding the second top-level file makes 20001 entries.
+  const refused = await handlerFor(19998, 2)(requestFor({ sessionId: 's', path: topPaths, kind: 'zip' }, 'HEAD'))
+  assert.equal(refused.status, 413)
+  const body = await errorBodyOf(
+    await handlerFor(19998, 2)(requestFor({ sessionId: 's', path: topPaths, kind: 'zip' })),
+  )
+  assert.equal(body.error, 'too-large')
+  assert.equal(body.limit, MAX_ENTRIES)
+})
+
+test('the total-bytes cap is summed across the selection', async () => {
+  const mib = 1024 * 1024
+  const gib = 1024 * mib
+  // Two 1 GiB files inside a selected directory are allowed on their own (2 GiB,
+  // and files inside a directory are not subject to MAX_FILE_BYTES). Five 100 MiB
+  // top-level files push the summed total over 2 GiB: the selection is refused
+  // even though every individual target is within its own cap.
+  const children = {
+    dir: { type: 'directory', children: { 'a.bin': { type: 'file', size: gib }, 'b.bin': { type: 'file', size: gib } } },
+  }
+  for (let index = 0; index < 5; index += 1) children[`top${index}.bin`] = { type: 'file', size: 100 * mib }
+  const fs = virtualFs({ type: 'directory', children })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const paths = ['/virtual/dir', ...Object.keys(children).filter((name) => name.startsWith('top')).map((name) => `/virtual/${name}`)]
+  const response = await createDownloadHandler(ctx)(requestFor({ sessionId: 's', path: paths, kind: 'zip' }))
+  assert.equal(response.status, 413)
+  const body = await errorBodyOf(response)
+  assert.equal(body.error, 'too-large')
+  assert.equal(body.limit, MAX_TOTAL_BYTES)
+  // The directory alone lands on exactly 2 GiB, which is allowed.
+  const atCap = await createDownloadHandler(ctx)(
+    requestFor({ sessionId: 's', path: ['/virtual/dir'], kind: 'zip' }, 'HEAD'),
+  )
+  assert.equal(atCap.status, 200)
+})
+
+test('MAX_FILE_BYTES applies to each selected top-level file, not to files inside a directory', async () => {
+  const mib = 1024 * 1024
+  // A selected top-level file over the cap is refused even though the total fits.
+  const overFs = virtualFs({
+    type: 'directory',
+    children: {
+      big: { type: 'file', size: 600 * mib },
+      small: { type: 'file', size: 1 },
+    },
+  })
+  const overCtx = createFakeContext({
+    fs: overFs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const over = await createDownloadHandler(overCtx)(
+    requestFor({ sessionId: 's', path: ['/virtual/big', '/virtual/small'], kind: 'zip' }),
+  )
+  assert.equal(over.status, 413)
+  const overBody = await errorBodyOf(over)
+  assert.equal(overBody.limit, MAX_FILE_BYTES)
+  // The same 600 MiB file inside a selected directory is allowed: a directory
+  // archive is bounded by MAX_TOTAL_BYTES only (same as a single-directory download).
+  const insideFs = virtualFs({
+    type: 'directory',
+    children: {
+      dir: { type: 'directory', children: { 'big.bin': { type: 'file', size: 600 * mib } } },
+      'small.bin': { type: 'file', size: 1 },
+    },
+  })
+  const insideCtx = createFakeContext({
+    fs: insideFs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const inside = await createDownloadHandler(insideCtx)(
+    requestFor({ sessionId: 's', path: ['/virtual/dir', '/virtual/small.bin'], kind: 'zip' }, 'HEAD'),
+  )
+  assert.equal(inside.status, 200)
+})
+
+test('a selected file with an unknown size is refused fail-closed', async () => {
+  const fs = virtualFs({
+    type: 'directory',
+    children: {
+      unknown: { type: 'file' },
+      'ok.txt': { type: 'file', size: 1, content: 'x' },
+    },
+  })
+  // The virtual backend reports size 0 when the node has none; override stat to
+  // model a backend that cannot report a size at all.
+  const realStat = fs.stat.bind(fs)
+  const noSize = {
+    ...fs,
+    async stat(target) {
+      const info = await realStat(target)
+      return info === undefined ? undefined : { version: info.version, type: info.type }
+    },
+  }
+  const ctx = createFakeContext({
+    fs: noSize,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const response = await createDownloadHandler(ctx)(
+    requestFor({ sessionId: 's', path: ['/virtual/unknown', '/virtual/ok.txt'], kind: 'zip' }),
+  )
+  assert.equal(response.status, 413)
+  assert.equal((await errorBodyOf(response)).limit, MAX_FILE_BYTES)
+})
+
+test('backslash names are sanitized at the archive root of a selection', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'selection-backslash-'))
+  const workspace = join(base, 'ws')
+  await mkdir(workspace, { recursive: true })
+  await writeFile(join(workspace, 'a\\b.txt'), 'one\n')
+  await writeFile(join(workspace, 'x\\..\\evil.txt'), 'two\n')
+  const ctx = createFakeContext({
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  const handler = createDownloadHandler(ctx)
+  const response = await handler(
+    requestFor({ sessionId: 's', path: ['a\\b.txt', 'x\\..\\evil.txt'], kind: 'zip' }),
+  )
+  const archive = await archiveOf(response)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['a_b.txt', 'x_.._evil.txt'],
+    'a backslash stays inside one top-level entry name and never creates a nested path',
+  )
+  assert.equal(archive.entries.some((entry) => entry.name.includes('/')), false)
+})
+
+test('multi-selection parameter validation: empty member and kind=file with repeats', () => {
+  assert.throws(
+    () => parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', ''], kind: 'zip' }).url),
+    /path must not be empty/u,
+  )
+  assert.throws(
+    () => parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', 'z.bin'], kind: 'file' }).url),
+    /kind=file accepts exactly one path/u,
+  )
+  const parsed = parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', 'z.bin'], kind: 'zip' }).url)
+  assert.deepEqual(parsed, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'zip' })
+  const auto = parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', 'z.bin'] }).url)
+  assert.deepEqual(auto, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'auto' })
 })

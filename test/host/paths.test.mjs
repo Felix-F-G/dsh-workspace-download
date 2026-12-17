@@ -16,6 +16,7 @@ import { test } from 'node:test'
 
 import {
   asciiFallbackFilename,
+  canonicalBasename,
   contentDisposition,
   DEFAULT_FILENAME,
   downloadFilename,
@@ -164,6 +165,13 @@ test('the directory fence accepts descendants and refuses symlink escapes', asyn
   await symlink(outside, escapingLink)
   const escapingTarget = await resolveTarget(fs, escapingLink, root)
   assert.equal(await isTargetContained(fs, root, escapingTarget), false, 'a link to an outside directory is fenced')
+})
+
+test('canonicalBasename keeps a POSIX backslash inside one file name', () => {
+  assert.equal(canonicalBasename('/a/b/file.txt'), 'file.txt')
+  assert.equal(canonicalBasename('/a/b/dir/'), 'dir')
+  const expected = process.platform === 'win32' ? 'b.txt' : 'a\\b.txt'
+  assert.equal(canonicalBasename('/a/b/a\\b.txt'), expected)
 })
 
 test('targetBasename handles both separator spellings and trailing slashes', () => {
