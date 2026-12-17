@@ -404,6 +404,7 @@ window.__ModuleLoader__.load({
       '.dshwd-recentItem:hover .dshwd-recentRetry,.dshwd-recentItem:focus-visible .dshwd-recentRetry{color:var(--dsw-alias-label-primary)}',
       '.dshwd-recentEmpty{color:var(--dsw-alias-label-tertiary);padding:8px 10px;font-size:12px;white-space:nowrap}',
       '.dshwd-retryError{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px}',
+      '.dshwd-staleNote{display:flex;align-items:center;justify-content:space-between;gap:8px}',
     ].join('')
 
     /**
@@ -2759,11 +2760,18 @@ window.__ModuleLoader__.load({
           }),
         })
       const staleNote = listing.status === 'ready' && listing.stale === true
-        ? jsx.jsx('p', {
-          className: 'dshwd-note',
+        ? jsx.jsxs('div', {
+          className: 'dshwd-note dshwd-staleNote',
           role: 'status',
           'data-workspace-download': 'stale',
-          children: t('pane.stale'),
+          children: [
+            jsx.jsx('span', { children: t('pane.stale') }),
+            jsx.jsx(primitives.Button, {
+              size: 'sm',
+              onClick: () => onReload(),
+              children: t('action.retry'),
+            }),
+          ],
         })
         : null
       const body = []
@@ -3401,7 +3409,21 @@ window.__ModuleLoader__.load({
       const entries = filterEntries(ordered, props.filter)
       const rows = []
       if (level.stale === true) {
-        rows.push(jsx.jsx('li', { key: 'stale', className: 'dshwd-note', 'data-files-row': 'stale', children: props.t('pane.stale') }))
+        rows.push(jsx.jsxs('li', {
+          key: 'stale',
+          className: 'dshwd-note dshwd-staleNote',
+          'data-files-row': 'stale',
+          children: [
+            jsx.jsx('span', { children: props.t('pane.stale') }),
+            jsx.jsx(primitives.Button, {
+              size: 'sm',
+              onClick: () => {
+                if (typeof props.onRetry === 'function') props.onRetry(props.path)
+              },
+              children: props.t('tree.retry'),
+            }),
+          ],
+        }))
       }
       if (entries.length === 0) {
         rows.push(ordered.length === 0
@@ -4015,9 +4037,15 @@ window.__ModuleLoader__.load({
       }, [sessionId])
       const closeRecent = react.useCallback(() => setRecentOpen(false), [])
       const openRecent = react.useCallback(() => setRecentOpen(true), [])
-      // Bound the first paint: `now` is captured once so the relative labels do not
-      // tick on every render (the menu is short-lived, like the official list).
-      const recentNow = react.useMemo(() => Date.now(), [recentVersion, recentOpen])
+      // Relative labels refresh while the menu is open (v0.8.0: a 30 s ticker; the
+      // menu is short-lived, so nothing ticks while it is closed).
+      const [recentNow, setRecentNow] = react.useState(() => Date.now())
+      react.useEffect(() => {
+        if (!recentOpen) return undefined
+        setRecentNow(Date.now())
+        const timer = setInterval(() => setRecentNow(Date.now()), 30000)
+        return () => clearInterval(timer)
+      }, [recentOpen, recentVersion])
       // The retry of a recent-download row runs through the page's own action: the
       // menu closes on the row click, so the confirm modal and the error line must
       // live at page level, not inside the row (v0.7.0).

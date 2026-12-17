@@ -339,7 +339,7 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
   printf -- '- single-owner lock: `%s` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$E2E_LOCK"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
-  printf -- '- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0 + persistence suites): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf -- '- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0/v0.7.0 + persistence suites): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf -- '- filesTree marker suite ([12][13][14]): pass=%s fail=%s\n' "$MARKER_PASS" "$MARKER_FAIL"
   if [ "$TAKEOVER_RERUN_STATUS" = "skipped" ]; then
     printf -- '- takeover re-run of the download suite: skipped (QA_E2E_TAKEOVER_RERUN=0)\n\n'

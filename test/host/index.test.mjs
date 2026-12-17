@@ -523,3 +523,38 @@ test('apply passes maxFileBytes and maxTotalBytes to the route handler', async (
   assert.equal((await get(invalid, { sessionId: 's', path: 'five.txt' })).status, 200)
   assert.equal((await get(invalid, { sessionId: 's', path: '.', kind: 'zip' })).status, 200)
 })
+
+// --- v0.8.0: config warnings reach the console as well as the plugin logger ------
+
+test('an invalid config value warns through the plugin logger and mirrors to console.warn', () => {
+  const { ctx } = fakeHost()
+  const logged = []
+  const consoleCalls = []
+  ctx.logger.warn = (message) => logged.push(message)
+  const previous = console.warn
+  console.warn = (message) => consoleCalls.push(message)
+  try {
+    assert.equal(configuredMaxEntries(ctx, { maxEntries: 0 }), MAX_ENTRIES)
+    assert.equal(configuredByteLimit(ctx, { maxFileBytes: 0 }, 'maxFileBytes', MAX_FILE_BYTES), MAX_FILE_BYTES)
+  } finally {
+    console.warn = previous
+  }
+  assert.equal(logged.length, 2, 'the plugin logger still receives the warning')
+  assert.match(logged[0], /maxEntries config value must be an integer between 1 and 65535/u)
+  assert.equal(consoleCalls.length, 2, 'the console mirror is written once per warning')
+  assert.match(consoleCalls[0], /^\[workspace-download\] the maxEntries config value/u)
+  assert.match(consoleCalls[1], /^\[workspace-download\] the maxFileBytes config value/u)
+})
+
+test('a throwing console.warn does not break configuration resolution', () => {
+  const { ctx, warnings } = fakeHost()
+  const previous = console.warn
+  console.warn = () => { throw new Error('console exploded') }
+  try {
+    assert.doesNotThrow(() => configuredMaxEntries(ctx, { maxEntries: 0 }))
+  } finally {
+    console.warn = previous
+  }
+  assert.equal(warnings.length, 1)
+  assert.equal(configuredMaxEntries(ctx, { maxEntries: 0 }), MAX_ENTRIES)
+})

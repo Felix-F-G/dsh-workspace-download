@@ -16,7 +16,7 @@
  * (the marker and maxEntries suites own it at other times); every test restores `[]`.
  */
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test as nodeTest } from 'node:test'
 
@@ -25,6 +25,7 @@ import {
   COOKIE_JAR,
   LIMITS,
   QA,
+  ROOT,
   ROUTE,
   fixtures,
   parseDisposition,
@@ -115,6 +116,34 @@ function restorePatch() {
 
 function writeWorkspaceConfig(configLines) {
   writeFileSync(PATCH_FILE, `- id: workspace-download\n  config:\n${configLines.map((line) => `    ${line}\n`).join('')}`)
+}
+
+/**
+ * Link the QA-only `workspaceChanges` stub package into the isolated profile's
+ * node_modules so the loader can import it by name (v0.7.0 changed-file cases).
+ */
+function ensureChangesStubLinked() {
+  const link = path.join(QA, 'home', 'profiles', 'web', 'node_modules', 'dsh-qa-workspace-changes-stub')
+  const target = path.join(ROOT, 'scripts', 'qa-workspace-changes-stub')
+  let linked = false
+  try {
+    linked = lstatSync(link).isSymbolicLink()
+  } catch {
+    linked = false
+  }
+  if (!linked && !existsSync(link)) symlinkSync(target, link, 'dir')
+}
+
+/** Write the patch that disables the real workspace-changes and inserts the QA stub. */
+function writeChangesStubPatch() {
+  writeFileSync(PATCH_FILE, [
+    '- id: workspace-changes',
+    '  disabled: true',
+    '- insert:',
+    '    - id: qa-workspace-changes',
+    '      name: dsh-qa-workspace-changes-stub',
+    '',
+  ].join('\n'))
 }
 
 /** Assert the boot log still shows zero activation failures. */
@@ -412,4 +441,60 @@ test('[44] maxFileBytes and maxTotalBytes move the 413 limits through a live pat
   assert.equal(assertError(restoredDir.response, 413, 'too-large', oversizeDirUrl).limit, 2147483648, 'restored default maxTotalBytes')
   assertCleanBootLog('byte caps restore')
   console.log('[evidence] maxFileBytes/maxTotalBytes: limits 100/500 via HMR (pid unchanged); independent; Range still 413; invalid values fall back to 512MiB/2GiB; [] restored')
+})
+
+// --- [45] kind=deliverable: changed-file success through the QA stub ----------
+
+test('[45] kind=deliverable changed source downloads the summarized file (QA workspaceChanges stub)', async () => {
+  ensureChangesStubLinked()
+  const pidBefore = instancePid()
+  const seq = 2
+  const reportUrl = deliverableUrl({ seq, index: 0, source: 'changed' })
+  const chineseUrl = deliverableUrl({ seq, index: 1, source: 'changed' })
+  const dirUrl = deliverableUrl({ seq, index: 2, source: 'changed' })
+  const missingUrl = deliverableUrl({ seq, index: 3, source: 'changed' })
+  const reportBytes = readFileSync(path.join(WORKSPACE, FILES.deliverableReport))
+  const chineseBytes = readFileSync(path.join(WORKSPACE, FILES.deliverableChinese))
+
+  // Before the stub patch the real service has no summary for the fixture session.
+  assertError(await request(reportUrl), 404, 'not-found', reportUrl)
+
+  writeChangesStubPatch()
+  const live = await waitFor('changed summary via QA stub', () => reportUrl, (response) => response.status === 200)
+  assert.equal(live.response.status, 200, `changed report must be 200; got ${live.response.status}\nrepro: ${repro(reportUrl)}`)
+  assert.equal(sha256(live.response.bytes), sha256(reportBytes), 'changed report bytes must match the fixture file')
+  assert.equal(live.response.header('content-type'), 'application/octet-stream', 'changed file content-type')
+  assert.equal(live.response.header('accept-ranges'), 'bytes', 'changed file advertises Range support')
+  const disposition = parseDisposition(live.response.header('content-disposition'))
+  assert.equal(disposition.extended ?? disposition.fallback, 'report.txt', `changed report filename must be report.txt; got ${live.response.header('content-disposition')}`)
+  assert.equal(instancePid(), pidBefore, 'the stub patch must reload through HMR without a restart')
+
+  // UTF-8 name, directory 409, missing 404.
+  const chinese = await request(chineseUrl)
+  assert.equal(chinese.status, 200, `changed UTF-8 file must be 200; got ${chinese.status}`)
+  assert.equal(sha256(chinese.bytes), sha256(chineseBytes), 'changed UTF-8 bytes must match')
+  assert.equal(parseDisposition(chinese.header('content-disposition')).extended, FILES.deliverableChineseBaseName, 'changed UTF-8 filename*')
+  assertError(await request(dirUrl), 409, 'not-regular-file', dirUrl)
+  assertError(await request(missingUrl), 404, 'not-found', missingUrl)
+
+  // Range + HEAD parity on the changed file.
+  const range = await request(reportUrl, { headers: { Range: 'bytes=0-5' } })
+  assert.equal(range.status, 206, `changed Range must be 206; got ${range.status}`)
+  assert.equal(range.text(), reportBytes.subarray(0, 6).toString('utf8'), 'changed Range body window')
+  assert.equal(range.header('content-range'), `bytes 0-5/${reportBytes.length}`, 'changed Range content-range')
+  const head = await request(reportUrl, { method: 'HEAD' })
+  assert.equal(head.status, 200, `HEAD changed file must be 200; got ${head.status}`)
+  assert.equal(head.bytes.length, 0, 'HEAD must have no body')
+  for (const name of ['content-type', 'content-disposition', 'accept-ranges']) {
+    assert.equal(head.header(name), live.response.header(name), `HEAD ${name} must match GET`)
+  }
+  assertCleanBootLog('changed stub active')
+
+  // Restore the default patch: the real service returns and the summary disappears.
+  restorePatch()
+  const restored = await waitFor('changed summary gone after restore', () => reportUrl, (response) => response.status === 404)
+  assert.equal(restored.response.status, 404, 'restored default must answer 404 again')
+  assertCleanBootLog('changed stub restored')
+  assert.equal(instancePid(), pidBefore, 'restoring the patch must not restart the instance')
+  console.log('[evidence] kind=deliverable changed (QA workspaceChanges stub): 200 report/UTF-8, dir 409, missing 404, Range 206, HEAD parity; [] restored')
 })

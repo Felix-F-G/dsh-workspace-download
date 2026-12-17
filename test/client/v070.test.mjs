@@ -88,7 +88,8 @@ test('the page keeps cached entries on a failed refresh with a stale note', () =
   }))
   const stale = findByProp(page, 'data-workspace-download', 'stale')
   assert.equal(stale.length, 1)
-  assert.equal(stale[0].props.children, 'copy:pane.stale')
+  assert.ok(JSON.stringify(stale[0]).includes('copy:pane.stale'), 'the stale note carries its copy')
+  assert.ok(findAll(stale[0], 'Button').length === 1, 'the stale note offers a retry button')
   // The cached row is still rendered, not replaced by an error state.
   assert.ok(JSON.stringify(page).includes('notes.md'))
   assert.equal(findByProp(page, 'data-workspace-download', 'failed').length, 0)
@@ -154,7 +155,8 @@ test('the tree view shows a stale note above the cached rows', () => {
   }))
   const stale = findByProp(tree, 'data-files-row', 'stale')
   assert.equal(stale.length, 1)
-  assert.equal(stale[0].props.children, 'copy:pane.stale')
+  assert.ok(JSON.stringify(stale[0]).includes('copy:pane.stale'), 'the stale row carries its copy')
+  assert.ok(findAll(stale[0], 'Button').length === 1, 'the stale row offers a retry button')
   assert.ok(JSON.stringify(tree).includes('notes.md'), 'the cached row stays visible')
 })
 
