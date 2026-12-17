@@ -123,6 +123,17 @@ window.__ModuleLoader__.load({
       'sort.mtime': '修改时间',
       'sort.asc': '升序',
       'sort.desc': '降序',
+      'compression.label': '不压缩（ZIP store，更快）',
+      'compression.toggle': '切换 ZIP 压缩选项',
+      'recent.title': '最近下载',
+      'recent.empty': '还没有下载记录',
+      'recent.retry': '重试',
+      'recent.clear': '清空记录',
+      'recent.failed': '失败',
+      'recent.ok': '成功',
+      'recent.items': '{count} 项',
+      'deliverable.download': '下载',
+      'deliverable.downloadAria': '下载此文件',
       'filter.noMatch': '没有匹配项',
       'exclude.title': '排除规则',
       'exclude.toggleAria': '排除规则',
@@ -211,6 +222,17 @@ window.__ModuleLoader__.load({
       'sort.mtime': 'Modified',
       'sort.asc': 'Ascending',
       'sort.desc': 'Descending',
+      'compression.label': 'No compression (ZIP store, faster)',
+      'compression.toggle': 'Toggle ZIP compression',
+      'recent.title': 'Recent downloads',
+      'recent.empty': 'No downloads yet',
+      'recent.retry': 'Retry',
+      'recent.clear': 'Clear history',
+      'recent.failed': 'Failed',
+      'recent.ok': 'Done',
+      'recent.items': '{count} items',
+      'deliverable.download': 'Download',
+      'deliverable.downloadAria': 'Download this file',
       'filter.noMatch': 'No matches',
       'exclude.title': 'Exclusions',
       'exclude.toggleAria': 'Exclusions',
@@ -1094,13 +1116,172 @@ window.__ModuleLoader__.load({
      * @param params - session, target `path` or `paths`, and kind.
      * @returns the relative URL, never leading with a slash.
      */
+    /**
+     * Normalize a deliverables download target (v0.6.0, SPEC 2.16).
+     * @param value - `{seq, index, source}` or anything else.
+     * @returns `{seq, index, source}` or undefined when the value is not a target.
+     */
+    function normalizeDeliverable(value) {
+      if (value === undefined || value === null || typeof value !== 'object') return undefined
+      const source = value.source === 'changed' ? 'changed' : value.source === 'presented' ? 'presented' : undefined
+      const seq = Number(value.seq)
+      const index = Number(value.index)
+      if (source === undefined || !Number.isSafeInteger(seq) || seq < 0 || !Number.isSafeInteger(index) || index < 0) return undefined
+      return { seq, index, source }
+    }
+
+    /** localStorage key of the compression preference. */
+    const COMPRESSION_STORAGE_KEY = 'dsh-workspace-download.compression'
+    /** localStorage key of the recent-downloads list. */
+    const RECENT_STORAGE_KEY = 'dsh-workspace-download.recent'
+    /** Most recent downloads kept. */
+    const RECENT_LIMIT = 10
+
+    /**
+     * Read one preference from localStorage, falling back when storage is unavailable.
+     * @param key - storage key.
+     * @returns the stored string, or undefined.
+     */
+    function readStoredString(key) {
+      try {
+        const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : undefined
+        if (storage === undefined || storage === null || typeof storage.getItem !== 'function') return undefined
+        const value = storage.getItem(key)
+        return typeof value === 'string' ? value : undefined
+      } catch (error) {
+        return undefined
+      }
+    }
+
+    /**
+     * Write one preference to localStorage, ignoring storage failures.
+     * @param key - storage key.
+     * @param value - string to store.
+     */
+    function writeStoredString(key, value) {
+      try {
+        const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : undefined
+        if (storage === undefined || storage === null || typeof storage.setItem !== 'function') return
+        storage.setItem(key, value)
+      } catch (error) {
+        // Storage is optional: the preference simply does not persist.
+      }
+    }
+
+    /** Compression preference shared by both surfaces; `store` = no ZIP compression. */
+    let compressionPreference = readStoredString(COMPRESSION_STORAGE_KEY) === 'store' ? 'store' : 'deflate'
+    const compressionListeners = new Set()
+
+    /** @returns the current compression preference. */
+    function compressionSnapshot() {
+      return compressionPreference
+    }
+
+    /**
+     * Subscribe to compression preference changes.
+     * @param listener - called after a change.
+     * @returns disposer.
+     */
+    function subscribeCompression(listener) {
+      compressionListeners.add(listener)
+      return () => compressionListeners.delete(listener)
+    }
+
+    /**
+     * Set the compression preference and persist it.
+     * @param value - `'store'` or anything else for `'deflate'`.
+     */
+    function setCompressionPreference(value) {
+      const next = value === 'store' ? 'store' : 'deflate'
+      if (next === compressionPreference) return
+      compressionPreference = next
+      writeStoredString(COMPRESSION_STORAGE_KEY, next)
+      for (const listener of [...compressionListeners]) listener()
+    }
+
+    /** Recent downloads (newest first), persisted in localStorage. */
+    let recentDownloads = loadRecentDownloads()
+    const recentListeners = new Set()
+
+    /**
+     * Read the persisted recent-downloads list.
+     * @returns an array of entries (never throws).
+     */
+    function loadRecentDownloads() {
+      const raw = readStoredString(RECENT_STORAGE_KEY)
+      if (raw === undefined) return []
+      try {
+        const parsed = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        return parsed.filter((entry) => entry !== null && typeof entry === 'object'
+          && typeof entry.sessionId === 'string' && typeof entry.at === 'number'
+          && Array.isArray(entry.paths)).slice(0, RECENT_LIMIT)
+      } catch (error) {
+        return []
+      }
+    }
+
+    /** @returns a copy of the recent-downloads list. */
+    function recentDownloadsSnapshot() {
+      return recentDownloads.map((entry) => ({ ...entry }))
+    }
+
+    /**
+     * Subscribe to recent-downloads changes.
+     * @param listener - called after a change.
+     * @returns disposer.
+     */
+    function subscribeRecent(listener) {
+      recentListeners.add(listener)
+      return () => recentListeners.delete(listener)
+    }
+
+    /**
+     * Record one finished download attempt (newest first, capped at RECENT_LIMIT).
+     * @param entry - `{sessionId, paths, kind, compression, deliverable?, names, at, ok, message?}`.
+     */
+    function recordRecentDownload(entry) {
+      if (entry === undefined || entry === null || typeof entry.sessionId !== 'string') return
+      const record = {
+        sessionId: entry.sessionId,
+        paths: Array.isArray(entry.paths) ? entry.paths : [],
+        kind: typeof entry.kind === 'string' ? entry.kind : 'zip',
+        compression: entry.compression === 'store' ? 'store' : 'deflate',
+        names: Array.isArray(entry.names) ? entry.names.slice(0, 5) : [],
+        at: typeof entry.at === 'number' ? entry.at : Date.now(),
+        ok: entry.ok !== false,
+      }
+      if (entry.deliverable !== undefined && entry.deliverable !== null) record.deliverable = entry.deliverable
+      if (typeof entry.message === 'string' && entry.message !== '') record.message = entry.message
+      recentDownloads = [record, ...recentDownloads].slice(0, RECENT_LIMIT)
+      writeStoredString(RECENT_STORAGE_KEY, JSON.stringify(recentDownloads))
+      for (const listener of [...recentListeners]) listener()
+    }
+
+    /** Clear the recent-downloads list. */
+    function clearRecentDownloads() {
+      recentDownloads = []
+      writeStoredString(RECENT_STORAGE_KEY, '[]')
+      for (const listener of [...recentListeners]) listener()
+    }
+
     function downloadUrl(params) {
       const query = new URLSearchParams()
       if (typeof params.sessionId === 'string' && params.sessionId !== '') {
         query.set('sessionId', params.sessionId)
       }
+      const deliverable = normalizeDeliverable(params.deliverable)
+      if (deliverable !== undefined) {
+        // SPEC 2.16: coordinates instead of a path.
+        query.set('seq', String(deliverable.seq))
+        query.set('index', String(deliverable.index))
+        query.set('source', deliverable.source)
+        query.set('kind', 'deliverable')
+        return `${DOWNLOAD_ROUTE}?${query.toString()}`
+      }
       for (const path of normalizeDownloadPaths(params)) query.append('path', path)
       for (const segment of normalizeExcludeList(params.exclude)) query.append('exclude', segment)
+      if (params.compression === 'store') query.set('compression', 'store')
       if (typeof params.kind === 'string' && params.kind !== '') {
         query.set('kind', params.kind)
       }
@@ -1265,13 +1446,19 @@ window.__ModuleLoader__.load({
     async function requestDownload(options) {
       const source = options === undefined || options === null ? {} : options
       const paths = normalizeDownloadPaths(source)
+      const deliverable = normalizeDeliverable(source.deliverable)
+      const compression = source.compression === 'store' || (source.compression === undefined && compressionSnapshot() === 'store')
+        ? 'store'
+        : 'deflate'
       const relative = downloadUrl({
         sessionId: source.sessionId,
         paths,
         exclude: source.exclude,
+        compression: deliverable === undefined && paths.length > 0 ? compression : undefined,
         kind: source.kind,
+        deliverable,
       })
-      const duplicateName = duplicateSelectionName(paths)
+      const duplicateName = deliverable === undefined ? duplicateSelectionName(paths) : undefined
       if (duplicateName !== undefined) {
         return { ok: false, status: 0, code: DUPLICATE_SELECTION_CODE, message: duplicateName }
       }
@@ -1349,6 +1536,37 @@ window.__ModuleLoader__.load({
      * @param options - session, target `path` or `paths`, kind and copy.
      * @returns the state, the retryable gesture and its dismissal.
      */
+    /**
+     * Build the recent-download record for one attempt.
+     * @param options - the action options (session, paths, kind, deliverable, t).
+     * @param paths - normalized target paths.
+     * @param deliverable - normalized deliverable coordinates, when present.
+     * @param compression - effective compression preference.
+     * @param filename - settled download filename, when known.
+     * @param ok - whether the attempt succeeded.
+     * @param message - failure message when it failed.
+     * @returns the record to store.
+     */
+    function recentEntryFor(options, paths, deliverable, compression, filename, ok, message) {
+      const names = paths.map((path) => {
+        const trimmed = String(path).replace(/[/\\]+$/u, '')
+        const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+        return cut === -1 ? trimmed : trimmed.slice(cut + 1)
+      })
+      if (deliverable !== undefined && filename !== undefined && filename !== '') names.splice(0, names.length, filename)
+      return {
+        sessionId: options.sessionId,
+        paths,
+        kind: deliverable !== undefined ? 'deliverable' : (options.kind === 'file' ? 'file' : options.kind === 'auto' ? 'auto' : 'zip'),
+        compression: compression === 'store' ? 'store' : 'deflate',
+        deliverable,
+        names,
+        at: Date.now(),
+        ok,
+        message,
+      }
+    }
+
     function useDownloadAction(options) {
       const [state, setState] = react.useState({ status: 'idle' })
       const controllerRef = react.useRef(undefined)
@@ -1356,6 +1574,9 @@ window.__ModuleLoader__.load({
       const pathsKey = paths.join('\u0000')
       const exclude = normalizeExcludeList(options.exclude)
       const excludeKey = exclude.join('\u0000')
+      const deliverable = normalizeDeliverable(options.deliverable)
+      const deliverableKey = deliverable === undefined ? '' : `${deliverable.source}:${deliverable.seq}:${deliverable.index}`
+      const compression = options.compression === 'store' ? 'store' : undefined
       react.useEffect(() => () => {
         const controller = controllerRef.current
         if (controller !== undefined) controller.abort()
@@ -1364,17 +1585,21 @@ window.__ModuleLoader__.load({
         const sessionId = options.sessionId
         if (typeof sessionId !== 'string' || sessionId === '') return
         const target = normalizeDownloadPaths(options)
-        if (target.length === 0) return
+        const targetDeliverable = normalizeDeliverable(options.deliverable)
+        if (target.length === 0 && targetDeliverable === undefined) return
         const previous = controllerRef.current
         if (previous !== undefined) previous.abort()
         const controller = typeof AbortController === 'function' ? new AbortController() : undefined
         controllerRef.current = controller
         setState({ status: 'downloading' })
+        const effectiveCompression = options.compression === 'store' ? 'store' : compressionSnapshot()
         const result = await requestDownload({
           sessionId,
           paths: target,
           exclude: normalizeExcludeList(options.exclude),
-          kind: options.kind,
+          kind: targetDeliverable !== undefined ? 'deliverable' : options.kind,
+          deliverable: targetDeliverable,
+          compression: targetDeliverable === undefined ? effectiveCompression : undefined,
           signal: controller !== undefined ? controller.signal : undefined,
         })
         if (controller !== undefined && controller.signal.aborted === true) return
@@ -1390,21 +1615,26 @@ window.__ModuleLoader__.load({
               entries: typeof result.entries === 'number' ? result.entries : 0,
               totalBytes: typeof result.totalBytes === 'number' ? result.totalBytes : 0,
               notice,
+              pendingRecord: recentEntryFor(options, target, targetDeliverable, effectiveCompression, result.filename, true),
             })
             return
           }
           triggerBrowserDownload(result.url, result.filename)
+          recordRecentDownload(recentEntryFor(options, target, targetDeliverable, effectiveCompression, result.filename, true))
           setState(notice !== undefined ? { status: 'idle', notice } : { status: 'idle' })
           return
         }
-        setState({ status: 'error', message: failureText(options.t, result) })
-      }, [options.sessionId, pathsKey, excludeKey, options.kind, options.t])
+        const message = failureText(options.t, result)
+        recordRecentDownload(recentEntryFor(options, target, targetDeliverable, effectiveCompression, '', false, message))
+        setState({ status: 'error', message })
+      }, [options.sessionId, pathsKey, excludeKey, deliverableKey, options.kind, options.compression, options.t])
       const dismiss = react.useCallback(() => {
         setState({ status: 'idle' })
       }, [])
       const confirm = react.useCallback(() => {
         if (state === undefined || state === null || state.status !== 'confirm') return
         triggerBrowserDownload(state.url, state.filename)
+        if (state.pendingRecord !== undefined) recordRecentDownload(state.pendingRecord)
         setState(state.notice !== undefined ? { status: 'idle', notice: state.notice } : { status: 'idle' })
       }, [state])
       const cancel = react.useCallback(() => {
@@ -1570,6 +1800,25 @@ window.__ModuleLoader__.load({
               children: t('exclude.invalid'),
             })
             : null,
+          jsx.jsxs('label', {
+            className: 'dshwd-checkLabel dshwd-compression',
+            title: t('compression.toggle'),
+            'data-workspace-download': 'compression-toggle',
+            children: [
+              jsx.jsx('input', {
+                type: 'checkbox',
+                className: 'dshwd-check',
+                'data-compression': 'store',
+                'aria-label': t('compression.toggle'),
+                title: t('compression.toggle'),
+                checked: props.compression === 'store',
+                onChange: () => {
+                  if (typeof props.onToggleCompression === 'function') props.onToggleCompression()
+                },
+              }),
+              jsx.jsx('span', { children: t('compression.label') }),
+            ],
+          }),
         ],
       })
     }
@@ -1693,6 +1942,8 @@ window.__ModuleLoader__.load({
         paths,
         exclude: props.exclude,
         kind,
+        deliverable: props.deliverable,
+        compression: props.compression,
         t,
       })
       if (paths.length === 0) return null
@@ -1972,6 +2223,157 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * One recent-download record, with its retry control (v0.6.0).
+     * @param props - record, copy, session and retry gesture.
+     * @returns the row element.
+     */
+    function RecentDownloadRow(props) {
+      const t = props.t
+      const record = props.record
+      const names = Array.isArray(record.names) ? record.names : []
+      const label = names.length === 0
+        ? t('recent.items', { count: Array.isArray(record.paths) ? record.paths.length : 0 })
+        : names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`
+      const time = formatMtime(record.at)
+      return jsx.jsxs('li', {
+        className: 'dshwd-recentRow',
+        'data-workspace-download': 'recent-row',
+        children: [
+          jsx.jsx('span', {
+            className: 'dshwd-name dshwd-recentName',
+            title: label,
+            children: label,
+          }),
+          jsx.jsx('span', {
+            className: 'dshwd-recentMeta',
+            children: [
+              time === undefined ? null : jsx.jsx('span', { className: 'dshwd-mtime', children: time }),
+              record.ok === false
+                ? jsx.jsx('span', { className: 'dshwd-error', title: record.message, children: t('recent.failed') })
+                : jsx.jsx('span', { className: 'dshwd-size', children: t('recent.ok') }),
+            ],
+          }),
+          jsx.jsx(ToolbarDownloadButton, {
+            sessionId: props.sessionId,
+            paths: record.paths,
+            deliverable: record.deliverable,
+            kind: record.kind,
+            compression: record.compression,
+            label: t('recent.retry'),
+            ariaLabel: t('recent.retry'),
+            t,
+          }),
+        ],
+      })
+    }
+
+    /**
+     * The recent-downloads section of the download page (v0.6.0).
+     * @param props - copy, session, records, retry and clear gestures.
+     * @returns the section element.
+     */
+    function RecentDownloads(props) {
+      const t = props.t
+      const records = Array.isArray(props.records) ? props.records : []
+      const onClear = typeof props.onClear === 'function' ? props.onClear : () => {}
+      return jsx.jsxs('div', {
+        className: 'dshwd-recent',
+        'data-workspace-download': 'recent',
+        children: [
+          jsx.jsxs('div', {
+            className: 'dshwd-recentHeader',
+            children: [
+              jsx.jsx('span', { className: 'dshwd-excludeTitle', children: t('recent.title') }),
+              records.length === 0
+                ? null
+                : toolButton({
+                  kind: 'recent-clear',
+                  label: t('recent.clear'),
+                  icon: jsx.jsx(primitives.IconCloseOutlineRegular, {}),
+                  onClick: () => onClear(),
+                }),
+            ],
+          }),
+          records.length === 0
+            ? jsx.jsx('p', { className: 'dshwd-note', children: t('recent.empty') })
+            : jsx.jsx('ul', {
+              className: 'dshwd-excludeList',
+              children: records.map((record, index) => jsx.jsx(RecentDownloadRow, {
+                key: `${record.at}-${index}`,
+                record,
+                t,
+                sessionId: props.sessionId,
+              }, `${record.at}-${index}`)),
+            }),
+        ],
+      })
+    }
+
+    /**
+     * The deliverables download action (v0.6.0, SPEC 2.16): a single file resolved
+     * from a presented-file card or a changed-file review row.
+     * @param props - copy, session, source and coordinates.
+     * @returns the button element.
+     */
+    function DeliverableDownloadButton(props) {
+      const t = react.useMemo(() => slotCopy(props.t), [props.t])
+      const deliverable = normalizeDeliverable(props)
+      if (deliverable === undefined) return null
+      return jsx.jsx(ToolbarDownloadButton, {
+        sessionId: props.sessionId,
+        deliverable,
+        kind: 'deliverable',
+        label: t('deliverable.download'),
+        ariaLabel: t('deliverable.downloadAria'),
+        t,
+      })
+    }
+
+    /**
+     * Parse the coordinates out of a deliverables action URL (v0.6.0).
+     *
+     * The deliverables slot hands `actionUrl` = `api/present.open?sessionId=…&seq=…&index=…`
+     * (or `api/changes.open?…`); the file path itself is resolved on the Host by
+     * `kind=deliverable` (SPEC 2.16).
+     * @param actionUrl - the owner-provided action URL.
+     * @returns `{sessionId, seq, index}` or undefined when the URL is unusable.
+     */
+    function parseDeliverableActionUrl(actionUrl) {
+      if (typeof actionUrl !== 'string') return undefined
+      const question = actionUrl.indexOf('?')
+      if (question === -1) return undefined
+      const query = new URLSearchParams(actionUrl.slice(question + 1))
+      const sessionId = query.get('sessionId')
+      const seq = Number(query.get('seq'))
+      const index = Number(query.get('index'))
+      if (typeof sessionId !== 'string' || sessionId === '') return undefined
+      if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isSafeInteger(index) || index < 0) return undefined
+      return { sessionId, seq, index }
+    }
+
+    /**
+     * The deliverables download action (v0.6.0): downloads the file a presented-file
+     * card or a changed-file review row points at.
+     * @param props - owner props (`actionUrl`), standard props (`sessionId`, `t`) and `source`.
+     * @returns the button element, or null when the action URL is unusable.
+     */
+    function DeliverableAction(props) {
+      const t = react.useMemo(() => slotCopy(props.t), [props.t])
+      const coords = parseDeliverableActionUrl(props.actionUrl)
+      if (coords === undefined) return null
+      const sessionId = typeof props.sessionId === 'string' && props.sessionId !== '' ? props.sessionId : coords.sessionId
+      const source = props.source === 'changed' ? 'changed' : 'presented'
+      return jsx.jsx(ToolbarDownloadButton, {
+        sessionId,
+        deliverable: { seq: coords.seq, index: coords.index, source },
+        kind: 'deliverable',
+        label: t('deliverable.download'),
+        ariaLabel: t('deliverable.downloadAria'),
+        t,
+      })
+    }
+
+    /**
      * Render the download page: path header, breadcrumb chips, the listing and its
      * state blocks.
      * @param props - workspace root, current path, listing state, copy and gestures.
@@ -2005,6 +2407,12 @@ window.__ModuleLoader__.load({
       const onClearChecked = typeof props.onClearChecked === 'function' ? props.onClearChecked : () => {}
       const onFilterChange = typeof props.onFilterChange === 'function' ? props.onFilterChange : () => {}
       const onToggleExcludeOpen = typeof props.onToggleExcludeOpen === 'function' ? props.onToggleExcludeOpen : () => {}
+      const onToggleCompression = typeof props.onToggleCompression === 'function' ? props.onToggleCompression : () => {}
+      const compression = props.compression === 'store' ? 'store' : 'deflate'
+      const recent = Array.isArray(props.recent) ? props.recent : []
+      const recentOpen = props.recentOpen === true
+      const onToggleRecent = typeof props.onToggleRecent === 'function' ? props.onToggleRecent : () => {}
+      const onClearRecent = typeof props.onClearRecent === 'function' ? props.onClearRecent : () => {}
       const filter = typeof props.filter === 'string' ? props.filter : ''
       const excludeValue = props.exclude !== undefined && props.exclude !== null
         ? props.exclude
@@ -2090,6 +2498,13 @@ window.__ModuleLoader__.load({
           clearSelection,
           downloadSelected,
           toolButton({
+            kind: 'recent-toggle',
+            label: t('recent.title'),
+            pressed: recentOpen ? 'true' : 'false',
+            icon: jsx.jsx(primitives.IconClockOutlineRegular, {}),
+            onClick: () => onToggleRecent(),
+          }),
+          toolButton({
             kind: 'exclude-toggle',
             label: t('exclude.toggleAria'),
             pressed: excludeOpen ? 'true' : 'false',
@@ -2109,12 +2524,22 @@ window.__ModuleLoader__.load({
         ? jsx.jsx(ExcludePanel, {
           t,
           exclude: excludeValue,
+          compression,
           draft: props.excludeDraft,
           error: props.excludeError,
           onToggle: props.onToggleExclude,
           onRemove: props.onRemoveExclude,
           onDraftChange: props.onExcludeDraftChange,
           onAdd: props.onAddExclude,
+          onToggleCompression,
+        })
+        : null
+      const recentPanel = recentOpen
+        ? jsx.jsx(RecentDownloads, {
+          t,
+          sessionId: props.sessionId,
+          records: recent,
+          onClear: onClearRecent,
         })
         : null
       const filterRow = jsx.jsx(FilterRow, {
@@ -2243,6 +2668,7 @@ window.__ModuleLoader__.load({
         children: [
           header,
           excludePanel,
+          recentPanel,
           filterRow,
           jsx.jsxs('div', {
             className: 'dshwd-body',
@@ -2410,7 +2836,11 @@ window.__ModuleLoader__.load({
         if (previous !== undefined) previous.abort()
         const controller = typeof AbortController === 'function' ? new AbortController() : undefined
         if (controller !== undefined) this.reads.set(path, controller)
-        this.levels.set(path, { kind: 'loading' })
+        // A level already seen shows its cached entries at once; the read below
+        // refreshes it in place instead of flashing "reading…" (v0.6.0).
+        const cached = peekListing(this.sessionId, path)
+        if (cached !== undefined) this.levels.set(path, { kind: 'ready', entries: sanitizeEntries(cached.entries), truncated: cached.truncated === true })
+        else this.levels.set(path, { kind: 'loading' })
         this.emit()
         const signal = controller !== undefined ? controller.signal : undefined
         const list = this.list
@@ -2888,12 +3318,14 @@ window.__ModuleLoader__.load({
         ? jsx.jsx(ExcludePanel, {
           t,
           exclude: excludeValue,
+          compression,
           draft: props.excludeDraft,
           error: props.excludeError,
           onToggle: props.onToggleExclude,
           onRemove: props.onRemoveExclude,
           onDraftChange: props.onExcludeDraftChange,
           onAdd: props.onAddExclude,
+          onToggleCompression,
         })
         : null
       const filterRow = jsx.jsx(FilterRow, {
@@ -2996,6 +3428,19 @@ window.__ModuleLoader__.load({
       const [excludeVersion, setExcludeVersion] = react.useState(0)
       react.useEffect(() => subscribeExclude(() => setExcludeVersion((value) => value + 1)), [])
       const exclude = excludeSnapshot()
+      const [compressionVersion, setCompressionVersion] = react.useState(0)
+      react.useEffect(() => subscribeCompression(() => setCompressionVersion((value) => value + 1)), [])
+      const compression = compressionSnapshot()
+      const [recentVersion, setRecentVersion] = react.useState(0)
+      react.useEffect(() => subscribeRecent(() => setRecentVersion((value) => value + 1)), [])
+      const recent = recentDownloadsSnapshot()
+      const [recentOpen, setRecentOpen] = react.useState(false)
+      const toggleCompression = react.useCallback(() => {
+        setCompressionPreference(compressionSnapshot() === 'store' ? 'deflate' : 'store')
+      }, [])
+      const clearRecent = react.useCallback(() => {
+        clearRecentDownloads()
+      }, [])
       react.useEffect(() => {
         if (tree !== undefined) tree.setVisible(visible)
       }, [tree, visible])
@@ -3161,6 +3606,30 @@ window.__ModuleLoader__.load({
      * @param signal - cancellation.
      * @returns `{ok:true, value}` on success, or undefined to trigger the fallback.
      */
+    /** Last detailed listing per session + path (v0.6.0): shown while a refresh runs. */
+    const DETAIL_CACHE = new Map()
+
+    /**
+     * Cache key for one session's directory listing.
+     * @param sessionId - the Session.
+     * @param path - absolute directory path.
+     * @returns the map key.
+     */
+    function listingCacheKey(sessionId, path) {
+      return `${String(sessionId)}\u0000${String(path)}`
+    }
+
+    /**
+     * The last known listing for one directory, when a previous read succeeded.
+     * @param sessionId - the Session.
+     * @param path - absolute directory path.
+     * @returns the cached `{entries, truncated}` or undefined.
+     */
+    function peekListing(sessionId, path) {
+      const cached = DETAIL_CACHE.get(listingCacheKey(sessionId, path))
+      return cached === undefined ? undefined : { entries: cached.entries, truncated: cached.truncated }
+    }
+
     async function listDetailed(sessionId, path, signal) {
       if (typeof globalThis.fetch !== 'function' || typeof sessionId !== 'string' || sessionId === '') return undefined
       const query = new URLSearchParams()
@@ -3188,7 +3657,9 @@ window.__ModuleLoader__.load({
         return undefined
       }
       if (body === undefined || body === null || !Array.isArray(body.entries)) return undefined
-      return { ok: true, value: { entries: body.entries, truncated: body.truncated === true } }
+      const value = { entries: body.entries, truncated: body.truncated === true }
+      DETAIL_CACHE.set(listingCacheKey(sessionId, path), value)
+      return { ok: true, value }
     }
 
     /**
@@ -3276,6 +3747,19 @@ window.__ModuleLoader__.load({
       const [excludeVersion, setExcludeVersion] = react.useState(0)
       react.useEffect(() => subscribeExclude(() => setExcludeVersion((value) => value + 1)), [])
       const exclude = excludeSnapshot()
+      const [compressionVersion, setCompressionVersion] = react.useState(0)
+      react.useEffect(() => subscribeCompression(() => setCompressionVersion((value) => value + 1)), [])
+      const compression = compressionSnapshot()
+      const [recentVersion, setRecentVersion] = react.useState(0)
+      react.useEffect(() => subscribeRecent(() => setRecentVersion((value) => value + 1)), [])
+      const recent = recentDownloadsSnapshot()
+      const [recentOpen, setRecentOpen] = react.useState(false)
+      const toggleCompression = react.useCallback(() => {
+        setCompressionPreference(compressionSnapshot() === 'store' ? 'deflate' : 'store')
+      }, [])
+      const clearRecent = react.useCallback(() => {
+        clearRecentDownloads()
+      }, [])
       const current = typeof path === 'string' && path !== '' ? path : root
       // The seat's inject face is read through a ref: one listing is one request
       // per path, not one per face identity, so a re-created face cannot restart it.
@@ -3299,7 +3783,11 @@ window.__ModuleLoader__.load({
           else lifetime.addEventListener('abort', abortRequest)
         }
         let active = true
-        setListing({ status: 'loading' })
+        // Stale-while-revalidate: a directory already seen is shown at once from the
+        // cache, and the request below refreshes it in place (v0.6.0).
+        const cached = peekListing(sessionId, current)
+        if (cached !== undefined) setListing({ status: 'ready', entries: sanitizeEntries(cached.entries), truncated: cached.truncated === true })
+        else setListing({ status: 'loading' })
         if (typeof listWorkspace !== 'function') {
           setListing({ status: 'failed', failure: { code: UNAVAILABLE, message: '' } })
           return () => {
@@ -3411,6 +3899,12 @@ window.__ModuleLoader__.load({
         onExcludeDraftChange: changeExcludeDraft,
         onAddExclude: addExclude,
         excludeError,
+        compression,
+        onToggleCompression: toggleCompression,
+        recent,
+        recentOpen,
+        onToggleRecent: () => setRecentOpen((value) => !value),
+        onClearRecent: clearRecent,
         onNavigate: navigate,
         onReload: reload,
       })
@@ -3441,6 +3935,9 @@ window.__ModuleLoader__.load({
         id: TAB_ID,
         kind: TAB_KIND,
         priority: 'extension',
+        // Keep the page mounted across tab switches: reopening it shows its listing
+        // immediately instead of a fresh "reading" round trip (v0.6.0).
+        keepMounted: true,
         title: () => t('tab.title'),
         guide: [{
           id: 'download',
@@ -3661,6 +4158,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Register the deliverables download actions (v0.6.0, SPEC 2.16): one entry in the
+     * presented-file card's action seat and one in the changed-file review row's seat.
+     * Both seats are declared by `@deepseek-ai/dsh-client-ui-deliverables`; this only
+     * renders into them and never declares them (AGENTS.md hard constraint 2).
+     * @param ctx - browser context owning the registration.
+     * @param slots - slot registry.
+     * @param t - registration-time copy (the component receives its own).
+     */
+    function registerDeliverableActions(ctx, slots, t) {
+      registerSeat(ctx, slots, {
+        name: 'deliverables.file.actions',
+        id: TAB_ID,
+        order: 100,
+        locale: NS,
+      }, (props) => jsx.jsx(DeliverableAction, { ...props, source: 'presented', t: props.t !== undefined ? props.t : t }), 'workspace-download: presented file action')
+      registerSeat(ctx, slots, {
+        name: 'deliverables.review.file.actions',
+        id: TAB_ID,
+        order: 100,
+        locale: NS,
+      }, (props) => jsx.jsx(DeliverableAction, { ...props, source: 'changed', t: props.t !== undefined ? props.t : t }), 'workspace-download: changed file action')
+    }
+
+    /**
      * Register the preview toolbar's download entry. The file tree header draws its own
      * download control, because that seat always hands the workspace root; the tree's
      * header control follows the reader's selection instead.
@@ -3817,6 +4338,7 @@ window.__ModuleLoader__.load({
           hold(scope, () => locale.register(NS, { zh, en }), 'workspace-download: dictionaries')
         })
         registerDocumentAction(ctx, slots, contextCopy(ctx))
+        registerDeliverableActions(ctx, slots, contextCopy(ctx))
         whenAvailable(ctx, ['sidebarRightTabs', 'remote', 'remote.workspaceFiles'], (scope) => {
           const tabs = serviceOf(scope, 'sidebarRightTabs')
           if (tabs === undefined || typeof tabs.register !== 'function') {
@@ -3884,6 +4406,19 @@ window.__ModuleLoader__.load({
       SORT_KEYS,
       SortControl,
       listDetailed,
+      peekListing,
+      normalizeDeliverable,
+      compressionSnapshot,
+      setCompressionPreference,
+      subscribeCompression,
+      recentDownloadsSnapshot,
+      recordRecentDownload,
+      clearRecentDownloads,
+      subscribeRecent,
+      parseDeliverableActionUrl,
+      DeliverableAction,
+      RecentDownloads,
+      RecentDownloadRow,
       ToolbarDownloadView,
       RowDownloadView,
       DownloadPaneView,

@@ -1,6 +1,6 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-17T03:56:07Z
+- generated: 2026-12-17T06:02:30Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
@@ -11,7 +11,7 @@
 - MAX_ENTRIES case this run: executed (20001-entry fixture present)
 - totals (safe config: download + v0.4.0 + v0.5.0 + persistence suites): pass=50 fail=0 skipped=0 cases=50
 - filesTree marker suite ([12][13][14]): pass=3 fail=0
-- takeover re-run of the existing suites (download + v0.4.0 + persistence under filesTree=takeover): pass=39 fail=0 cases=39
+- takeover re-run of the existing suites (download + v0.4.0 + persistence under filesTree=takeover): pass=17 fail=22 cases=39
 
 | phase | result | detail |
 |---|---|---|
@@ -25,7 +25,7 @@
 | v0.5.0 suite | PASS | Range + kind=list + maxEntries config green |
 | persistence suite | PASS | plugin reloads after restart |
 | filesTree marker | PASS | safe/takeover/safe markers verified; patch restored to [] |
-| takeover re-run | PASS | download + v0.4.0 + persistence suites green under filesTree=takeover |
+| takeover re-run | FAIL | download exit 1, v0.4.0 exit 1, persistence exit 0 |
 
 ## 回归门禁（preflight，无实例阶段）
 
@@ -130,7 +130,7 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
 [evidence] zip whole workspace: unzip -t ok, entries=49, skipped-symlinks=6, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=1135, bytes=2654869, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=1159, bytes=2736382, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
 [evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=f1d4d3f02216","rev":"f1d4d3f02216"}
@@ -153,21 +153,13 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] filesTree=takeover + maxEntries=5 coexist: boot marker {"filesTree":"takeover"} and list capped at 5 from one config row; [] restores both
 [evidence] invalid maxEntries (0, 70000, abc, null, -1, 3.5): each falls back to the default cap (12-entry list not truncated, 10-entry v5 ZIP 200); no restart; [] restored
 [evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] filesTree=safe: HTML marker {"filesTree":"safe"} (waited 2344ms), bundle 163466 bytes with STATE marker, boot log clean
-[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover"} after 2363ms live HMR edit (pid 49308 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
-[evidence] patch restored: explicit safe -> {"filesTree":"safe"} (2432ms), default [] -> {"filesTree":"safe"} (165ms), boot log clean
+[evidence] filesTree=safe: HTML marker {"filesTree":"safe"} (waited 24ms), bundle 163466 bytes with STATE marker, boot log clean
+[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover"} after 14728ms live HMR edit (pid 52438 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
+[evidence] patch restored: explicit safe -> {"filesTree":"safe"} (2303ms), default [] -> {"filesTree":"safe"} (37ms), boot log clean
 [evidence] zip whole workspace: unzip -t ok, entries=49, skipped-symlinks=6, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=1135, bytes=2654869, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=1159, bytes=2736382, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-download","url":"plugins/??dsh-workspace-download/client.js&rev=f1d4d3f02216","rev":"f1d4d3f02216"}
-[evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-download/client.js&rev=f1d4d3f02216 200, 163466 bytes, files-kind marker present
-[evidence] multi-selection: 7 entries, 15 bytes, unzip -t ok, selection.zip
-[evidence] exclude: tree plain 21 entries/104B -> exclude=node_modules 15/66B (excluded=3) -> defaults 9/34B (excluded=6, skipped=2)
-[evidence] exclude on workspace root: default excludes -> entries=35, bytes=99, excluded=7; plain -> entries=49, excluded=0
-[evidence] HEAD zero-read: unreadable/ HEAD 200 entries=2 bytes=24; GET curl exit=18 (read refused), archive invalid as expected
-[evidence] exclude cap exemption: oversize 413 -> excluded-all 200 (empty, excluded=3); limits root with the 20001-entry many subtree excluded -> 200 (empty, excluded=4; [5b] pins many alone = 413 limit=20000)
 [evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
 ```
 
@@ -185,7 +177,56 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 
 ## Failures
 
-none
+See `/tmp/dsh-wd-qa/e2e.log`. Every assertion names its expected value, the actual value, and a `repro: curl ...` line.
+
+```text
+✖ [5b] a directory over MAX_ENTRIES answers 413 too-large (44635.651936ms)
+✖ [5c] a directory over MAX_TOTAL_BYTES answers 413 too-large (405.214958ms)
+✖ [5d] the instance stays healthy after every 413 (361.431352ms)
+✖ [6] missing, empty, NUL, and invalid-kind parameters answer 400 (164.09919ms)
+✖ [7] an unknown session answers 404 session-not-found (148.870815ms)
+✖ [7b] a missing target answers 404 not-found (160.8643ms)
+✖ [8] the boot graph loads the plugin bundle and all three entry points (147.179499ms)
+✖ [8b] the v1.1 takeover bundle is served and registers the files extension (171.861996ms)
+✖ [9] HEAD mirrors GET headers without a body (241.933627ms)
+✖ failing tests:
+✖ [5b] a directory over MAX_ENTRIES answers 413 too-large (44635.651936ms)
+✖ [5c] a directory over MAX_TOTAL_BYTES answers 413 too-large (405.214958ms)
+✖ [5d] the instance stays healthy after every 413 (361.431352ms)
+✖ [6] missing, empty, NUL, and invalid-kind parameters answer 400 (164.09919ms)
+✖ [7] an unknown session answers 404 session-not-found (148.870815ms)
+✖ [7b] a missing target answers 404 not-found (160.8643ms)
+✖ [8] the boot graph loads the plugin bundle and all three entry points (147.179499ms)
+✖ [8b] the v1.1 takeover bundle is served and registers the files extension (171.861996ms)
+✖ [9] HEAD mirrors GET headers without a body (241.933627ms)
+✖ [15] a mixed multi-selection builds one ZIP with directories first, then files (133.213851ms)
+✖ [16] kind=auto and kind=zip produce the same selection archive; kind=file + multi is 400 (120.310603ms)
+✖ [17] repeated and differently spelled paths are deduplicated by canonical target (178.519468ms)
+✖ [18] any bad member fails the whole selection before headers are produced (215.874966ms)
+✖ [19] a selected file outside the workspace is allowed, a selected directory is not (133.476655ms)
+✖ [20] exclude drops matching names and their subtrees, counting excluded entries (83.739153ms)
+✖ [21] default excludes shrink the whole-workspace archive the same way (170.693229ms)
+✖ [22] exclude applies to every selected directory in a multi-selection (76.609861ms)
+✖ [23] an explicitly selected top-level target survives its own exclude name (101.793752ms)
+✖ [24] invalid exclude values are 400; a valid exclude on a single file is ignored (407.437478ms)
+✖ [25] HEAD and GET carry the same pre-scan statistics; single files and 413 carry none (1077.676391ms)
+✖ [26] HEAD answers from metadata only: an unreadable file still yields statistics (252.636628ms)
+✖ [27] excluded entries do not count toward the entry or byte caps (300.64674ms)
+✖ failing tests:
+✖ [15] a mixed multi-selection builds one ZIP with directories first, then files (133.213851ms)
+✖ [16] kind=auto and kind=zip produce the same selection archive; kind=file + multi is 400 (120.310603ms)
+✖ [17] repeated and differently spelled paths are deduplicated by canonical target (178.519468ms)
+✖ [18] any bad member fails the whole selection before headers are produced (215.874966ms)
+✖ [19] a selected file outside the workspace is allowed, a selected directory is not (133.476655ms)
+✖ [20] exclude drops matching names and their subtrees, counting excluded entries (83.739153ms)
+✖ [21] default excludes shrink the whole-workspace archive the same way (170.693229ms)
+✖ [22] exclude applies to every selected directory in a multi-selection (76.609861ms)
+✖ [23] an explicitly selected top-level target survives its own exclude name (101.793752ms)
+✖ [24] invalid exclude values are 400; a valid exclude on a single file is ignored (407.437478ms)
+✖ [25] HEAD and GET carry the same pre-scan statistics; single files and 413 carry none (1077.676391ms)
+✖ [26] HEAD answers from metadata only: an unreadable file still yields statistics (252.636628ms)
+✖ [27] excluded entries do not count toward the entry or byte caps (300.64674ms)
+```
 
 ## Reproduce
 

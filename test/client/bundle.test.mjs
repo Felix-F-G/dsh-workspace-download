@@ -65,7 +65,7 @@ test('the bundle exports the object-form Cordis plugin', () => {
 
 test('applying the plugin fills the preview toolbar seat', () => {
   const { registrations } = mount()
-  const actionSeats = registrations.slots.filter(({ registration }) => registration.name.endsWith('.actions'))
+  const actionSeats = registrations.slots.filter(({ registration }) => registration.name === 'sidebar.right.tab.document.actions')
   assert.equal(actionSeats.length, 1)
   const [documentAction] = actionSeats
   assert.equal(documentAction.registration.name, 'sidebar.right.tab.document.actions')
@@ -252,6 +252,8 @@ test('apply never throws and degrades when optional services are missing', () =>
       .filter(({ registration }) => registration.name.endsWith('.actions'))
     assert.deepEqual(actionSeats.map(({ registration }) => registration.name), [
       'sidebar.right.tab.document.actions',
+      'deliverables.file.actions',
+      'deliverables.review.file.actions',
     ])
   }
 })
@@ -279,7 +281,7 @@ test('the download page and the tree wait for the workspace files namespace', as
   // Only the preview toolbar entry is registered while the namespace is missing.
   assert.equal(browser.registrations.tabTypes.length, 0)
   assert.equal(browser.registrations.slots
-    .filter(({ registration }) => registration.name.endsWith('.actions')).length, 1)
+    .filter(({ registration }) => registration.name.endsWith('.actions')).length, 3)
   assert.ok(
     browser.registrations.pending.includes(REMOTE_SCOPE),
     'the page and the tree scope is parked until the namespace arrives',

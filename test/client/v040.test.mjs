@@ -161,8 +161,11 @@ test('exclude panel renders the defaults and custom entries with toggles', () =>
     visit(node.props?.footer)
   }
   visit(tree)
-  assert.equal(boxes.length, 4)
-  assert.equal(boxes.filter((node) => node.props.checked).length, 2)
+  const excludeBoxes = boxes.filter((node) => node.props['data-exclude-toggle'] !== undefined)
+  const compressionBoxes = boxes.filter((node) => node.props['data-compression'] === 'store')
+  assert.equal(excludeBoxes.length, 4)
+  assert.equal(excludeBoxes.filter((node) => node.props.checked).length, 2)
+  assert.equal(compressionBoxes.length, 1)
 })
 
 test('confirm download renders the message and the two actions', () => {

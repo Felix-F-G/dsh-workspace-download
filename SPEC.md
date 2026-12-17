@@ -191,6 +191,37 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 
 profile patch 的 `- id: workspace-download` 行 `config.maxEntries`（整数 1..65535，默认 20000）覆盖 `MAX_ENTRIES`；非法值（0、负数、65536、非整数、字符串、null）warn 一次并用默认值。`MAX_FILE_BYTES` 与 `MAX_TOTAL_BYTES` 仍为常量。`maxEntries` 同时约束 ZIP 预扫描（单目录/多选）与 `kind=list` 的条目数；超限 `413` 的 `limit` 为生效的 `maxEntries`。
 
+### 2.14 配置 `maxFileBytes` / `maxTotalBytes`（v0.6.0）
+
+profile patch 的 `- id: workspace-download` 行 `config` 新增两个可选整数（默认值不变）：
+
+| 字段 | 默认 | 约束 |
+|---|---|---|
+| `maxFileBytes` | 512 MiB（536870912） | 整数 1..2^53-1；非法（0、负数、非整数、字符串、null、>2^53-1）warn + 默认 |
+| `maxTotalBytes` | 2 GiB（2147483648） | 整数 1..2^53-1；非法 warn + 默认 |
+
+与 `maxEntries`（§2.13）同样贯穿所有相关判定（单文件 413 的 `limit`、ZIP 预扫描、`kind=list` 不受影响）。三者互相独立；`maxFileBytes` 仍按完整文件大小判断（Range 请求也一样）。
+
+### 2.15 ZIP 压缩选项 `compression`（v0.6.0）
+
+`compression=deflate`（默认）| `compression=store`。`store` 时 ZIP 条目以**不压缩（store / method 0）**写出（对已压缩文件更快、CPU 更省）；单目录与多选都生效。**任何 kind 都校验值**：非法值 → `400 invalid-params`；但只有 ZIP 响应执行 `store`（`kind=list`/`file`/`deliverable` 忽略其效果）。HEAD 与 GET 同判定。ZIP 仍是合法归档（`unzip -t` 通过）。
+
+### 2.16 交付物下载 `kind=deliverable`（v0.6.0）
+
+下载「交付物（presented files）」卡片或「变更文件审查」列表里的文件：
+
+```
+GET|HEAD /api/workspace.download?sessionId=<id>&seq=<n>&index=<n>&source=presented|changed&kind=deliverable
+```
+
+- `source=presented`：按 `sessionQuery.readEvent({sessionId, seq, before:0, after:0})` 找到该事件的 `deliverables/presented` 数据，取 `files[index].path`；
+- `source=changed`：按 `workspaceChanges.summary(sessionId, seq)` 取 `files[index].path`，工作区根为 `summary.cwd`；
+- `kind=deliverable` 时 **`path` 不要求**（传了也忽略）；`exclude`/`compression` 忽略；`Range` 生效；
+- 解析出的路径按**单文件下载**语义（预览权限、`maxFileBytes`、Range 可用）返回；目标是目录/symlink/other → `409 not-regular-file`（附 `kind`）；
+- 事件/索引/文件不存在或事件类型/数据不合法 → `404 not-found`；`source` 缺失/非法、`seq`/`index` 缺失或非安全整数 → `400 invalid-params`；未知会话仍按 §2.2 返回 `404 session-not-found`；所需服务（`sessionQuery` 或 `workspaceChanges`）未挂载 → `500 read-failed`；
+- `source=presented` 的工作区根用 `readEvent().session.cwd ?? §2.2 root`；`source=changed` 用 `summary.cwd ?? §2.2 root`；
+- 鉴权同路由（Connection）；响应头同单文件下载（`content-disposition` 用解析出的文件名）。
+
 ## 3. ZIP 规范
 
 - 格式：标准 ZIP（`application/zip`），deflate 压缩，支持 UTF-8 文件名（通用标志位 bit 11）。
