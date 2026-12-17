@@ -1474,3 +1474,131 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 - 未发现因本次修复引入的新问题；`boot-smoke` 与既有测试全绿。
 
 **收尾建议**：可以进 0.4.0 的版本号/文档/推送；唯一可选的后续小项是「混用拼写 + 真冲突时提示语不够精确」（P3 级，不阻断）。
+
+---
+
+## 十三、v0.5.0 增量评审（Range / kind=list / maxEntries / 排序与 mtime）
+
+> 评审对象：`04a4cf0`（宿主：Range、kind=list、maxEntries）+ `2853e0b`（客户端：大小/mtime/排序/明细列表）+ `ee24aa1`（SPEC §2.11–2.13）→ HEAD `ee24aa1`。
+> 方式：读 SPEC + 读实现 + 独立探针（真实临时目录 + 虚拟 fs + 真实宿主 handler + 真实 UI 元素树），不复用 owner 结论。
+> 门禁：host **127/127**、client **99/99**、boot-smoke **ALL ACTIVATED**（4/4）、兼容矩阵 0.3.0-rc.2/rc.3 **ALL VERSIONS ACTIVATED**（我本地 `--run-only` 复跑）。
+
+### 13.1 结论
+
+| 项 | 结论 |
+|---|---|
+| Range（§2.11） | ✅ 边界/206/416/HEAD/ZIP·list 忽略/上限/鉴权组合全部符合；**无绕过** |
+| `kind=list`（§2.12） | ✅ 围栏/不 follow symlink/排序/`mtimeMs`/截断/HEAD/忽略 exclude·Range 全部符合；JSON `path` 为规范绝对路径（SPEC 要求，owner-only，可接受） |
+| `maxEntries`（§2.13） | ✅ 解析（非法 warn+默认、1..65535）、贯穿 ZIP 预扫描（单目录/多选）与 list、413 `limit`、不能绕过字节上限 |
+| 客户端 | ✅ 排序/格式化/SortControl/listDetailed 回退/无死循环；**未新增注册面**；locale 84/84 对齐 |
+| **P0 / P1** | **0 条**（无阻断） |
+| P2 / P3 | 2 条 P2 + 3 条 P3/观测（见 §13.7） |
+
+### 13.2 Range 逐项验证（§2.11）
+
+**`parseRangeHeader` 边界矩阵**（直接调用，34 组）：
+
+| 输入（total） | 结果 | 判定 |
+|---|---|---|
+| `bytes=0-4`（10） | `{start:0,end:4}` | ✅ |
+| `bytes=0-` / `bytes=-3` | `{0,9}` / `{7,9}` | ✅ |
+| `bytes=-10`（==total）/ `bytes=-11`（>total） | 均 `{0,9}`（整个文件） | ✅ SPEC「N >= total 表示整个文件」 |
+| `bytes=-0` | `{unsatisfiable:true}` → 416 | ✅ |
+| `bytes=0-0` | `{0,0}` | ✅ |
+| `bytes=5-3`（end<start） | 416 | ✅ |
+| `bytes=10-`（start==total）/ `bytes=11-` | 416 | ✅ |
+| `bytes=0-99` / `bytes=5-99` | `{0,9}` / `{5,9}`（end 钳制） | ✅ |
+| 空文件 `bytes=0-0` / `-1` / `0-` | 全 416 | ✅ |
+| 多段 `bytes=0-1,3-4`、`bytes=0-4,` | `null`（忽略 → 200） | ✅ |
+| `BYTES=0-4` / `Bytes=0-4` | `{0,4}`（单位大小写不敏感） | ✅ |
+| `items=0-4` / `bytes=abc` / `bytes=-` / `bytes=` / `bytes=0 - 4` / `bytes=+0-4` | `null`（忽略 → 200） | ✅ |
+| `bytes= 0-4` / `bytes=0-4 ` | `{0,4}`（trim） | ✅ |
+| `bytes=99999999999999999999-` | 416（不溢出） | ✅ |
+| `bytes=0-99999999999999999999` | `{0,9}`（钳制） | ✅ |
+| `bytes=1-2`（total=1） | 416 | ✅ |
+
+**端到端**（真实文件 + 真实 handler）：
+
+- **206 正文/头**：`bytes=0-4`→body `01234`、`content-range: bytes 0-4/10`、`content-length: 5`、`accept-ranges: bytes`、`content-disposition` 同 200、`content-type: application/octet-stream`、`nosniff`、`no-store`；`bytes=2-`、`bytes=-3`、钳制、`-99` 全对。
+- **跨 1MiB 窗口**：`bytes=1048570-1048585`（跨 1048576 边界）body 与源一致；`bytes=1000000-1500000`（500001B）与 `bytes=2097150-`（尾 524290B）均一致。
+- **416**：`start==total`、`end<start`、`-0`、空文件 → 416 + `content-range: bytes */<total>` + `accept-ranges: bytes` + 错误体 `{error:'range-not-satisfiable', message}`，`reads=0`。
+- **HEAD**：206 / 416 / 200 均 `reads=0`、body 空、头与 GET 一致（206 带 `content-range`/`content-length`/`accept-ranges`）。
+- **忽略 Range**：ZIP 单目录、ZIP 多选、`auto→dir`、`kind=list`（含根）→ 200、无 `content-range`/`accept-ranges`。
+- **组合**：大文件 + Range → **413**（`MAX_FILE_BYTES` 按完整大小判，Range 不绕过）；missing + Range → 404；dir + `kind=file` + Range → 409；`auto` 解析为文件 + Range → 206；非法/多段 Range → 200 全量。
+- **无越界读**：`readFileChunks` 从 `range.start` 起、`limit = end-start+1`，且 `start ≤ total-1`、`end ≤ total-1` → 区间恒在文件内；`assertFileSizeWithinCap` 在 Range 解析之前；Range 不改变鉴权/围栏/单文件预览权限。
+
+**结论：Range 实现与 §2.11 完全一致，未发现绕过上限或越界读的路径。**
+
+### 13.3 `kind=list` 逐项验证（§2.12）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| 响应形状 | ✅ | `{path, entries:[{name,type,size?,mtimeMs?}], truncated}`；`content-type: application/json; charset=utf-8`、`content-length`、`cache-control: no-store`、`nosniff`；**无 `x-workspace-download-*`** |
+| 排序（名称 code-point） | ✅ | `compareEntryNames`；实测 `a,b,c,d,dir,dirlink,escape` |
+| `type`（软链按目标类型） | ✅ | `dirlink`→directory、`escape`→directory（与官方 `workspaceFiles.list` 同口径） |
+| `size` 仅普通文件 | ✅ | 文件有 size，目录无；缺失时用 `fs.stat` 补 |
+| `mtimeMs` | ✅ | 当前后端 `FsInfo` 无该字段 → `hostMtimeMs` 用 `node:fs` stat 补齐；取不到省略（远端后端 processPath 非宿主路径 → 省略） |
+| 围栏 | ✅ | `../outside`→403、绝对越界→403、目录 symlink 目标→**409 not-directory**（不 follow）、file→409、missing→404 |
+| 多 path → 400 | ✅ | `kind=list accepts exactly one path` |
+| HEAD 同头 | ✅ | 200、`content-length` 等于 GET、body 空、`reads=0` |
+| `maxEntries` 截断 | ✅ | 7 条目录、`maxEntries=1..6` → `entries=n` 且 `truncated=true` |
+| 忽略 `exclude` / `Range` | ✅ | 带 `exclude=a.txt` 与 `Range` 时输出不变（同 527B）、200、无 `content-range` |
+| 零读取 | ✅ | 所有 list 场景 `readByteRange` 调用 = 0（仅 `stat`/`listDir` 元数据） |
+| JSON 敏感路径 | ✅ 可接受 | `path` 为规范绝对路径（SPEC 2.12 明确要求）；只有 owner Peer 可达；与既有错误体回显绝对路径同级。`mtimeMs`/`size` 对软链按目标（含工作区外目标）暴露——与官方 `workspaceFiles.list` 已暴露 `type`/`size` 同口径，`mtimeMs` 属同类元数据（见 §13.7 P2-2 观察） |
+
+### 13.4 `maxEntries` 逐项验证（§2.13）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| 解析（整数 1..65535） | ✅ | `normalizeMaxEntries`：1/20000/65535 有效；0、-1、65536、1.5、`'5'`、null、undefined、NaN、Infinity、true → undefined |
+| 非法值 warn + 默认 | ✅ | `configuredMaxEntries`：0/-1/65536/1.5/`'5'`/null → 20000 + warn「must be an integer between 1 and 65535; using 20000」；缺省不 warn |
+| 贯穿 ZIP 预扫描（单目录） | ✅ | `maxEntries=1` → 413 `limit:1`；`maxEntries=2` → 413；`maxEntries=10` → 200 |
+| 贯穿 ZIP 预扫描（多选） | ✅ | `maxEntries=1` 多选 → 413 `limit:1`（`selection`） |
+| 贯穿 `kind=list` | ✅ | 截断 + `truncated`；`limit` 无（list 不 413） |
+| `createZipStream` 硬上限 | ✅ | `Math.min(maxEntries, MAX_ZIP_ENTRIES)`；`maxEntries` 上限 65535 与 `MAX_ZIP_ENTRIES` 一致 |
+| 不能绕过字节上限 | ✅ | `maxEntries=65535`：大文件 → 413 `MAX_FILE_BYTES`；2 GiB+ 目录 → 413 `MAX_TOTAL_BYTES`；大文件 + Range → 413 |
+| `apply` 接线 | ✅ | `apply(ctx, config)` → `configuredMaxEntries` → `createDownloadHandler(ctx,{maxEntries})`；`apply` 包 try/catch |
+
+### 13.5 客户端逐项验证
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| `sortEntries` 目录优先 | ✅ | 目录恒在前，目录内按名（`sign` 同向）；文件按所选 key |
+| 缺值排最后（asc 与 desc 都最后） | ✅ | size/mtime 缺失 → 恒在最后；实测 `size/asc` 与 `size/desc` 都是 `no-size.md` 最后 |
+| desc 稳定性 | ✅ | 相等值回退 `byName`；JS sort 稳定；`bogus` key → name asc |
+| `formatMtime` | ✅ | `0`/`-1`/`NaN`/`Infinity`/字符串/undefined/null → `undefined`；有效 → `YYYY-MM-DD HH:mm`（本地时间） |
+| `SortControl` | ✅ | select 三键（name/size/mtime）+ 方向 toolButton；`aria-label`+`title`（`sort.aria`、`sort.asc/desc`）；箭头 `aria-hidden`；实测切换回调 `{key,dir}` 正确 |
+| `listDetailed` | ✅ | URL `api/workspace.download?sessionId=…&path=…&kind=list`（document-relative）；`GET`、`credentials: same-origin`、`cache: no-store`、`signal` 透传；成功 → `{ok:true,value:{entries,truncated}}` |
+| 回退官方列表 | ✅ | fetch 拒绝 / 403 / JSON 抛错 / `entries` 非数组 → 各 1 次 GET + 1 次 `workspaceFiles.list`，**无循环**；remote 也失败 → 返回 remote 失败 |
+| 无死循环 | ✅ | `createListWorkspace` 只做一次 `listDetailed` + 一次官方 list，无递归；`load()` 在 signal aborted 时丢弃结果 |
+| mtime 展示 | ✅ | 行内 `data-workspace-download=mtime` span（有值 2 条、缺值 1 条不渲染）；仅下载页显示，树行仍只显示 size |
+| locale 对齐 | ✅ | zh/en 各 **84** 键、无缺失/空值/未引用；新增 `sort.*` 6 键 + mtime 相关键 |
+| 新注册面 | ✅ **无** | `children: {` = 0；`tabs.register` 仍 2 处、`locale.register` 仍 1 处；新增 primitives 无（`SortControl` 用原生 select/button + `toolButton`） |
+| 下载页与树使用 `kind=list` | ✅ | `createListWorkspace` 先 `listDetailed`，失败回退官方 `workspaceFiles.list`（树与页共用） |
+
+### 13.6 门禁与兼容性
+
+- host **127/127**、client **99/99**、boot-smoke **4/4 ALL ACTIVATED**。
+- 兼容矩阵（我本地 `./scripts/compat-matrix.sh --run-only`，已有 0.3.0-rc.2 / rc.3 产物）：两版本均 **ALL ACTIVATED**（4 组合 × 2 版本）。
+- e2e：`test/e2e/v05.e2e.test.mjs` 已由 QA 新建（未提交，含 [28]–[38] Range/list/maxEntries 用例）；当前提交的 e2e 报告仍是 v0.4.0 的 39/39，**v0.5.0 e2e 尚未跑完**（QA task-17 进行中，非阻断）。
+
+### 13.7 问题清单（无 P0/P1；P2/P3 如下）
+
+| 编号 | 级别 | 内容 | 建议 |
+|---|---|---|---|
+| **P2-1** | P2 | **`listDetailed` 的回退逻辑没有自动化测试**：`test/client` 覆盖了 `sortEntries`/`formatMtime`/`SortControl`，但 `listDetailed`（URL/`kind=list`、fetch 失败/非 2xx/JSON 坏/entries 非数组 → 回退、无循环）**无测试**（`grep listDetailed test/client` 无命中） | 补一条用例：成功路径 + 至少两种回退路径 + 断言 1 次 GET + 1 次官方 list、无二次调用；我已用探针独立验证行为正确，但回归无门禁 |
+| **P2-2** | P2 | `hostMtimeMs` 用 **`node:fs` 直读宿主路径**（`lib/download-route.js:30,503-518`）：本地后端是同一宿主 fs、仅取 `mtimeMs`（元数据、无内容读取）；远端后端 `processPath` 非宿主路径 → stat 失败 → 省略。软链子项按**目标**（含工作区外目标）取 `mtimeMs`——与官方 `workspaceFiles.list` 已暴露目标 `type`/`size` 同口径 | 记录为已知边界：文档写明「`mtimeMs` 仅 host-backed 目标可得、软链按目标报告」；若将来接入远端/沙箱后端，考虑让 `fs` 暴露 `mtimeMs` 而不直读 `node:fs` |
+| **P2-3** | P2 | **README 的「已知限制（v1.0）」已过时**：`README.zh.md:95` / `README.md:97` 仍写「不支持断点续传、多选批量、归档排除规则」；v0.4.0/v0.5.0 均已支持（且 takeover 下树内有行级下载）。`README.md:94` 的「No per-row download in the built-in workspace file tree (the tree exposes a header action seat only)」也只对 safe 模式成立 | 更新两处限制章节（lead 独占 README） |
+| **P3-1** | P3 | `FilesTreeBody` 声明了未使用的 `sortKey`/`sortDir` state（`client/client.js:2993-2994`，未传给 `FilesTreeView`、无 `setSort*` 调用）——排序控件只在下载页 | 删除死状态（或给树也接排序） |
+| **P3-2** | P3 | `listDetailed` 在 signal 已 abort 时仍会回退调用一次官方 `workspaceFiles.list`（`createListWorkspace` 里无 abort 短路；结果随后被 `load()` 的 aborted 检查丢弃） | 在 `createListWorkspace` 里 `signal?.aborted` 时直接返回失败，省一次无谓请求 |
+| **P3-3** | P3 | `kind=list` 的 `fs.listDir` 先把整个目录读进内存再 `slice(0, maxEntries)`——`maxEntries` 只约束响应条目数、不约束读取量（与 ZIP 预扫描同一性质，非新增风险） | 记录；如需严格上限需 `listDir` 支持分页/截断（当前 fs 契约不支持） |
+
+### 13.8 结论与建议
+
+**0 P0 / 0 P1，可以合入 v0.5.0。** Range、`kind=list`、`maxEntries` 三块实现与 SPEC §2.11–2.13 一致，未发现安全绕过；客户端排序/mtime/明细列表与回退行为正确；无新增注册面；boot-smoke 与兼容矩阵全过。
+
+**收尾前建议**（不阻断）：
+1. 补 `listDetailed` 回退的自动化用例（P2-1）——这是 v0.5.0 唯一「行为已验证但无回归门禁」的点；
+2. 更新 README 的 v1.0 限制章节（P2-3）；
+3. 顺手清掉 `FilesTreeBody` 的死 sort state（P3-1）。
+4. 等 QA 的 `v05.e2e.test.mjs` 跑完并进报告（[28]–[38] 已写好，未提交）后再收官。

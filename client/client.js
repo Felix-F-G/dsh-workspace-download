@@ -2990,8 +2990,6 @@ window.__ModuleLoader__.load({
       }, [sessionId, cwd, tabId])
       const [, setVersion] = react.useState(0)
       const [filter, setFilter] = react.useState('')
-      const [sortKey, setSortKey] = react.useState('name')
-      const [sortDir, setSortDir] = react.useState('asc')
       const [excludeOpen, setExcludeOpen] = react.useState(false)
       const [excludeDraft, setExcludeDraft] = react.useState('')
       const [excludeError, setExcludeError] = react.useState(false)
@@ -3126,6 +3124,9 @@ window.__ModuleLoader__.load({
         // back to the official workspace-files listing (names/types/size only).
         const detailed = await listDetailed(sessionId, path, signal)
         if (detailed !== undefined) return detailed
+        if (signal !== undefined && signal.aborted === true) {
+          return { ok: false, error: { code: 'workspace-download/aborted', message: '' } }
+        }
         let workspaceFiles
         try {
           const remote = ctx.remote

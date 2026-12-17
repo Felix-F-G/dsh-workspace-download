@@ -40,6 +40,7 @@ import {
   rmSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -201,6 +202,27 @@ writeText(path.join(WORKSPACE, 'v4', 'dupA', 'hello.txt'), 'A\n')
 writeText(path.join(WORKSPACE, 'v4', 'dupB', 'hello.txt'), 'B\n')
 writeText(path.join(WORKSPACE, 'v4', 'other', 'nested'), 'file named nested\n')
 
+// --- v0.5.0: Range / kind=list fixtures -------------------------------------
+// `v5/` is the listing + range tree. Names are chosen so code-point order differs
+// from case-insensitive order (`B.txt` < `Z.txt` < `a.txt`), includes a UTF-8 name, an
+// empty file (Range on a 0-byte file is 416), a symlink to a file, a symlink to a
+// directory and a broken symlink (listing reports the target type / `other`).
+// `known.txt` carries a fixed mtime so the listing's `mtimeMs` can be pinned.
+writeText(path.join(WORKSPACE, 'v5', 'B.txt'), 'B\n')
+writeText(path.join(WORKSPACE, 'v5', 'Z.txt'), 'Z\n')
+writeText(path.join(WORKSPACE, 'v5', 'a.txt'), 'a\n')
+writeText(path.join(WORKSPACE, 'v5', 'alpha.txt'), 'alpha\n')
+writeText(path.join(WORKSPACE, 'v5', 'known.txt'), 'known\n')
+writeText(path.join(WORKSPACE, 'v5', 'empty.txt'), '')
+writeText(path.join(WORKSPACE, 'v5', '中文.txt'), '中文\n')
+writeText(path.join(WORKSPACE, 'v5', 'dir-a', 'inside.txt'), 'in\n')
+mkdirSync(path.join(WORKSPACE, 'v5', 'dir-b'), { recursive: true })
+writeSymlink(path.join(WORKSPACE, 'v5', 'link-to-file'), 'a.txt')
+writeSymlink(path.join(WORKSPACE, 'v5', 'link-to-dir'), 'dir-a')
+writeSymlink(path.join(WORKSPACE, 'v5', 'broken-link'), 'nope.txt')
+const KNOWN_MTIME_MS = 1700000000000
+utimesSync(path.join(WORKSPACE, 'v5', 'known.txt'), KNOWN_MTIME_MS / 1000, KNOWN_MTIME_MS / 1000)
+
 // --- outside: never inside a session workspace --------------------------------
 writeText(path.join(OUTSIDE, 'secret.txt'), 'secret\n')
 
@@ -286,6 +308,10 @@ const manifest = {
     treeExcludedLink: 'tree/subnode_modules/node_modules',
     treeGit: 'tree/.git',
     treePycache: 'tree/__pycache__',
+    v5: 'v5',
+    v5Hello: 'v5/known.txt',
+    v5Empty: 'v5/empty.txt',
+    v5KnownMtimeMs: 1700000000000,
   },
   symlinksInTree: 3,
   // v0.4.0 fixtures: names the exclude / statistics-header cases pin.

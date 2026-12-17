@@ -193,12 +193,27 @@ else
   STATUS=1
 fi
 
+# --- phase 6b/7: v0.5.0 suite (Range, kind=list, maxEntries config) -----------
+# Host/API only, same safe instance. The maxEntries cases edit the isolated profile
+# patch through live HMR (no restart) and restore `[]` before returning; the EXIT trap
+# restores it too. The filesTree marker suite runs later and owns the same file then.
+step "phase 6b/7: v0.5.0 suite (Range, kind=list, maxEntries config)"
+node --test --test-reporter=spec "$ROOT/test/e2e/v05.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
+V05_STATUS=${PIPESTATUS[0]}
+if [ "$V05_STATUS" -eq 0 ]; then
+  pass_phase "v0.5.0 suite" "Range + kind=list + maxEntries config green"
+else
+  fail_phase "v0.5.0 suite" "exit $V05_STATUS"
+  STATUS=1
+fi
+restore_profile_patch
+
 # Preserve the download-phase server log: the persistence phase restarts the
 # instance, and a crash during the download suite must stay inspectable.
 cp "$QA_DIR/dsh.log" "$QA_DIR/dsh-download-phase.log" 2>/dev/null || true
 
-# --- phase 6b/7: restart + persistence suite ---------------------------------
-step "phase 6b/7: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
+# --- phase 6c/7: restart + persistence suite ---------------------------------
+step "phase 6c/7: restart + persistence suite (test/e2e/persistence.e2e.test.mjs)"
 node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 PERSISTENCE_STATUS=${PIPESTATUS[0]}
 if [ "$PERSISTENCE_STATUS" -eq 0 ]; then
@@ -208,12 +223,12 @@ else
   STATUS=1
 fi
 
-# --- phase 6c/7: filesTree boot marker (safe -> takeover -> safe) -------------
+# --- phase 6d/7: filesTree boot marker (safe -> takeover -> safe) -------------
 # `filesTree` used to be a no-op because the client boot graph carries no config. The
 # host now injects `__DSH_WORKSPACE_DOWNLOAD__ = { filesTree }` into the page HTML.
 # This suite owns the isolated profile patch: it flips to takeover through a LIVE edit
 # (no restart), asserts both markers, and restores `[]` before returning.
-step "phase 6c/7: filesTree boot marker (safe -> takeover -> safe, live patch edit)"
+step "phase 6d/7: filesTree boot marker (safe -> takeover -> safe, live patch edit)"
 node --test --test-reporter=spec "$ROOT/test/e2e/files-tree-marker.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
 MARKER_STATUS=${PIPESTATUS[0]}
 if [ "$MARKER_STATUS" -eq 0 ]; then
@@ -224,12 +239,12 @@ else
 fi
 restore_profile_patch
 
-# --- phase 6d/7: existing download suite under takeover ------------------------
+# --- phase 6e/7: existing suites under takeover --------------------------------
 # The switch is client-only, so every host/HTTP case must stay green under takeover.
 # Not folded into the primary e2e totals; reported on its own line.
 TAKEOVER_RERUN_STATUS='skipped'
 if [ "${QA_E2E_TAKEOVER_RERUN:-1}" = "1" ]; then
-  step "phase 6d/7: takeover re-run of the download suite (filesTree=takeover)"
+  step "phase 6e/7: takeover re-run of the existing suites (filesTree=takeover)"
   printf -- '- id: workspace-download\n  config:\n    filesTree: takeover\n' > "$QA_DIR/home/profiles/web/cordis.patch.yml"
   if node --input-type=module -e "import { waitForFilesTreeMarker } from '$ROOT/test/e2e/lib/harness.mjs'; await waitForFilesTreeMarker('takeover', { timeoutMs: 15000 })" 9>&- 2>&1 | tee -a "$LOG"; then
     node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
@@ -276,15 +291,15 @@ fi
 # tests into the e2e totals would make the headline number meaningless.
 # Primary totals: the safe-config download suite + the restart/persistence suite.
 # The filesTree marker suite and the takeover re-run are reported on their own lines.
-E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} /^== phase 6c\/7:/{flag=0} flag' "$LOG")
+E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} /^== phase 6d\/7:/{flag=0} flag' "$LOG")
 PASS_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 FAIL_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
 SKIP_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ skipped [0-9]+' | awk '{s+=$3} END {print s+0}')
 CASES=$(printf '%s' "$E2E_SECTION" | grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' | tr -d ' ')
-MARKER_SECTION=$(awk '/^== phase 6c\/7:/{flag=1} /^== phase 6d\/7:/{flag=0} /^== phase 7\/7:/{flag=0} flag' "$LOG")
+MARKER_SECTION=$(awk '/^== phase 6d\/7:/{flag=1} /^== phase 6e\/7:/{flag=0} /^== phase 7\/7:/{flag=0} flag' "$LOG")
 MARKER_PASS=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 MARKER_FAIL=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
-TAKEOVER_SECTION=$(awk '/^== phase 6d\/7:/{flag=1} /^== phase 7\/7:/{flag=0} flag' "$LOG")
+TAKEOVER_SECTION=$(awk '/^== phase 6e\/7:/{flag=1} /^== phase 7\/7:/{flag=0} flag' "$LOG")
 TAKEOVER_PASS=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 TAKEOVER_FAIL=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
 TAKEOVER_CASES=$(printf '%s' "$TAKEOVER_SECTION" | grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' | tr -d ' ')
@@ -308,7 +323,7 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
   printf -- '- single-owner lock: `%s` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$E2E_LOCK"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
-  printf -- '- totals (safe config: download + v0.4.0 + persistence suites): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf -- '- totals (safe config: download + v0.4.0 + v0.5.0 + persistence suites): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf -- '- filesTree marker suite ([12][13][14]): pass=%s fail=%s\n' "$MARKER_PASS" "$MARKER_FAIL"
   if [ "$TAKEOVER_RERUN_STATUS" = "skipped" ]; then
     printf -- '- takeover re-run of the download suite: skipped (QA_E2E_TAKEOVER_RERUN=0)\n\n'
@@ -339,6 +354,18 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- **预检头（§2.10）**：HEAD 与 GET 同头（`entries`/`total-bytes`/`skipped-symlinks`/`excluded`），数值与 fixture 模型一致，带默认 exclude 后变小；单文件不带任何 `x-workspace-download-*` 头；413 无统计头；多选统计含顶层条目与顶层文件。\n'
   printf -- '- **HEAD 零读取**：`unreadable/` 目录里有一个 mode 000 的文件——HEAD 仍 200 且统计正确（entries=2、total-bytes=24），同一路径 GET 读不出内容、归档不完整（curl 传输中断）。\n'
   printf -- '- **排除后上限豁免**：同一个 `oversize/` 目录无 exclude 时 413、排除三个 1GiB 文件后 200（空归档、excluded=3）；limits 根（含 20001 条目的 `many/`）排除 oversize/huge/unreadable 后仍 413（limit=20000），再排除 `many` 后 200（空归档、excluded=4）。\n'
+  printf '\n## v0.5.0 实测（Range / kind=list / maxEntries）\n\n'
+  printf -- '- **Range（§2.11）**：单文件 `bytes=0-3`、`2-`、`-3`、`0-999`（end 钳制）、`BYTES=0-3`（单位大小写）、`-100`（suffix ≥ total = 整个文件）、`5-5` 全部 206，`content-range: bytes s-e/total`、`content-length`、`accept-ranges: bytes`、字节与源文件一致；普通 200 也带 `accept-ranges: bytes`。\n'
+  printf -- '- **416**：`start>=total`、`end<start`、`bytes=-0`、空文件上的任何合法 Range → 416 + `content-range: bytes */total` + `accept-ranges: bytes` + `range-not-satisfiable` JSON；HEAD 同头无 body。\n'
+  printf -- '- **忽略 Range**：语法非法（`bytes=abc`、`items=0-3`、`bytes=`、`bytes=--`）与多段（`bytes=0-3,5-6`）→ 200 完整文件；目录 ZIP / 多选 ZIP 带 Range → 200 完整归档（`unzip -t` 通过）。\n'
+  printf -- '- **约束不变**：>512MiB 文件带 Range 仍 413（limit=512MiB）；匿名 Range 401；工作区外单文件按预览权限 206；HEAD 带 Range 返回 206/416/200 同头无 body。\n'
+  printf -- '- **kind=list（§2.12）**：JSON `{path, entries, truncated}`，`path` 为规范绝对路径；条目按名称 code-point 序（`B.txt` < `Z.txt` < `a.txt` < `中文.txt`）；`size` 仅 `type=file`（符号链接按目标类型：指向文件的报 file+目标大小、指向目录的报 directory、断链报 other 且省略 mtimeMs）；`known.txt` 的 `mtimeMs` 精确等于 fixture 钉住的 1700000000000；`cache-control: no-store` + `nosniff` + `content-length`，无任何 `x-workspace-download-*` 头。\n'
+  printf -- '- **list 围栏/错误**：越界目录 403 `outside-workspace`、不存在 404、文件/符号链接 409 `not-directory`、多 path（含重复）400 `invalid-params`；HEAD 同判定无 body 且与 GET 同 `content-type`/`content-length`。\n'
+  printf -- '- **list 忽略 exclude / Range**：带 exclude 与不带返回完全相同的 JSON（`node_modules` 等照常列出）；带 Range 仍 200 完整 JSON。\n'
+  printf -- '- **maxEntries（§2.13）**：隔离 profile patch 写 `maxEntries: 5` → HMR 实时生效（**不重启**，PID 不变）：`kind=list` 截断为 5 且 `truncated: true`、ZIP 超 5 条目 413 且 `limit: 5`（单目录/多选/HEAD 一致）；`maxEntries: 1` → `limit: 1`；`maxEntries: 11` → 12 个子项的列表截断为 11，但 10 条目的 v5 ZIP 仍 200（列表按直接子项、ZIP 按归档条目，两个口径都受同一配置约束）；被 exclude 的 6 个条目不计数（剩 3 条目 → 200）。\n'
+  printf -- '- **与 filesTree 并存**：同一条 config 写 `filesTree: takeover` + `maxEntries: 5` → 页面 boot marker `{"filesTree":"takeover"}` 且列表截断 5，两者同一次 HMR 生效；恢复 `[]` 后 marker 回 safe、列表回 12 条。\n'
+  printf -- '- **非法 maxEntries**（0、70000、`"abc"`、null、-1、3.5）：均回退默认上限——列表恢复 12 条不截断、10 条目的 v5 ZIP 200、无需重启；恢复 `[]`。\n'
+  printf -- '- **日志 warn 的可见性（发现）**：插件通过 `ctx.logger.warn` 发出非法 maxEntries / 非法 filesTree 的告警（单测覆盖，见 `test/host/index.test.mjs`），但 web 组合默认**不把插件 logger.warn 输出到 stderr / `dsh.log`**（`dsh-app-boot` 只在启动失败时导出 warn/error）——实测非法 `maxEntries: 0`、非法 `filesTree: bogus` 重启后日志里都没有该告警，而回退行为正确。若要日志可见，需要宿主/组合侧加 exporter 或改用 console.warn；本套件因此断言回退行为与「启动日志零激活失败」，不把 warn 行当 e2e 断言。\n'
   printf '\n## filesTree 开关实测（boot marker）\n\n'
   printf -- '- 默认 patch `[]` → 页面 HTML：`globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}`（由宿主 `webserver/index-inject` 注入）。\n'
   printf -- '- takeover（隔离 profile 的 `cordis.patch.yml` 写 `- id: workspace-download / config: { filesTree: takeover }`）→ 页面 HTML：`{"filesTree":"takeover"}`。\n'
@@ -377,11 +404,23 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf '| 25 | pre-scan headers on HEAD+GET (entries/total-bytes/skipped/excluded), shrink under exclude, absent on file/413 | `v04.e2e.test.mjs` |\n'
   printf '| 26 | HEAD zero-read: unreadable file still yields HEAD statistics; GET cannot complete an archive | `v04.e2e.test.mjs` |\n'
   printf '| 27 | excluded entries exempt from caps: 413 -> 200 once the oversized children/subtree are excluded; multi 413 limits | `v04.e2e.test.mjs` |\n'
+  printf '| 28 | Range 206 forms: 0-3 / 2- / -3 / clamp / BYTES / suffix / single byte; bytes + headers match | `v05.e2e.test.mjs` |\n'
+  printf '| 29 | Range 416: start>=total, end<start, -0, empty file; content-range bytes */total + range-not-satisfiable; HEAD mirrors | `v05.e2e.test.mjs` |\n'
+  printf '| 30 | ignored Range: malformed / multi-range -> 200 full; ZIP + multi-selection ZIP ignore Range | `v05.e2e.test.mjs` |\n'
+  printf '| 31 | HEAD + Range: 206/416/200 same headers, no body | `v05.e2e.test.mjs` |\n'
+  printf '| 32 | Range + constraints: huge file 413, anonymous 401, outside preview file 206 | `v05.e2e.test.mjs` |\n'
+  printf '| 33 | kind=list: JSON shape, code-point order, symlink target types, size only files, pinned mtimeMs, no x-workspace headers | `v05.e2e.test.mjs` |\n'
+  printf '| 34 | kind=list fence/errors: 403/404/409/400 on GET+HEAD; HEAD JSON headers no body | `v05.e2e.test.mjs` |\n'
+  printf '| 35 | kind=list ignores exclude and Range | `v05.e2e.test.mjs` |\n'
+  printf '| 36 | maxEntries config (live HMR, no restart): list truncation, ZIP 413 limit, excluded not counted, 1/11 boundaries | `v05.e2e.test.mjs` |\n'
+  printf '| 37 | maxEntries + filesTree:takeover coexist in one config row; [] restores both | `v05.e2e.test.mjs` |\n'
+  printf '| 38 | invalid maxEntries (0/70000/abc/null/-1/3.5) fall back to the default cap; [] restored | `v05.e2e.test.mjs` |\n'
   printf '\n## Evidence (captured from this run)\n\n```text\n'
   grep -F '[evidence]' "$LOG" | sed 's/^ *//' || true
   printf '```\n'
   printf '\n## Fixture and environment notes\n\n'
   printf -- '- **Session fixtures** (verified, see evidence): the on-disk format is v4, one concatenated-zstd header frame per session at `\$DSH_HOME/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`. `scripts/qa-fixtures.mjs` writes that header (`{"type":"session","version":4,...,"cwd":...}`) and proves adoption with `dsh headless --session-id <id>` (an unknown id errors instead). The route resolves these cold sessions through `ctx.sessionPersistence.stat()`, exactly the SPEC §2.2 fallback. Three sessions: `main` (fixture tree), `limits` (sparse/entry caps) and `root` (cwd = repository, the real "download the whole workspace" case).\n'
+  printf -- '- **v0.5.0 fixtures**: `workspace/v5` holds code-point ordering names (`B.txt`, `Z.txt`, `a.txt`, `alpha.txt`, `中文.txt`), `empty.txt` (Range on 0 bytes is 416), a symlink to a file, a symlink to a directory, a broken symlink (listing type `other`), `known.txt` with mtime pinned to 1700000000000, and `dir-a/`+`dir-b/` for list-vs-ZIP cap counts.\n'
   printf -- '- **v0.4.0 fixtures**: `workspace/tree` carries `node_modules` (two depths), `.git` (two depths), `__pycache__`, `subnode_modules/keep.txt` and a symlink named `node_modules`; `workspace/v4` is the multi-select tree (files, nested dirs, empty dir, duplicate basenames, a file named `nested`); `workspace-limits/unreadable/secret.bin` is mode 000 for the HEAD zero-read proof.\n'
   printf -- '- **MAX_ENTRIES (20001 files)**: opt-in via `QA_E2E_MANY=1 ./scripts/qa-e2e.sh`; this filesystem needs minutes to create 20001 files (sandboxed overlay), so the default run skips only that one case and still covers the 413 file-bytes and total-bytes paths.\n'
   printf -- '- **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).\n'

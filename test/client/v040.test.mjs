@@ -283,3 +283,42 @@ test('sort control renders the three keys and toggles direction', () => {
     { key: 'size', dir: 'desc' },
   ])
 })
+
+test('listDetailed: success returns the detailed entries and falls back on refusal', async () => {
+  const { listDetailed } = seam()
+  const previousFetch = globalThis.fetch
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init })
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ path: '/ws', entries: [{ name: 'a.md', type: 'file', size: 3, mtimeMs: 100 }], truncated: false }),
+    }
+  }
+  const ok = await listDetailed('session-1', '/ws', undefined)
+  assert.deepEqual(ok, { ok: true, value: { entries: [{ name: 'a.md', type: 'file', size: 3, mtimeMs: 100 }], truncated: false } })
+  const url = new URL(calls[0].url, 'http://x/')
+  assert.equal(url.pathname, '/api/workspace.download')
+  assert.equal(url.searchParams.get('kind'), 'list')
+  assert.equal(url.searchParams.get('sessionId'), 'session-1')
+  assert.deepEqual(url.searchParams.getAll('path'), ['/ws'])
+  assert.equal(calls[0].init.method, 'GET')
+  assert.equal(calls[0].init.credentials, 'same-origin')
+  assert.equal(calls[0].init.cache, 'no-store')
+
+  // A refused or malformed reply falls back (undefined) instead of throwing.
+  globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) })
+  assert.equal(await listDetailed('session-1', '/ws', undefined), undefined)
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ nope: true }) })
+  assert.equal(await listDetailed('session-1', '/ws', undefined), undefined)
+  globalThis.fetch = async () => { throw new TypeError('offline') }
+  assert.equal(await listDetailed('session-1', '/ws', undefined), undefined)
+  // No fetch at all: no request, no throw.
+  delete globalThis.fetch
+  assert.equal(await listDetailed('session-1', '/ws', undefined), undefined)
+})

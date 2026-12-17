@@ -91,10 +91,12 @@ node --test 'test/**/*.test.mjs'     # unit and client-contract tests
 
 The isolated instance never touches the real `~/.dsh` profile. On this container `pnpm` needs `--store-dir` because its default store lives outside the writable workspace.
 
-## Limitations (v1.0)
+## Limitations (v0.5.0)
 
-- No per-row download in the built-in workspace file tree (the tree exposes a header action seat only); use the **下载** page for any subfolder.
-- No resume, no multi-select, no archive filtering rules.
+- Per-row download in the file tree requires `filesTree: takeover` (default `safe` leaves the shipped tree untouched; use the **下载** page or the tree header's whole-workspace download instead).
+- Resume is honoured for single files; directory ZIPs are always streamed whole and ignore `Range`.
+- `MAX_FILE_BYTES` (512 MiB) and `MAX_TOTAL_BYTES` (2 GiB) are constants; only `maxEntries` is configurable.
+- No "pack only, no download" mode, no npm/market publication yet (private Gitee repository), GitHub mirror pending.
 
 ## License
 
