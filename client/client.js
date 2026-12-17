@@ -1123,7 +1123,7 @@ window.__ModuleLoader__.load({
     const PRECHECK_ENTRY_THRESHOLD = 5000
     /** Total bytes above this value turn a HEAD preflight into a confirmation (SPEC 2.10). */
     const PRECHECK_BYTES_THRESHOLD = 1024 * 1024 * 1024
-    /** Default ZIP compression when no preference is stored (v0.9.0, SPEC 2.15). */
+    /** Default ZIP compression when no preference is stored (v0.9.0, SPEC 2.17). */
     const DEFAULT_COMPRESSION = 'deflate'
 
     /**
@@ -1857,6 +1857,16 @@ window.__ModuleLoader__.load({
      */
     function tabVisible(tab) {
       return tab === undefined || tab === null || tab.visible !== false
+    }
+
+    /**
+     * The options-toggle icon: the sliders glyph, with older shells falling back to
+     * icons the plugin has always used (v0.9.0: a missing export must not render an
+     * undefined component).
+     * @returns the icon component.
+     */
+    function optionsToggleIcon() {
+      return primitives.IconSlidersTwoOutlineRegular ?? primitives.IconSettingsOutlineRegular ?? primitives.IconRefreshOutlineRegular
     }
 
     /**
@@ -2770,6 +2780,17 @@ window.__ModuleLoader__.load({
         sortDir,
         onSortChange,
       })
+      const recentPanel = jsx.jsx(RecentDownloads, {
+        t,
+        sessionId: props.sessionId,
+        records: recent,
+        now: props.recentNow,
+        open: recentOpen,
+        onClear: onClearRecent,
+        onClose: onCloseRecent,
+        onMenuOpen: onOpenRecent,
+        onRetry: onRetryRecent,
+      })
       const header = jsx.jsxs('div', {
         className: 'dshwd-header',
         'data-workspace-download': 'header',
@@ -2794,9 +2815,10 @@ window.__ModuleLoader__.load({
             kind: 'options-toggle',
             label: t('options.toggleAria'),
             pressed: optionsOpen ? 'true' : 'false',
-            icon: jsx.jsx(primitives.IconSlidersTwoOutlineRegular, {}),
+            icon: jsx.jsx(optionsToggleIcon(), {}),
             onClick: () => onToggleOptionsOpen(),
           }),
+          recentPanel,
           sortRow,
           toolButton({
             kind: 'reload',
@@ -2825,17 +2847,6 @@ window.__ModuleLoader__.load({
           onToggleCompression,
         })
         : null
-      const recentPanel = jsx.jsx(RecentDownloads, {
-        t,
-        sessionId: props.sessionId,
-        records: recent,
-        now: props.recentNow,
-        open: recentOpen,
-        onClear: onClearRecent,
-        onClose: onCloseRecent,
-        onMenuOpen: onOpenRecent,
-        onRetry: onRetryRecent,
-      })
       const filterRow = jsx.jsx(FilterRow, {
         t,
         kind: 'pane',
@@ -2993,7 +3004,6 @@ window.__ModuleLoader__.load({
             }),
           excludePanel,
           optionsPanel,
-          recentPanel,
           filterRow,
           jsx.jsxs('div', {
             className: 'dshwd-body',
@@ -3685,7 +3695,7 @@ window.__ModuleLoader__.load({
             kind: 'options-toggle',
             label: t('options.toggleAria'),
             pressed: optionsOpen ? 'true' : 'false',
-            icon: jsx.jsx(primitives.IconSlidersTwoOutlineRegular, {}),
+            icon: jsx.jsx(optionsToggleIcon(), {}),
             onClick: () => onToggleOptionsOpen(),
           }),
           jsx.jsx(RecentDownloads, {
@@ -4909,7 +4919,10 @@ window.__ModuleLoader__.load({
         // v0.9.0: the boot marker (or the row config fallback) carries the precheck
         // thresholds and the default compression; a stored toggle still wins.
         clientSettings = clientSettingsFrom(config)
-        if (storedCompressionPreference !== 'store' && storedCompressionPreference !== 'deflate') {
+        // v0.9.0 (P2 fix): re-read localStorage on every apply — a user toggle
+        // written after module evaluation must survive an apply re-entry.
+        const storedNow = readStoredString(COMPRESSION_STORAGE_KEY)
+        if (storedNow !== 'store' && storedNow !== 'deflate') {
           compressionPreference = clientSettings.compression
         }
         const mode = filesTreeMode(config)

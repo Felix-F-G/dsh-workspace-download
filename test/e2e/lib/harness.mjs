@@ -199,7 +199,7 @@ const MARKER_POLL_MS = 150
  *
  * The host half pushes `{ kind: 'global', name: '__DSH_WORKSPACE_DOWNLOAD__', value:
  * { filesTree } }` through `webserver/index-inject`; the page renders it as
- * `<script>globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}</script>`.
+ * `<script>globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"}</script>`.
  * @param html - page HTML.
  * @returns `{ filesTree, raw }` for the last assignment on the page, or `undefined`
  *   when the page carries no marker at all.
@@ -256,7 +256,7 @@ export async function waitForFilesTreeMarker(expected, { timeoutMs = 10000, poll
     }
     if (Date.now() - started >= timeoutMs) {
       throw new Error(
-        `boot marker never became {"filesTree":"${expected}"} within ${timeoutMs}ms; ` +
+        `boot marker never carried filesTree=${expected} within ${timeoutMs}ms; ` +
           `last seen: ${last.present ? last.raw : '(no __DSH_WORKSPACE_DOWNLOAD__ marker in the page HTML)'}`,
       )
     }

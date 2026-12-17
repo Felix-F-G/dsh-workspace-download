@@ -3,7 +3,7 @@
  *
  * `filesTree` used to be a no-op: the client boot graph carries no config and
  * `apply(ctx, config)` receives `undefined` in the browser half. The host now injects
- * `globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree }` through
+ * `globalThis.__DSH_WORKSPACE_DOWNLOAD__ = { filesTree, precheckEntries, precheckBytes, compression }` through
  * `webserver/index-inject`; the client publishes the runtime-only
  * `globalThis.__DSH_WORKSPACE_DOWNLOAD_STATE__ = { filesTree, takeover }`.
  *

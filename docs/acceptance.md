@@ -66,7 +66,7 @@
 
 ### v0.6.0
 
-- [ ] 下载页/树「排除」面板里点「不压缩（ZIP store，更快）」后下载 ZIP：`unzip -lv` 全 `Stored`（不压缩）；关掉后为 `Deflated`。
+- [ ] 下载页/树「下载选项」面板里点「不压缩（ZIP store，更快）」后下载 ZIP：`unzip -lv` 全 `Stored`（不压缩）；关掉后为 `Deflated`。
 - [ ] 交付物卡片（presented files）与变更文件审查行出现「下载」按钮，点击下载对应文件。
 - [ ] 下载页头部时钟图标打开「最近下载」菜单；点一行可重试；底部「清空记录」清空当前会话记录。
 - [ ] 大目录（> 5000 条目或 > 1 GiB）下载前先弹确认；取消不发请求。
@@ -82,7 +82,7 @@
 
 - [ ] 接管模式（`filesTree: takeover`）下点「排除」盾牌图标：面板正常展开、不出现错误块（原 P1 崩溃点）。
 - [ ] 配置 `maxTotalBytes`/`maxFileBytes` > 4 GiB 且目录 > 4 GiB：应直接 413（`limit: 4294967295`），不出现中断的 ZIP。
-- [ ] 非法配置值（如 `precheckEntries: 0`）后宿主日志有 `[workspace-download] …` 告警。
+- [ ] 非法配置值（如 `maxEntries: 0`）后宿主日志有 `[workspace-download] …` 告警。
 
 ### v0.9.0
 

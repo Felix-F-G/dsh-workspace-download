@@ -104,6 +104,7 @@ test('[46] precheck thresholds and default compression reach the boot marker thr
   assert.match(log, /\[workspace-download\] the compression config value is not one of deflate\|store; using deflate/u, 'the compression warning must reach the host log')
 
   restorePatch()
+  assert.equal(readFileSync(PATCH_FILE, 'utf8'), DEFAULT_PATCH, 'the patch file must be restored to []')
   const restored = await waitForMarker(markerRaw('safe'))
   assert.equal(restored.raw, markerRaw('safe'), 'restoring [] must bring the defaults back')
   assert.equal(instancePid(), pidBefore, 'restoring the patch must not restart the instance')

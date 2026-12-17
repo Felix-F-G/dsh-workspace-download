@@ -68,8 +68,9 @@ if (typeof document !== 'undefined' && document.querySelector(`style[data-plugin
 
 ### 5.1 文件树（接管官方 `files` 类型，kind = `files`，band = `extension`）
 
-- 头部：`PathLabel`（当前选中目录或工作区根）+ 右侧工具：刷新、自动刷新开关、**下载**按钮。
-- 行：目录行 = 展开箭头 + 文件夹图标 + 名称 + 悬停下载图标；文件行 = 文件类型图标 + 名称 + 悬停下载图标。
+- 头部：`PathLabel`（当前选中目录或工作区根）+ 右侧工具：自动刷新开关、刷新、排除规则、下载选项、最近下载（时钟）、清除选择（有勾选时）、**下载**按钮。
+- 行：目录行 = 展开箭头 + 文件夹图标 + 名称 + 大小 + 修改时间（v0.9.0）+ 悬停下载图标；文件行 = 文件类型图标 + 名称 + 大小 + 修改时间 + 悬停下载图标。
+- 工具行（v0.9.0）：过滤框 + 排序控件（名称/大小/修改时间 + 升降序）。
 - 交互：
   - 点目录行 → 选中该目录（`aria-selected`、`interactive-bg-active` 背景）并展开/收起；
   - 点文件行 → 在预览 tab 打开（`tab.actions.openResource(fileAddressFor(...))`）；
@@ -80,9 +81,9 @@ if (typeof document !== 'undefined' && document.querySelector(`style[data-plugin
 
 ### 5.2 独立「下载」页
 
-- 头部：`PathLabel` 显示当前目录 + 「重新读取」工具按钮。
+- 头部：`PathLabel` 显示当前目录 + 选择/批量下载/排除规则/下载选项/最近下载（时钟）/排序/重新读取。
 - 面包屑：每个祖先是一个可点 chip，当前目录 `aria-current="page"`。
-- 列表：目录优先、按名排序；行同 5.1 的行规格（图标 + 名称 + 下载按钮），目录行可点进入。
+- 列表：目录优先、按名称/大小/修改时间排序（v0.5.0）；行 = 图标 + 名称 + 大小 + 修改时间 + 下载按钮，目录行可点进入；勾选列支持多选（v0.4.0）。
 - 空/加载/错误状态：整块居中说明 + 「重试」按钮，不要裸露的 `<ul>` 默认样式。
 
 ## 6. 可访问性
@@ -97,7 +98,7 @@ if (typeof document !== 'undefined' && document.querySelector(`style[data-plugin
 沿用 `workspace-download` 命名空间；新增键（zh / en 都要）：
 `tree.title`、`tree.downloadSelected`、`tree.downloadWorkspace`、`tree.selectFolder`、`tree.expand`、`tree.collapse`、`tree.autoRefresh.enable`、`tree.autoRefresh.disable`、`tree.empty`、`tree.truncated`、`tree.error`、`tree.retry`、`tree.noWorkspace`、`tree.skippedLinks`。
 
-## 5. 最近下载菜单（v0.7.0，grilling 选型 A）
+## 8. 最近下载菜单（v0.7.0，grilling 选型 A）
 
 需求澄清结论（2026-12-17，锋哥确认 Q1–Q5 全按推荐）：
 
@@ -109,14 +110,14 @@ if (typeof document !== 'undefined' && document.querySelector(`style[data-plugin
 - 令牌/尺寸沿用 §1/§2；行高约 30px、`padding: 5px 10px`、圆角 `--dsw-radius-md`、悬停 `--dsw-alias-interactive-bg-hover`；浮层最大宽 360px、列表最高 320px 可滚动。
 - 已验证原语导出：`Menu`、`relativeTime`、`IconClockOutlineRegular`、`IconCloseOutlineRegular`、`IconRefreshOutlineRegular`、`IconDeliverDocRegular`（shell 预置模块）。
 
-## 6. 下载选项面板（v0.9.0）
+## 9. 下载选项面板（v0.9.0）
 
 - **独立面板**：下载页与接管树头部各有一个滑杆图标按钮（`IconSlidersTwoOutlineRegular`，`data-workspace-download="options-toggle"`），打开 `OptionsPanel`（`data-workspace-download="options-panel"`，样式复用 `dshwd-excludePanel` 容器 + `dshwd-excludeTitle` 标题「下载选项」）。
 - **内容**：只有「不压缩（ZIP store，更快）」复选框（`data-compression="store"`），与「排除规则」面板分开；排除面板（盾牌）只列排除项。
 - **默认值**：`config.compression`（`deflate`/`store`）作为无本地偏好时的默认；手动切换写 `localStorage` 后本地偏好优先。
 - **树内一致**：树头部同样有该按钮与面板（与下载页同一 `OptionsPanel`）。
 
-## 7. 树内排序 / 修改时间 / 最近下载（v0.9.0）
+## 10. 树内排序 / 修改时间 / 最近下载（v0.9.0）
 
 - **工具行**：过滤框 + 排序控件（`SortControl`：名称/大小/修改时间 + 升降序按钮）并排放在 `dshwd-treeTools`（`data-files-tools`）里；排序与下载页同一 `SORT_KEYS` 逻辑（目录始终在前）。
 - **行内修改时间**：`dshwd-mtime`（`data-files-mtime="true"`），格式 `YYYY-MM-DD HH:mm`（本地时间）；文件/目录行均可有（`kind=list` 返回 `mtimeMs` 时）。

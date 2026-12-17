@@ -1772,3 +1772,30 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 ### 17.4 结论
 
 独立评审的 2 个 P1 与 3 个 P2 全部修复并补回归测试；P3 逐条处理/记录。**修复后无已知 P0/P1**。独立评审未独立重跑完整 e2e（只核对报告）；本轮修复后由 lead 重跑全量 e2e（57/57）。建议锋哥真机验收时重点看：**接管树打开「排除」面板**（原 P1 崩溃点）与**配置 > 4 GiB 的 ZIP 请求应 413 而非中断**。
+
+---
+
+## 十八、v0.9.0 评审（配置下发 / 选项面板 / 树内排序·mtime·最近下载）与独立复评修复
+
+> 评审对象：`8bce7fa`（功能）、`8d3b80a`/`9b55468`/`f1a541b`/`28fee13`（文档）；独立复评见 `reviews/INDEPENDENT-REVIEW-v090.md`（fresh-context 子代理）。
+> 独立复评结论：**0 P0 / 0 P1**，1 个 P2（客户端 `apply` 重入覆盖用户压缩偏好）+ 若干 P3；本节记录修复与最终门禁。
+
+### 18.1 结论
+
+**0 P0 / 0 P1（修复后）。** 门禁：host **153/153**、client **138/138**、boot-smoke **4/4 ALL ACTIVATED**、兼容矩阵 0.3.0-rc.2/rc.3 **ALL VERSIONS ACTIVATED**、e2e **58/58** + marker 3/3 + takeover 39/39。
+
+### 18.2 独立复评问题修复
+
+| 编号 | 级别 | 问题 | 修复 | 验证 |
+|---|---|---|---|---|
+| **P2-1** | P2 | 客户端 `apply` 重入时用 marker 的 `compression` 默认覆盖用户已切换并写入 localStorage 的偏好 | `apply` 里改为每次重新 `readStoredString(COMPRESSION_STORAGE_KEY)`，仅无合法本地偏好时才应用配置默认 | 新增 v090 测试「a user compression toggle survives an apply re-entry (P2 regression)」（apply → 用户切 deflate → 再 apply 仍 deflate） |
+| P3-1 | P3 | 文档版本/结构陈旧（roadmap v0.9.0 验收状态、acceptance v0.6/v0.8 文案、ui-spec 章节号 6/7 重复与 §5.1/5.2、configuration marker 形状与 ZIP32 夹取、SPEC §4.7 顺序） | 全部修正：roadmap 标「v0.9.0 待验收」+ 下一步候选更新；acceptance v0.6 改「下载选项」面板、v0.8 示例改 `maxEntries: 0`；ui-spec 新章节改 8/9/10 并更新 §5.1/5.2；configuration 更新 marker 形状 + 夹取说明；SPEC 把 §4.7 移到 §4.6 之后并修正 §2.5/标题/非目标 | 逐项 grep 核对 |
+| P3-2 | P3 | e2e 报告生成文本仍写旧 marker 形状、Case coverage 缺 [39]–[46] | `qa-e2e.sh` 报告文本改用新 marker 形状（含默认设置/仅 filesTree 说明）；Case coverage 补 39–46 行；warn 可见性备注更新为 v0.8.0 镜像 + 断言 | 报告生成逻辑核对 |
+| P3-3 | P3 | 测试缺口：config 回退分支、apply 重入、树 `FilesTreeBody` 接线、树 `options-toggle`；v0.9.0 测试放在 v070；v070 P1 回归标题陈旧 | 新增 v090 测试：`clientSettingsFrom` config 回退、apply 重入、树 options-toggle/options panel、`FilesTreeBody` 渲染（options-toggle/sort-select/最近 Menu anchor）、页面 recent 在 header；v0.9.0 设置测试移入 v090；v070 P1 回归测试改名 | client 138/138 |
+| P3-4 | P3 | 陈旧注释（`lib/index.js` 顶部/apply JSDoc/COMPRESSION_MODES §2.15、`client` DEFAULT_COMPRESSION §2.15、harness/files-tree-marker 注释、v09 未断言 patch 内容） | 全部修正；v09 [46] 增加恢复后 `cordis.patch.yml` 内容为 `[]` 断言 | 复跑 [46] 通过 |
+| P3-6 | P3 | 下载页「最近下载」时钟不在 header（v0.7.0 起，树在 header） | 把 `recentPanel` 移进下载页 `header` children（与树一致，符合 SPEC §4.5「头部时钟图标」）；新增 v090 测试「the download page recent menu sits inside the page header」 | client 138/138 |
+| P3-7 | P3 | 旧宿主上 `IconSlidersTwoOutlineRegular` 是否可用未验证 | `optionsToggleIcon()` 做防御回退：`IconSlidersTwoOutlineRegular ?? IconSettingsOutlineRegular ?? IconRefreshOutlineRegular`（最后一个自 v0.2.0 起就用，旧宿主必有） | 代码核对；compat-matrix 仍 ALL ACTIVATED |
+
+### 18.3 结论与建议
+
+独立复评的 P2 与全部 P3 已处理；**无已知 P0/P1**。v0.9.0 待锋哥真机验收，重点：① 下载页/树「下载选项」面板（压缩开关，排除面板不再含压缩）；② 接管树排序（名称/大小/修改时间、升降序）与行内修改时间；③ 树头部时钟「最近下载」菜单；④ `precheckEntries`/`precheckBytes` 调小后确认阈值变化；⑤ `config.compression: store` 默认不压缩；⑥ 下载页时钟现在位于头部（与树一致）。

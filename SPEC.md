@@ -311,6 +311,12 @@ profile patch 的 `- id: workspace-download` 行 `config` 新增三个可选字�
 - **相对时间刷新**：菜单打开期间每 30 秒刷新一次 `now`（关闭时不计时）。
 - 无障碍：整行是 `role="menuitem"` 的 `<button>`，`aria-label` 含名称（失败时含原因）；清空项由 Menu 的 `menuitem` 渲染。
 
+### 4.6 列表缓存与「刷新失败」（v0.7.0）
+
+- `DETAIL_CACHE`：按 `sessionId + path` 缓存 `kind=list` 明细；**TTL 30 秒**（过期即丢弃）；**容量上限 100 条**（超限淘汰最旧）。只有成功响应才写缓存。
+- 再次打开目录/刷新时先展示缓存、后台刷新（stale-while-revalidate）；同一目录的 ready 列表在刷新期间保持显示，不闪「正在读取」。
+- **刷新失败**：已有 ready 结果时保留旧列表并显示「刷新失败，显示的是上次结果」+ **重试按钮**（下载页 `data-workspace-download="stale"`；树 `data-files-row="stale"`），不闪空；首次加载失败仍显示错误块 + 重试。
+
 ### 4.7 客户端设置与选项面板（v0.9.0）
 
 - **设置来源**：浏览器半读 boot marker（`__DSH_WORKSPACE_DOWNLOAD__`）的 `precheckEntries`/`precheckBytes`/`compression`（缺省回退默认；`config` 作为单测回退）。`apply` 把它们存为客户端设置；`needsPrecheckConfirmation` 用生效阈值。
@@ -320,11 +326,6 @@ profile patch 的 `- id: workspace-download` 行 `config` 新增三个可选字�
 - **树排序/修改时间**：接管树与下载页共用排序（`SORT_KEYS`、`SortControl`）：名称/大小/修改时间、升降序、目录优先；树行显示 `dshwd-size` 与 `dshwd-mtime`（`data-files-mtime`）。树工具行（`data-files-tools`）里过滤框 + 排序控件并排。
 - **树头部最近下载**：接管树头部同样渲染 `RecentDownloads`（同一 `Menu`、当前会话记录、整行重试、footer 清空）；重试的确认弹窗与错误条由树体在根部渲染。
 
-### 4.6 列表缓存与「刷新失败」（v0.7.0）
-
-- `DETAIL_CACHE`：按 `sessionId + path` 缓存 `kind=list` 明细；**TTL 30 秒**（过期即丢弃）；**容量上限 100 条**（超限淘汰最旧）。只有成功响应才写缓存。
-- 再次打开目录/刷新时先展示缓存、后台刷新（stale-while-revalidate）；同一目录的 ready 列表在刷新期间保持显示，不闪「正在读取」。
-- **刷新失败**：已有 ready 结果时保留旧列表并显示「刷新失败，显示的是上次结果」+ **重试按钮**（下载页 `data-workspace-download="stale"`；树 `data-files-row="stale"`），不闪空；首次加载失败仍显示错误块 + 重试。
 
 ## 5. 验收标准（QA 与 Lead 共用）
 
