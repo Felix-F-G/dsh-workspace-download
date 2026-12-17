@@ -132,6 +132,17 @@ window.__ModuleLoader__.load({
       'recent.failed': '失败',
       'recent.ok': '成功',
       'recent.items': '{count} 项',
+      'recent.retryHint': '点击重试下载',
+      'recent.retryName': '重试下载 {name}',
+      'recent.failedName': '重试下载 {name}（上次失败：{message}）',
+      'time.now': '刚刚',
+      'time.minutes': '{n} 分钟前',
+      'time.hours': '{n} 小时前',
+      'time.days': '{n} 天前',
+      'time.months': '{n} 个月前',
+      'time.years': '{n} 年前',
+      'pane.stale': '刷新失败，显示的是上次结果',
+      'retry.dismiss': '关闭',
       'deliverable.download': '下载',
       'deliverable.downloadAria': '下载此文件',
       'filter.noMatch': '没有匹配项',
@@ -231,6 +242,17 @@ window.__ModuleLoader__.load({
       'recent.failed': 'Failed',
       'recent.ok': 'Done',
       'recent.items': '{count} items',
+      'recent.retryHint': 'Click to download again',
+      'recent.retryName': 'Download {name} again',
+      'recent.failedName': 'Download {name} again (last attempt failed: {message})',
+      'time.now': 'just now',
+      'time.minutes': '{n} min ago',
+      'time.hours': '{n} h ago',
+      'time.days': '{n} d ago',
+      'time.months': '{n} mo ago',
+      'time.years': '{n} y ago',
+      'pane.stale': 'Refresh failed — showing the last result',
+      'retry.dismiss': 'Dismiss',
       'deliverable.download': 'Download',
       'deliverable.downloadAria': 'Download this file',
       'filter.noMatch': 'No matches',
@@ -369,6 +391,19 @@ window.__ModuleLoader__.load({
       '.dshwd-tool:disabled:hover{background:0 0;color:var(--dsw-alias-label-secondary)}',
       '.dshwd-titleIcon{flex:none}',
       '.dshwd-spacer{flex:1}',
+      '.dshwd-recentList{flex-direction:column;gap:2px;min-width:240px;max-width:360px;margin:0;padding:0;list-style:none;display:flex;overflow-y:auto;max-height:320px}',
+      '.dshwd-recentRow{list-style:none}',
+      '.dshwd-recentItem{width:100%;min-width:0;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;border-radius:var(--dsw-radius-md);align-items:center;gap:6px;padding:5px 10px;display:flex}',
+      '.dshwd-recentItem:hover,.dshwd-recentItem:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:0}',
+      '.dshwd-recentItem:focus-visible{outline:2px solid var(--dsw-alias-link);outline-offset:-2px}',
+      '.dshwd-recentName{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0;flex:1}',
+      '.dshwd-recentTime{color:var(--dsw-alias-label-tertiary);flex:none;font-size:12px;white-space:nowrap}',
+      '.dshwd-recentFail{color:var(--dsw-alias-label-error);flex:none;font-size:12px;white-space:nowrap}',
+      '.dshwd-recentRetry{color:var(--dsw-alias-label-tertiary);flex:none;align-items:center;display:inline-flex}',
+      '.dshwd-recentRetry svg{width:13px;height:13px}',
+      '.dshwd-recentItem:hover .dshwd-recentRetry,.dshwd-recentItem:focus-visible .dshwd-recentRetry{color:var(--dsw-alias-label-primary)}',
+      '.dshwd-recentEmpty{color:var(--dsw-alias-label-tertiary);padding:8px 10px;font-size:12px;white-space:nowrap}',
+      '.dshwd-retryError{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px}',
     ].join('')
 
     /**
@@ -660,6 +695,25 @@ window.__ModuleLoader__.load({
 
     /** Sort keys the download page offers (SPEC 4.3, v0.5.0). */
     const SORT_KEYS = ['name', 'size', 'mtime']
+
+    /**
+     * Format a recent-download timestamp as a DSH relative time (v0.7.0).
+     *
+     * Uses the shell's `relativeTime` primitive (the same one the workspace list uses)
+     * with the official `time.*` wording; falls back to the absolute format when the
+     * primitive is unavailable.
+     * @param at - epoch milliseconds.
+     * @param now - current epoch milliseconds.
+     * @param t - copy function.
+     * @returns the relative label, or the absolute format as a fallback.
+     */
+    function recentTimeLabel(at, now, t) {
+      if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return undefined
+      const relative = typeof primitives.relativeTime === 'function' ? primitives.relativeTime(at, now) : undefined
+      if (relative === undefined || relative === null || typeof relative.unit !== 'string') return formatMtime(at)
+      if (relative.unit === 'now') return t('time.now')
+      return t(`time.${relative.unit}`, { n: relative.n })
+    }
 
     /**
      * Order a listing by one sort key and direction (v0.5.0).
@@ -1227,6 +1281,19 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The recent-downloads list of one Session (v0.7.0: records are isolated per
+     * session; other sessions' records are neither shown nor cleared).
+     * @param sessionId - the Session whose records to return.
+     * @returns copies of that session's records, newest first (at most RECENT_LIMIT).
+     */
+    function recentDownloadsFor(sessionId) {
+      return recentDownloads
+        .filter((entry) => entry.sessionId === sessionId)
+        .slice(0, RECENT_LIMIT)
+        .map((entry) => ({ ...entry }))
+    }
+
+    /**
      * Subscribe to recent-downloads changes.
      * @param listener - called after a change.
      * @returns disposer.
@@ -1252,16 +1319,29 @@ window.__ModuleLoader__.load({
         ok: entry.ok !== false,
       }
       if (entry.deliverable !== undefined && entry.deliverable !== null) record.deliverable = entry.deliverable
+      if (Array.isArray(entry.exclude) && entry.exclude.length > 0) record.exclude = entry.exclude
       if (typeof entry.message === 'string' && entry.message !== '') record.message = entry.message
-      recentDownloads = [record, ...recentDownloads].slice(0, RECENT_LIMIT)
+      // Keep the newest RECENT_LIMIT records of this session; other sessions' records
+      // stay untouched (v0.7.0 isolation).
+      const same = [record, ...recentDownloads.filter((entry) => entry.sessionId === record.sessionId)].slice(0, RECENT_LIMIT)
+      const others = recentDownloads.filter((entry) => entry.sessionId !== record.sessionId)
+      recentDownloads = [...same, ...others].sort((left, right) => right.at - left.at)
       writeStoredString(RECENT_STORAGE_KEY, JSON.stringify(recentDownloads))
       for (const listener of [...recentListeners]) listener()
     }
 
-    /** Clear the recent-downloads list. */
-    function clearRecentDownloads() {
-      recentDownloads = []
-      writeStoredString(RECENT_STORAGE_KEY, '[]')
+    /**
+     * Clear the recent-downloads list.
+     * @param sessionId - when given, clear only that Session's records (v0.7.0);
+     *   absent clears everything.
+     */
+    function clearRecentDownloads(sessionId) {
+      if (typeof sessionId === 'string' && sessionId !== '') {
+        recentDownloads = recentDownloads.filter((entry) => entry.sessionId !== sessionId)
+      } else {
+        recentDownloads = []
+      }
+      writeStoredString(RECENT_STORAGE_KEY, JSON.stringify(recentDownloads))
       for (const listener of [...recentListeners]) listener()
     }
 
@@ -1554,7 +1634,7 @@ window.__ModuleLoader__.load({
         return cut === -1 ? trimmed : trimmed.slice(cut + 1)
       })
       if (deliverable !== undefined && filename !== undefined && filename !== '') names.splice(0, names.length, filename)
-      return {
+      const record = {
         sessionId: options.sessionId,
         paths,
         kind: deliverable !== undefined ? 'deliverable' : (options.kind === 'file' ? 'file' : options.kind === 'auto' ? 'auto' : 'zip'),
@@ -1565,6 +1645,9 @@ window.__ModuleLoader__.load({
         ok,
         message,
       }
+      const exclude = normalizeExcludeList(options.exclude)
+      if (exclude.length > 0) record.exclude = exclude
+      return record
     }
 
     function useDownloadAction(options) {
@@ -1581,30 +1664,38 @@ window.__ModuleLoader__.load({
         const controller = controllerRef.current
         if (controller !== undefined) controller.abort()
       }, [])
-      const run = react.useCallback(async () => {
-        const sessionId = options.sessionId
+      const run = react.useCallback(async (override) => {
+        // v0.7.0: a recent-download row retries through the page's shared action by
+        // passing its stored target as an override (paths / kind / compression /
+        // deliverable / exclude); the confirm flow then belongs to the page, not to a
+        // row that unmounts with the menu.
+        const source = override !== undefined && override !== null && typeof override === 'object'
+          ? { ...options, ...override }
+          : options
+        const sessionId = source.sessionId
         if (typeof sessionId !== 'string' || sessionId === '') return
-        const target = normalizeDownloadPaths(options)
-        const targetDeliverable = normalizeDeliverable(options.deliverable)
+        const target = normalizeDownloadPaths(source)
+        const targetDeliverable = normalizeDeliverable(source.deliverable)
         if (target.length === 0 && targetDeliverable === undefined) return
         const previous = controllerRef.current
         if (previous !== undefined) previous.abort()
         const controller = typeof AbortController === 'function' ? new AbortController() : undefined
         controllerRef.current = controller
-        setState({ status: 'downloading' })
-        const effectiveCompression = options.compression === 'store' ? 'store' : compressionSnapshot()
+        const stateLabel = typeof source.label === 'string' && source.label !== '' ? source.label : undefined
+        setState(stateLabel === undefined ? { status: 'downloading' } : { status: 'downloading', label: stateLabel })
+        const effectiveCompression = source.compression === 'store' ? 'store' : compressionSnapshot()
         const result = await requestDownload({
           sessionId,
           paths: target,
-          exclude: normalizeExcludeList(options.exclude),
-          kind: targetDeliverable !== undefined ? 'deliverable' : options.kind,
+          exclude: normalizeExcludeList(source.exclude),
+          kind: targetDeliverable !== undefined ? 'deliverable' : source.kind,
           deliverable: targetDeliverable,
           compression: targetDeliverable === undefined ? effectiveCompression : undefined,
           signal: controller !== undefined ? controller.signal : undefined,
         })
         if (controller !== undefined && controller.signal.aborted === true) return
         if (result.ok === true) {
-          const notice = successNotice(options.t, result.skipped, result.excluded)
+          const notice = successNotice(source.t, result.skipped, result.excluded)
           if (needsPrecheckConfirmation(result)) {
             // Large archive: ask before the GET. The anchor click is the GET, so
             // nothing is fetched until the user confirms; cancel sends nothing.
@@ -1615,18 +1706,19 @@ window.__ModuleLoader__.load({
               entries: typeof result.entries === 'number' ? result.entries : 0,
               totalBytes: typeof result.totalBytes === 'number' ? result.totalBytes : 0,
               notice,
-              pendingRecord: recentEntryFor(options, target, targetDeliverable, effectiveCompression, result.filename, true),
+              label: stateLabel,
+              pendingRecord: recentEntryFor(source, target, targetDeliverable, effectiveCompression, result.filename, true),
             })
             return
           }
           triggerBrowserDownload(result.url, result.filename)
-          recordRecentDownload(recentEntryFor(options, target, targetDeliverable, effectiveCompression, result.filename, true))
-          setState(notice !== undefined ? { status: 'idle', notice } : { status: 'idle' })
+          recordRecentDownload(recentEntryFor(source, target, targetDeliverable, effectiveCompression, result.filename, true))
+          setState(notice !== undefined ? { status: 'idle', notice, label: stateLabel } : { status: 'idle', label: stateLabel })
           return
         }
-        const message = failureText(options.t, result)
-        recordRecentDownload(recentEntryFor(options, target, targetDeliverable, effectiveCompression, '', false, message))
-        setState({ status: 'error', message })
+        const message = failureText(source.t, result)
+        recordRecentDownload(recentEntryFor(source, target, targetDeliverable, effectiveCompression, '', false, message))
+        setState({ status: 'error', message, label: stateLabel })
       }, [options.sessionId, pathsKey, excludeKey, deliverableKey, options.kind, options.compression, options.t])
       const dismiss = react.useCallback(() => {
         setState({ status: 'idle' })
@@ -1635,7 +1727,7 @@ window.__ModuleLoader__.load({
         if (state === undefined || state === null || state.status !== 'confirm') return
         triggerBrowserDownload(state.url, state.filename)
         if (state.pendingRecord !== undefined) recordRecentDownload(state.pendingRecord)
-        setState(state.notice !== undefined ? { status: 'idle', notice: state.notice } : { status: 'idle' })
+        setState(state.notice !== undefined ? { status: 'idle', notice: state.notice, label: state.label } : { status: 'idle', label: state.label })
       }, [state])
       const cancel = react.useCallback(() => {
         if (state === undefined || state === null || state.status !== 'confirm') return
@@ -1876,9 +1968,11 @@ window.__ModuleLoader__.load({
      * @returns the control and, on failure, the readable error.
      */
     function ToolbarDownloadView(props) {
-      const busy = props.state.status === 'downloading'
-      const label = props.label
-      const ariaLabel = props.ariaLabel
+      // v0.7.0: the owner's `pending` (native open in flight) shows the same busy
+      // state as our own download.
+      const busy = props.state.status === 'downloading' || props.pending === true
+      const label = props.state.label !== undefined ? props.state.label : props.label
+      const ariaLabel = props.ariaKey !== undefined ? props.t(props.ariaKey) : props.ariaLabel
       const t = props.t
       return jsx.jsxs(jsx.Fragment, { children: [
         jsx.jsx(primitives.Button, {
@@ -1937,6 +2031,10 @@ window.__ModuleLoader__.load({
       const kind = props.kind === 'file' ? 'file' : props.kind === 'auto' ? 'auto' : 'zip'
       const labelKey = props.labelKey !== undefined ? props.labelKey : 'action.download'
       const ariaKey = props.ariaKey !== undefined ? props.ariaKey : labelKey
+      // v0.7.0: an explicit label (a recent retry shows the recorded name) becomes a
+      // fixed label in the state so the error Toast carries it instead of the generic
+      // error copy, even after the recent list changes underneath.
+      const fixedLabel = typeof props.label === 'string' ? props.label : undefined
       const action = useDownloadAction({
         sessionId: props.sessionId,
         paths,
@@ -1944,18 +2042,24 @@ window.__ModuleLoader__.load({
         kind,
         deliverable: props.deliverable,
         compression: props.compression,
+        label: fixedLabel,
         t,
       })
-      if (paths.length === 0) return null
+      // A deliverable action carries coordinates instead of paths (SPEC 2.16): only
+      // return null when there is neither a path nor a deliverable target.
+      if (paths.length === 0 && normalizeDeliverable(props.deliverable) === undefined) return null
       return jsx.jsx(ToolbarDownloadView, {
         state: action.state,
         t,
         label: typeof props.label === 'string' ? props.label : t(labelKey),
         ariaLabel: typeof props.ariaLabel === 'string' ? props.ariaLabel : t(ariaKey),
+        labelKey: typeof props.labelKey === 'string' ? props.labelKey : undefined,
+        ariaKey: typeof props.ariaKey === 'string' ? props.ariaKey : undefined,
         run: action.run,
         dismiss: action.dismiss,
         confirm: action.confirm,
         cancel: action.cancel,
+        pending: props.pending === true,
       })
     }
 
@@ -2223,89 +2327,155 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * One recent-download record, with its retry control (v0.6.0).
-     * @param props - record, copy, session and retry gesture.
+     * The icon one recent-download record draws with (v0.7.0): the same file-type /
+     * folder vocabulary the listing uses.
+     * @param record - a recent-download record.
+     * @returns the icon element.
+     */
+    function recentIcon(record) {
+      const names = Array.isArray(record.names) ? record.names : []
+      const first = names.length > 0 ? names[0] : undefined
+      if (record.kind === 'deliverable') return jsx.jsx(primitives.IconDeliverDocRegular, { className: 'dshwd-icon' })
+      if (first !== undefined && first.endsWith('/')) return jsx.jsx(primitives.IconFolderCloseRegular, { className: 'dshwd-icon' })
+      return jsx.jsx(primitives.FileTypeIcon, {
+        kind: typeof first === 'string' ? primitives.classifyFileType(first) : 'file',
+        size: 16,
+        className: 'dshwd-fileIcon',
+      })
+    }
+
+    /**
+     * The label one recent-download record shows: the file/folder name, or "N items"
+     * for a multi-selection (v0.7.0).
+     * @param record - a recent-download record.
+     * @param t - copy function.
+     * @returns the display label.
+     */
+    function recentLabel(record, t) {
+      const names = Array.isArray(record.names) ? record.names : []
+      if (names.length === 0) return t('recent.items', { count: Array.isArray(record.paths) ? record.paths.length : 0 })
+      if (names.length === 1) return names[0]
+      return t('recent.items', { count: names.length })
+    }
+
+    /**
+     * One recent-download record (v0.7.0): icon, name, relative time and a failure
+     * marker. The whole row is the retry gesture (click = download again), matching
+     * the official menu behaviour; success rows show no status text.
+     * @param props - record, copy, current time and retry gesture.
      * @returns the row element.
      */
     function RecentDownloadRow(props) {
       const t = props.t
       const record = props.record
-      const names = Array.isArray(record.names) ? record.names : []
-      const label = names.length === 0
-        ? t('recent.items', { count: Array.isArray(record.paths) ? record.paths.length : 0 })
-        : names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`
-      const time = formatMtime(record.at)
-      return jsx.jsxs('li', {
+      const name = recentLabel(record, t)
+      const timeText = recentTimeLabel(record.at, props.now, t)
+      const failed = record.ok === false
+      const absolute = formatMtime(record.at)
+      const onRetry = typeof props.onRetry === 'function' ? props.onRetry : () => {}
+      return jsx.jsx('li', {
         className: 'dshwd-recentRow',
         'data-workspace-download': 'recent-row',
-        children: [
-          jsx.jsx('span', {
-            className: 'dshwd-name dshwd-recentName',
-            title: label,
-            children: label,
-          }),
-          jsx.jsx('span', {
-            className: 'dshwd-recentMeta',
-            children: [
-              time === undefined ? null : jsx.jsx('span', { className: 'dshwd-mtime', children: time }),
-              record.ok === false
-                ? jsx.jsx('span', { className: 'dshwd-error', title: record.message, children: t('recent.failed') })
-                : jsx.jsx('span', { className: 'dshwd-size', children: t('recent.ok') }),
-            ],
-          }),
-          jsx.jsx(ToolbarDownloadButton, {
-            sessionId: props.sessionId,
-            paths: record.paths,
-            deliverable: record.deliverable,
-            kind: record.kind,
-            compression: record.compression,
-            label: t('recent.retry'),
-            ariaLabel: t('recent.retry'),
-            t,
-          }),
-        ],
+        'data-ok': failed ? 'false' : 'true',
+        children: jsx.jsx('button', {
+          type: 'button',
+          role: 'menuitem',
+          className: 'dshwd-recentItem',
+          'data-workspace-download': 'recent-retry',
+          'aria-label': failed
+            ? t('recent.failedName', { name, message: record.message !== undefined ? record.message : t('recent.failed') })
+            : t('recent.retryName', { name }),
+          title: absolute === undefined ? t('recent.retryHint') : `${absolute} · ${t('recent.retryHint')}`,
+          onClick: () => onRetry(record),
+          children: [
+            recentIcon(record),
+            jsx.jsx('span', { className: 'dshwd-recentName', children: name }),
+            failed
+              ? jsx.jsx('span', {
+                className: 'dshwd-recentFail',
+                title: record.message,
+                'data-workspace-download': 'recent-fail-badge',
+                children: t('recent.failed'),
+              })
+              : null,
+            jsx.jsx('span', { className: 'dshwd-recentTime', children: timeText }),
+            jsx.jsx('span', { className: 'dshwd-recentRetry', 'aria-hidden': 'true', children: jsx.jsx(primitives.IconRefreshOutlineRegular, {}) }),
+          ],
+        }),
       })
     }
 
     /**
-     * The recent-downloads section of the download page (v0.6.0).
-     * @param props - copy, session, records, retry and clear gestures.
-     * @returns the section element.
+     * The recent-downloads menu of the download page (v0.7.0): the header clock opens
+     * the official `Menu` primitive in a portal; rows are click-to-retry and the footer
+     * carries the single "clear" action (clear all; no per-row delete).
+     * @param props - copy, session, records, current time, retry, clear and open gestures.
+     * @returns the menu element.
      */
     function RecentDownloads(props) {
       const t = props.t
       const records = Array.isArray(props.records) ? props.records : []
+      const now = typeof props.now === 'number' ? props.now : Date.now()
       const onClear = typeof props.onClear === 'function' ? props.onClear : () => {}
-      return jsx.jsxs('div', {
-        className: 'dshwd-recent',
-        'data-workspace-download': 'recent',
-        children: [
-          jsx.jsxs('div', {
-            className: 'dshwd-recentHeader',
-            children: [
-              jsx.jsx('span', { className: 'dshwd-excludeTitle', children: t('recent.title') }),
-              records.length === 0
-                ? null
-                : toolButton({
-                  kind: 'recent-clear',
-                  label: t('recent.clear'),
-                  icon: jsx.jsx(primitives.IconCloseOutlineRegular, {}),
-                  onClick: () => onClear(),
-                }),
-            ],
+      const onClose = typeof props.onClose === 'function' ? props.onClose : () => {}
+      const onMenuOpen = typeof props.onMenuOpen === 'function' ? props.onMenuOpen : () => {}
+      const onRetry = typeof props.onRetry === 'function' ? props.onRetry : () => {}
+      const setOpenInternal = typeof props.setOpenInternal === 'function' ? props.setOpenInternal : () => {}
+      const open = props.open === true
+      // The official Menu primitive owns the footer item and its click (onSelect);
+      // the anchor is the header clock tool button, and the rows arrive as Menu's
+      // `children` (the menu closes after a row click, like the official menu).
+      return jsx.jsx(primitives.Menu, {
+        open,
+        portal: true,
+        autoFocus: true,
+        dense: true,
+        align: 'end',
+        onClose: () => onClose(),
+        items: [],
+        footer: records.length === 0
+          ? []
+          : [{
+            id: 'clear',
+            danger: true,
+            icon: jsx.jsx(primitives.IconCloseOutlineRegular, {}),
+            label: t('recent.clear'),
+          }],
+        onSelect: (id) => {
+          if (id === 'clear') {
+            onClear()
+            onClose()
+          }
+        },
+        anchor: toolButton({
+          kind: 'recent-toggle',
+          label: t('recent.title'),
+          pressed: open ? 'true' : 'false',
+          icon: jsx.jsx(primitives.IconClockOutlineRegular, {}),
+          onClick: () => {
+            if (open) onClose()
+            else onMenuOpen()
+          },
+        }),
+        children: records.length === 0
+          ? jsx.jsx('div', {
+            className: 'dshwd-recentEmpty',
+            'data-workspace-download': 'recent-empty',
+            children: t('recent.empty'),
+          })
+          : jsx.jsx('ul', {
+            className: 'dshwd-recentList',
+            'data-workspace-download': 'recent-list',
+            children: records.map((record, index) => jsx.jsx(RecentDownloadRow, {
+              key: `${record.at}-${index}`,
+              record,
+              t,
+              now,
+              onRetry: (failed) => {
+                onRetry(failed)
+              },
+            }, `${record.at}-${index}`)),
           }),
-          records.length === 0
-            ? jsx.jsx('p', { className: 'dshwd-note', children: t('recent.empty') })
-            : jsx.jsx('ul', {
-              className: 'dshwd-excludeList',
-              children: records.map((record, index) => jsx.jsx(RecentDownloadRow, {
-                key: `${record.at}-${index}`,
-                record,
-                t,
-                sessionId: props.sessionId,
-              }, `${record.at}-${index}`)),
-            }),
-        ],
       })
     }
 
@@ -2367,6 +2537,7 @@ window.__ModuleLoader__.load({
         sessionId,
         deliverable: { seq: coords.seq, index: coords.index, source },
         kind: 'deliverable',
+        pending: props.pending === true,
         label: t('deliverable.download'),
         ariaLabel: t('deliverable.downloadAria'),
         t,
@@ -2411,8 +2582,15 @@ window.__ModuleLoader__.load({
       const compression = props.compression === 'store' ? 'store' : 'deflate'
       const recent = Array.isArray(props.recent) ? props.recent : []
       const recentOpen = props.recentOpen === true
-      const onToggleRecent = typeof props.onToggleRecent === 'function' ? props.onToggleRecent : () => {}
       const onClearRecent = typeof props.onClearRecent === 'function' ? props.onClearRecent : () => {}
+      const onCloseRecent = typeof props.onCloseRecent === 'function' ? props.onCloseRecent : () => {}
+      const onOpenRecent = typeof props.onOpenRecent === 'function' ? props.onOpenRecent : () => {}
+      const onRetryRecent = typeof props.onRetryRecent === 'function' ? props.onRetryRecent : () => {}
+      const retryError = typeof props.retryError === 'string' && props.retryError !== '' ? props.retryError : undefined
+      const onDismissRetryError = typeof props.onDismissRetryError === 'function' ? props.onDismissRetryError : () => {}
+      const retryState = props.retryState !== undefined && props.retryState !== null ? props.retryState : { status: 'idle' }
+      const onRetryConfirm = typeof props.onRetryConfirm === 'function' ? props.onRetryConfirm : () => {}
+      const onRetryCancel = typeof props.onRetryCancel === 'function' ? props.onRetryCancel : () => {}
       const filter = typeof props.filter === 'string' ? props.filter : ''
       const excludeValue = props.exclude !== undefined && props.exclude !== null
         ? props.exclude
@@ -2498,13 +2676,6 @@ window.__ModuleLoader__.load({
           clearSelection,
           downloadSelected,
           toolButton({
-            kind: 'recent-toggle',
-            label: t('recent.title'),
-            pressed: recentOpen ? 'true' : 'false',
-            icon: jsx.jsx(primitives.IconClockOutlineRegular, {}),
-            onClick: () => onToggleRecent(),
-          }),
-          toolButton({
             kind: 'exclude-toggle',
             label: t('exclude.toggleAria'),
             pressed: excludeOpen ? 'true' : 'false',
@@ -2534,14 +2705,17 @@ window.__ModuleLoader__.load({
           onToggleCompression,
         })
         : null
-      const recentPanel = recentOpen
-        ? jsx.jsx(RecentDownloads, {
-          t,
-          sessionId: props.sessionId,
-          records: recent,
-          onClear: onClearRecent,
-        })
-        : null
+      const recentPanel = jsx.jsx(RecentDownloads, {
+        t,
+        sessionId: props.sessionId,
+        records: recent,
+        now: props.recentNow,
+        open: recentOpen,
+        onClear: onClearRecent,
+        onClose: onCloseRecent,
+        onMenuOpen: onOpenRecent,
+        onRetry: onRetryRecent,
+      })
       const filterRow = jsx.jsx(FilterRow, {
         t,
         kind: 'pane',
@@ -2584,6 +2758,14 @@ window.__ModuleLoader__.load({
             return nodes
           }),
         })
+      const staleNote = listing.status === 'ready' && listing.stale === true
+        ? jsx.jsx('p', {
+          className: 'dshwd-note',
+          role: 'status',
+          'data-workspace-download': 'stale',
+          children: t('pane.stale'),
+        })
+        : null
       const body = []
       if (listing.status === 'loading') {
         body.push(jsx.jsx('div', {
@@ -2667,13 +2849,34 @@ window.__ModuleLoader__.load({
         'data-path': current,
         children: [
           header,
+          retryError === undefined
+            ? null
+            : jsx.jsxs('div', {
+              className: 'dshwd-note dshwd-error dshwd-retryError',
+              role: 'alert',
+              'data-workspace-download': 'retry-error',
+              children: [
+                jsx.jsx('span', { children: retryError }),
+                jsx.jsx(primitives.Button, {
+                  size: 'sm',
+                  onClick: () => onDismissRetryError(),
+                  children: t('retry.dismiss'),
+                }),
+              ],
+            }),
           excludePanel,
           recentPanel,
           filterRow,
           jsx.jsxs('div', {
             className: 'dshwd-body',
             'data-workspace-download': 'body',
-            children: [trail, ...body],
+            children: staleNote === null ? [trail, ...body] : [trail, staleNote, ...body],
+          }),
+          jsx.jsx(ConfirmDownload, {
+            state: retryState,
+            t,
+            onConfirm: onRetryConfirm,
+            onCancel: onRetryCancel,
           }),
         ],
       })
@@ -2837,10 +3040,16 @@ window.__ModuleLoader__.load({
         const controller = typeof AbortController === 'function' ? new AbortController() : undefined
         if (controller !== undefined) this.reads.set(path, controller)
         // A level already seen shows its cached entries at once; the read below
-        // refreshes it in place instead of flashing "reading…" (v0.6.0).
+        // refreshes it in place instead of flashing "reading…" (v0.6.0). A ready level
+        // stays on screen while it refreshes, so a failed refresh can mark it stale
+        // instead of blanking it (v0.7.0).
+        const existing = this.levels.get(path)
         const cached = peekListing(this.sessionId, path)
-        if (cached !== undefined) this.levels.set(path, { kind: 'ready', entries: sanitizeEntries(cached.entries), truncated: cached.truncated === true })
-        else this.levels.set(path, { kind: 'loading' })
+        if (cached !== undefined) {
+          this.levels.set(path, { kind: 'ready', entries: sanitizeEntries(cached.entries), truncated: cached.truncated === true, stale: false })
+        } else if (existing === undefined || existing.kind !== 'ready') {
+          this.levels.set(path, { kind: 'loading' })
+        }
         this.emit()
         const signal = controller !== undefined ? controller.signal : undefined
         const list = this.list
@@ -2862,17 +3071,12 @@ window.__ModuleLoader__.load({
             const failure = result !== undefined && result !== null && result.error !== undefined
               ? result.error
               : { code: UNAVAILABLE, message: '' }
-            this.levels.set(path, { kind: 'failed', failure })
-            this.emit()
+            this.failLevel(path, failure)
           })
           .catch((error) => {
             if (this.disposed) return
             if (controller !== undefined && controller.signal.aborted) return
-            this.levels.set(path, {
-              kind: 'failed',
-              failure: { code: 'workspace-download/read-failed', message: messageOf(error) },
-            })
-            this.emit()
+            this.failLevel(path, { code: 'workspace-download/read-failed', message: messageOf(error) })
           })
       }
 
@@ -3029,6 +3233,22 @@ window.__ModuleLoader__.load({
         this.scrollTop = scrollTop
       }
 
+      /**
+       * Settle a failed level (v0.7.0): a level that already had entries keeps them
+       * with a stale marker; a level with no entries turns into the failed state.
+       * @param path - absolute directory path.
+       * @param failure - the settled failure.
+       */
+      failLevel(path, failure) {
+        const previous = this.levels.get(path)
+        if (previous !== undefined && previous.kind === 'ready') {
+          this.levels.set(path, { ...previous, stale: true, failure })
+        } else {
+          this.levels.set(path, { kind: 'failed', failure })
+        }
+        this.emit()
+      }
+
       /** End every read and watch this tree owns. */
       dispose() {
         if (this.disposed) return
@@ -3180,6 +3400,9 @@ window.__ModuleLoader__.load({
       const ordered = orderEntries(level.entries)
       const entries = filterEntries(ordered, props.filter)
       const rows = []
+      if (level.stale === true) {
+        rows.push(jsx.jsx('li', { key: 'stale', className: 'dshwd-note', 'data-files-row': 'stale', children: props.t('pane.stale') }))
+      }
       if (entries.length === 0) {
         rows.push(ordered.length === 0
           ? jsx.jsx('li', { key: 'empty', className: 'dshwd-note', 'data-files-row': 'empty', children: props.t('tree.empty') })
@@ -3608,6 +3831,10 @@ window.__ModuleLoader__.load({
      */
     /** Last detailed listing per session + path (v0.6.0): shown while a refresh runs. */
     const DETAIL_CACHE = new Map()
+    /** How long one cached listing stays fresh (v0.7.0). */
+    const LISTING_CACHE_TTL_MS = 30000
+    /** How many directory listings the cache keeps at most (v0.7.0). */
+    const LISTING_CACHE_MAX = 100
 
     /**
      * Cache key for one session's directory listing.
@@ -3620,14 +3847,39 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The last known listing for one directory, when a previous read succeeded.
+     * The last known listing for one directory, when a previous read succeeded and
+     * the entry is still fresh (v0.7.0: TTL 30 s; stale entries are dropped).
      * @param sessionId - the Session.
      * @param path - absolute directory path.
+     * @param now - current epoch milliseconds (tests pin it).
      * @returns the cached `{entries, truncated}` or undefined.
      */
-    function peekListing(sessionId, path) {
-      const cached = DETAIL_CACHE.get(listingCacheKey(sessionId, path))
-      return cached === undefined ? undefined : { entries: cached.entries, truncated: cached.truncated }
+    function peekListing(sessionId, path, now) {
+      const key = listingCacheKey(sessionId, path)
+      const cached = DETAIL_CACHE.get(key)
+      if (cached === undefined) return undefined
+      const at = typeof now === 'number' ? now : Date.now()
+      if (at - cached.at > LISTING_CACHE_TTL_MS) {
+        DETAIL_CACHE.delete(key)
+        return undefined
+      }
+      return { entries: cached.entries, truncated: cached.truncated }
+    }
+
+    /**
+     * Remember one listing, keeping the cache bounded (v0.7.0): a new key beyond
+     * LISTING_CACHE_MAX evicts the oldest entry (Map insertion order).
+     * @param key - listing cache key.
+     * @param value - `{entries, truncated}`.
+     */
+    function rememberListing(key, value) {
+      DETAIL_CACHE.delete(key)
+      DETAIL_CACHE.set(key, { ...value, at: Date.now() })
+      while (DETAIL_CACHE.size > LISTING_CACHE_MAX) {
+        const oldest = DETAIL_CACHE.keys().next().value
+        if (oldest === undefined) break
+        DETAIL_CACHE.delete(oldest)
+      }
     }
 
     async function listDetailed(sessionId, path, signal) {
@@ -3658,7 +3910,7 @@ window.__ModuleLoader__.load({
       }
       if (body === undefined || body === null || !Array.isArray(body.entries)) return undefined
       const value = { entries: body.entries, truncated: body.truncated === true }
-      DETAIL_CACHE.set(listingCacheKey(sessionId, path), value)
+      rememberListing(listingCacheKey(sessionId, path), value)
       return { ok: true, value }
     }
 
@@ -3730,7 +3982,7 @@ window.__ModuleLoader__.load({
         })
         : undefined
       const [path, setPath] = react.useState(undefined)
-      const [listing, setListing] = react.useState({ status: 'loading' })
+      const [listing, setListing] = react.useState({ status: 'loading', stale: false })
       const [revision, setRevision] = react.useState(0)
       // The selection is a set of absolute paths, independent of the directory the
       // page currently shows: navigating keeps it, so a batch can span folders.
@@ -3752,14 +4004,35 @@ window.__ModuleLoader__.load({
       const compression = compressionSnapshot()
       const [recentVersion, setRecentVersion] = react.useState(0)
       react.useEffect(() => subscribeRecent(() => setRecentVersion((value) => value + 1)), [])
-      const recent = recentDownloadsSnapshot()
+      // v0.7.0: records are isolated per Session (the current one only).
+      const recent = recentDownloadsFor(sessionId)
       const [recentOpen, setRecentOpen] = react.useState(false)
       const toggleCompression = react.useCallback(() => {
         setCompressionPreference(compressionSnapshot() === 'store' ? 'deflate' : 'store')
       }, [])
       const clearRecent = react.useCallback(() => {
-        clearRecentDownloads()
-      }, [])
+        clearRecentDownloads(sessionId)
+      }, [sessionId])
+      const closeRecent = react.useCallback(() => setRecentOpen(false), [])
+      const openRecent = react.useCallback(() => setRecentOpen(true), [])
+      // Bound the first paint: `now` is captured once so the relative labels do not
+      // tick on every render (the menu is short-lived, like the official list).
+      const recentNow = react.useMemo(() => Date.now(), [recentVersion, recentOpen])
+      // The retry of a recent-download row runs through the page's own action: the
+      // menu closes on the row click, so the confirm modal and the error line must
+      // live at page level, not inside the row (v0.7.0).
+      const retryAction = useDownloadAction({ sessionId, t })
+      const retryRecent = react.useCallback((record) => {
+        if (record === undefined || record === null) return
+        setRecentOpen(false)
+        retryAction.run({
+          paths: Array.isArray(record.paths) ? record.paths : [],
+          kind: record.kind,
+          deliverable: record.deliverable,
+          compression: record.compression,
+          exclude: record.exclude,
+        })
+      }, [retryAction.run])
       const current = typeof path === 'string' && path !== '' ? path : root
       // The seat's inject face is read through a ref: one listing is one request
       // per path, not one per face identity, so a re-created face cannot restart it.
@@ -3784,10 +4057,19 @@ window.__ModuleLoader__.load({
         }
         let active = true
         // Stale-while-revalidate: a directory already seen is shown at once from the
-        // cache, and the request below refreshes it in place (v0.6.0).
+        // cache, and the request below refreshes it in place (v0.6.0). A fresh cached
+        // read is never a "reading…" state (v0.7.0: TTL + stale marker); the same
+        // directory's ready listing also stays while it refreshes.
         const cached = peekListing(sessionId, current)
-        if (cached !== undefined) setListing({ status: 'ready', entries: sanitizeEntries(cached.entries), truncated: cached.truncated === true })
-        else setListing({ status: 'loading' })
+        if (cached !== undefined) {
+          setListing({ status: 'ready', path: current, entries: sanitizeEntries(cached.entries), truncated: cached.truncated === true, stale: false })
+        } else {
+          setListing((previous) => (
+            previous !== undefined && previous !== null && previous.status === 'ready' && previous.path === current
+              ? previous
+              : { status: 'loading', path: current }
+          ))
+        }
         if (typeof listWorkspace !== 'function') {
           setListing({ status: 'failed', failure: { code: UNAVAILABLE, message: '' } })
           return () => {
@@ -3803,22 +4085,32 @@ window.__ModuleLoader__.load({
               && result.value !== undefined && result.value !== null) {
               setListing({
                 status: 'ready',
+                path: current,
                 entries: sanitizeEntries(result.value.entries),
                 truncated: result.value.truncated === true,
+                stale: false,
               })
               return
             }
             const failure = result !== undefined && result !== null && result.error !== undefined
               ? result.error
               : { code: UNAVAILABLE, message: '' }
-            setListing({ status: 'failed', failure })
+            // v0.7.0: a failed refresh keeps the last listing on screen with a stale
+            // marker instead of blanking the page; the first load still shows the error.
+            setListing((previous) => (
+              previous !== undefined && previous !== null && previous.status === 'ready'
+                ? { ...previous, stale: true, failure }
+                : { status: 'failed', failure }
+            ))
           })
           .catch((error) => {
             if (!active) return
-            setListing({
-              status: 'failed',
-              failure: { code: 'workspace-download/read-failed', message: messageOf(error) },
-            })
+            const failure = { code: 'workspace-download/read-failed', message: messageOf(error) }
+            setListing((previous) => (
+              previous !== undefined && previous !== null && previous.status === 'ready'
+                ? { ...previous, stale: true, failure }
+                : { status: 'failed', failure }
+            ))
           })
         return () => {
           active = false
@@ -3881,6 +4173,11 @@ window.__ModuleLoader__.load({
         listing,
         t,
         sessionId,
+        retryError: retryAction.state.status === 'error' ? retryAction.state.message : undefined,
+        onDismissRetryError: retryAction.dismiss,
+        retryState: retryAction.state,
+        onRetryConfirm: retryAction.confirm,
+        onRetryCancel: retryAction.cancel,
         checked: checkedPaths(checked),
         onToggleChecked: toggleChecked,
         onToggleAll: toggleAll,
@@ -3903,8 +4200,11 @@ window.__ModuleLoader__.load({
         onToggleCompression: toggleCompression,
         recent,
         recentOpen,
-        onToggleRecent: () => setRecentOpen((value) => !value),
+        recentNow,
+        onOpenRecent: openRecent,
+        onCloseRecent: closeRecent,
         onClearRecent: clearRecent,
+        onRetryRecent: retryRecent,
         onNavigate: navigate,
         onReload: reload,
       })
@@ -4407,14 +4707,21 @@ window.__ModuleLoader__.load({
       SortControl,
       listDetailed,
       peekListing,
+      LISTING_CACHE_TTL_MS,
+      LISTING_CACHE_MAX,
       normalizeDeliverable,
       compressionSnapshot,
       setCompressionPreference,
       subscribeCompression,
       recentDownloadsSnapshot,
+      recentDownloadsFor,
       recordRecentDownload,
       clearRecentDownloads,
       subscribeRecent,
+      recentTimeLabel,
+      recentLabel,
+      recentIcon,
+      useDownloadAction,
       parseDeliverableActionUrl,
       DeliverableAction,
       RecentDownloads,

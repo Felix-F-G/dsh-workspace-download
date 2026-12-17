@@ -1,0 +1,178 @@
+/**
+ * v0.7.0 client contract tests: recent-download menu (Menu primitive, relative
+ * time, per-session isolation), listing cache TTL/capacity, stale refresh
+ * fallback and the deliverables `pending` state.
+ */
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+import {
+  createBrowserContext,
+  createTranslator,
+  findAll,
+  findByProp,
+  loadBundle,
+  render,
+} from './harness.mjs'
+
+const restores = []
+afterEach(() => {
+  for (const restore of restores.splice(0).reverse()) restore()
+})
+
+function seam() {
+  return loadBundle().plugin.__test
+}
+
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+test('listing cache: entries expire after the TTL', async () => {
+  const { listDetailed, peekListing, LISTING_CACHE_TTL_MS } = seam()
+  const previousFetch = globalThis.fetch
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ entries: [{ name: 'a.md', type: 'file', size: 3, mtimeMs: 100 }], truncated: false }),
+  })
+  const result = await listDetailed('session-ttl', '/ws/ttl', undefined)
+  assert.equal(result.ok, true)
+  const now = Date.now()
+  assert.ok(peekListing('session-ttl', '/ws/ttl', now) !== undefined, 'fresh cache hit')
+  assert.ok(peekListing('session-ttl', '/ws/ttl', now + LISTING_CACHE_TTL_MS - 1) !== undefined, 'still fresh just inside the TTL')
+  assert.equal(peekListing('session-ttl', '/ws/ttl', now + LISTING_CACHE_TTL_MS + 1), undefined, 'expired after the TTL')
+  // The expired entry was dropped: even a fresh "now" does not see it again.
+  assert.equal(peekListing('session-ttl', '/ws/ttl', now), undefined, 'expired entries are dropped, not resurrected')
+})
+
+test('listing cache: the cache is bounded and evicts the oldest entry', async () => {
+  const { listDetailed, peekListing, LISTING_CACHE_MAX } = seam()
+  const previousFetch = globalThis.fetch
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  globalThis.fetch = async (url) => {
+    const path = new URL(url, 'http://x/').searchParams.get('path')
+    return { ok: true, status: 200, json: async () => ({ entries: [{ name: `${path}.md`, type: 'file', size: 1 }], truncated: false }) }
+  }
+  for (let index = 0; index <= LISTING_CACHE_MAX; index += 1) {
+    const result = await listDetailed('session-cap', `/ws/cap/${index}`, undefined)
+    assert.equal(result.ok, true)
+  }
+  // One beyond the cap evicted the first key; the newest is present.
+  assert.equal(peekListing('session-cap', '/ws/cap/0', Date.now()), undefined, 'oldest entry evicted')
+  assert.ok(peekListing('session-cap', `/ws/cap/${LISTING_CACHE_MAX}`, Date.now()) !== undefined, 'newest entry kept')
+})
+
+test('the page keeps cached entries on a failed refresh with a stale note', () => {
+  const { DownloadPaneView } = seam()
+  const t = (key) => `copy:${key}`
+  const page = render(DownloadPaneView({
+    root: '/workspace/demo',
+    path: '/workspace/demo',
+    listing: {
+      status: 'ready',
+      stale: true,
+      entries: [{ name: 'notes.md', type: 'file', size: 2048 }],
+      truncated: false,
+    },
+    t,
+    sessionId: 'session-1',
+    onNavigate: () => {},
+    onReload: () => {},
+  }))
+  const stale = findByProp(page, 'data-workspace-download', 'stale')
+  assert.equal(stale.length, 1)
+  assert.equal(stale[0].props.children, 'copy:pane.stale')
+  // The cached row is still rendered, not replaced by an error state.
+  assert.ok(JSON.stringify(page).includes('notes.md'))
+  assert.equal(findByProp(page, 'data-workspace-download', 'failed').length, 0)
+})
+
+test('the tree keeps a ready level on a failed refresh and marks it stale', async () => {
+  const { DirectoryTree } = seam()
+  const calls = []
+  const tree = new DirectoryTree({
+    sessionId: 'session-stale-tree',
+    root: '/workspace/demo',
+    list: async (sessionId, path) => {
+      calls.push(path)
+      if (calls.length === 1) return { ok: true, value: { entries: [{ name: 'notes.md', type: 'file', size: 1 }], truncated: false } }
+      return { ok: false, error: { code: 'workspace-file/io-error', message: 'boom' } }
+    },
+    watch: async function* empty() {},
+  })
+  tree.start()
+  await settle()
+  await settle()
+  const first = tree.snapshot().levels['/workspace/demo']
+  assert.equal(first.kind, 'ready')
+  assert.equal(first.stale, undefined)
+  tree.load('/workspace/demo')
+  await settle()
+  await settle()
+  const second = tree.snapshot().levels['/workspace/demo']
+  assert.equal(second.kind, 'ready', 'a failed refresh must not blank a ready level')
+  assert.equal(second.stale, true)
+  assert.equal(second.entries.length, 1, 'the cached entries stay visible')
+  tree.dispose()
+})
+
+test('the tree view shows a stale note above the cached rows', () => {
+  const { FilesTreeView } = seam()
+  const t = (key) => `copy:${key}`
+  const snapshot = {
+    root: '/workspace/demo',
+    levels: {
+      '/workspace/demo': {
+        kind: 'ready',
+        stale: true,
+        entries: [{ name: 'notes.md', type: 'file', size: 1 }],
+        truncated: false,
+      },
+    },
+    expanded: ['/workspace/demo'],
+    selected: undefined,
+    checked: [],
+    autoRefresh: true,
+    scrollTop: 0,
+  }
+  const tree = render(FilesTreeView({
+    snapshot,
+    t,
+    sessionId: 'session-1',
+    onToggle: () => {},
+    onOpen: () => {},
+    onRefresh: () => {},
+    onAutoRefresh: () => {},
+    onScrolled: () => {},
+  }))
+  const stale = findByProp(tree, 'data-files-row', 'stale')
+  assert.equal(stale.length, 1)
+  assert.equal(stale[0].props.children, 'copy:pane.stale')
+  assert.ok(JSON.stringify(tree).includes('notes.md'), 'the cached row stays visible')
+})
+
+test('deliverables: the owner pending prop shows the busy state on the download button', () => {
+  const { DeliverableAction } = seam()
+  const t = (key) => `copy:${key}`
+  const props = {
+    actionUrl: 'api/present.open?sessionId=s&seq=2&index=1',
+    source: 'presented',
+    sessionId: 's',
+    t,
+  }
+  const busy = render(DeliverableAction({ ...props, pending: true }))
+  const busyButton = findAll(busy, 'Button')[0]
+  assert.equal(busyButton.props['aria-busy'], 'true')
+  assert.equal(busyButton.props.disabled, true)
+  const idle = render(DeliverableAction({ ...props, pending: false }))
+  const idleButton = findAll(idle, 'Button')[0]
+  assert.equal(idleButton.props['aria-busy'], 'false')
+  assert.equal(idleButton.props.disabled, false)
+})

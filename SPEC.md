@@ -272,11 +272,30 @@ GET|HEAD /api/workspace.download?sessionId=<id>&seq=<n>&index=<n>&source=present
 
 - locale 命名空间 `workspace-download`，中英双语，`ctx.locale.register(NS, { zh, en })`。
 - 所有图标按钮必须有 `aria-label` 与 `title`。
+- 交付物/变更审查下载动作（v0.6.0）：owner 的 `pending`（原生打开进行中）与自身下载中一样呈现忙碌态（`aria-busy="true"`、禁用）；`available` 不用于禁用（下载不依赖桌面）。
 
 ### 4.4 健壮性
 
 - 客户端 `apply` 与宿主 `apply` 均**不得抛异常**（启动全有全无）。
 - 缺失依赖服务时：宿主半不注册路由并记录 warn；浏览器半不注册槽位。
+
+### 4.5 最近下载菜单（v0.7.0）
+
+**形态**：下载页头部时钟图标（`IconClockOutlineRegular`，`data-workspace-download="recent-toggle"`）是官方 `primitives.Menu` 的 anchor；点击打开 portal 浮层（`portal: true, dense: true, align: 'end'`）。浮层行来自 Menu 的 `children`，底部 `footer` 只有一项「清空记录」（`danger: true`，`IconCloseOutlineRegular`）。
+
+- **行**：图标（交付物图标 / 文件夹 / `FileTypeIcon`）+ 名称（单文件或目录名；多选显示「N 项」）+ 相对时间（`primitives.relativeTime` + 官方 `time.*` 文案：刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 年前；缺时间戳不显示；原语不可用时回退绝对时间 `YYYY-MM-DD HH:mm`）+ 失败标记（错误色文字「失败」+ tooltip 显示原因）。
+- **成功行不显示状态文字**；`title` = 绝对时间 + 「点击重试下载」。
+- **整行 = 重试**：点击行（或 Enter/Space）= 以该记录的 `/paths`、`kind`、`deliverable`、`compression`、`exclude` 走下载页的共享 `useDownloadAction`（HEAD 预检 + anchor）；点击后菜单关闭；重试失败时错误显示在页面顶部（带「关闭」按钮），不再只在行内。
+- **清空**：只做**全部清除**（不做单条删除）；点「清空记录」= 清空**当前会话**的记录并关闭浮层。
+- **会话隔离**：只显示当前会话的记录；其他会话的记录不显示、不清除；每会话最多 10 条（最新在前）；成功与失败都保留。
+- **空状态**：无记录时浮层显示「还没有下载记录」，`footer` 为空（不显示清空）。
+- 无障碍：整行是 `role="menuitem"` 的 `<button>`，`aria-label` 含名称（失败时含原因）；清空项由 Menu 的 `menuitem` 渲染。
+
+### 4.6 列表缓存与「刷新失败」（v0.7.0）
+
+- `DETAIL_CACHE`：按 `sessionId + path` 缓存 `kind=list` 明细；**TTL 30 秒**（过期即丢弃）；**容量上限 100 条**（超限淘汰最旧）。只有成功响应才写缓存。
+- 再次打开目录/刷新时先展示缓存、后台刷新（stale-while-revalidate）；同一目录的 ready 列表在刷新期间保持显示，不闪「正在读取」。
+- **刷新失败**：已有 ready 结果时保留旧列表并显示「刷新失败，显示的是上次结果」（下载页 `data-workspace-download="stale"`；树 `data-files-row="stale"`），不闪空；首次加载失败仍显示错误块 + 重试。
 
 ## 5. 验收标准（QA 与 Lead 共用）
 

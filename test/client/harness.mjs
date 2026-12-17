@@ -65,6 +65,16 @@ export const PRIMITIVES = {
   Button: 'Button',
   Toast: 'Toast',
   Tooltip: 'Tooltip',
+  Menu: 'Menu',
+  relativeTime: (updatedAt, now) => {
+    const delta = Math.max(0, now - updatedAt)
+    if (delta < 60000) return { unit: 'now', n: 0 }
+    if (delta < 3600000) return { unit: 'minutes', n: Math.floor(delta / 60000) }
+    if (delta < 86400000) return { unit: 'hours', n: Math.floor(delta / 3600000) }
+    if (delta < 30 * 86400000) return { unit: 'days', n: Math.floor(delta / 86400000) }
+    if (delta < 365 * 86400000) return { unit: 'months', n: Math.floor(delta / (30 * 86400000)) }
+    return { unit: 'years', n: Math.floor(delta / (365 * 86400000)) }
+  },
   FileTypeIcon: 'FileTypeIcon',
   PathLabel: 'PathLabel',
   IconDownloadOutlineRegular: 'IconDownloadOutlineRegular',
