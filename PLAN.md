@@ -1,6 +1,6 @@
 # PLAN — dsh-workspace-download
 
-> 状态：**v0.7.0 已交付，待验收**（v0.2.0 → v0.7.0，见下方版本记录）。
+> 状态：**v0.8.0 已交付，待验收**（v0.2.0 → v0.8.0，见下方版本记录）。
 > 已推送私有 Gitee：`https://gitee.com/felix-f-g/dsh-file-download`（`main` 与本地同步）。
 > 复盘见 `docs/retrospective.md`；事故记录见 `docs/lessons.md`；后续路线见 `docs/roadmap.md`。
 
@@ -39,7 +39,8 @@ DSH-Plugin/                    # 仓库根（本目录即插件包）
 | 7 | v0.4.0 多选/过滤/排除/大目录预检 + 兼容矩阵 | ✅ 已验收（2026-12-17） |
 | 8 | v0.5.0 Range 续传 / 大小与修改时间 / 排序 / `maxEntries` 可配置 | ✅ 已验收（2026-12-17） |
 | 9 | v0.6.0 `maxFileBytes`/`maxTotalBytes` 配置 / store 压缩 / 交付物下载 / 最近下载 / 列表性能优化 | ✅ 已验收（2026-12-17） |
-| 10 | v0.7.0 最近下载菜单重做（官方 Menu/相对时间/整行重试/清空 footer/会话隔离）/ 缓存 TTL+stale 降级 / `pending` / 交付物按钮空路径修复 | ⏳ 待验收（2026-12-17） |
+| 10 | v0.7.0 最近下载菜单重做（官方 Menu/相对时间/整行重试/清空 footer/会话隔离）/ 缓存 TTL+stale 降级 / `pending` / 交付物按钮空路径修复 | ✅ 已验收（2026-12-17） |
+| 11 | v0.8.0 收尾：changed 成功路径 e2e（QA `workspaceChanges` 替身）/ 配置告警可见 / 相对时间 ticker / stale 重试按钮 / 独立复评（fresh 子代理） | ⏳ 待验收（2026-12-17） |
 
 ## 当前默认行为（v0.2.0）
 
