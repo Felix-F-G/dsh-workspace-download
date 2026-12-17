@@ -108,3 +108,16 @@ if (typeof document !== 'undefined' && document.querySelector(`style[data-plugin
 - **会话隔离**：只显示当前会话记录；每会话最多 10 条；成功与失败都保留；空状态「还没有下载记录」且无 footer。
 - 令牌/尺寸沿用 §1/§2；行高约 30px、`padding: 5px 10px`、圆角 `--dsw-radius-md`、悬停 `--dsw-alias-interactive-bg-hover`；浮层最大宽 360px、列表最高 320px 可滚动。
 - 已验证原语导出：`Menu`、`relativeTime`、`IconClockOutlineRegular`、`IconCloseOutlineRegular`、`IconRefreshOutlineRegular`、`IconDeliverDocRegular`（shell 预置模块）。
+
+## 6. 下载选项面板（v0.9.0）
+
+- **独立面板**：下载页与接管树头部各有一个滑杆图标按钮（`IconSlidersTwoOutlineRegular`，`data-workspace-download="options-toggle"`），打开 `OptionsPanel`（`data-workspace-download="options-panel"`，样式复用 `dshwd-excludePanel` 容器 + `dshwd-excludeTitle` 标题「下载选项」）。
+- **内容**：只有「不压缩（ZIP store，更快）」复选框（`data-compression="store"`），与「排除规则」面板分开；排除面板（盾牌）只列排除项。
+- **默认值**：`config.compression`（`deflate`/`store`）作为无本地偏好时的默认；手动切换写 `localStorage` 后本地偏好优先。
+- **树内一致**：树头部同样有该按钮与面板（与下载页同一 `OptionsPanel`）。
+
+## 7. 树内排序 / 修改时间 / 最近下载（v0.9.0）
+
+- **工具行**：过滤框 + 排序控件（`SortControl`：名称/大小/修改时间 + 升降序按钮）并排放在 `dshwd-treeTools`（`data-files-tools`）里；排序与下载页同一 `SORT_KEYS` 逻辑（目录始终在前）。
+- **行内修改时间**：`dshwd-mtime`（`data-files-mtime="true"`），格式 `YYYY-MM-DD HH:mm`（本地时间）；文件/目录行均可有（`kind=list` 返回 `mtimeMs` 时）。
+- **树头部最近下载**：与下载页同一 `RecentDownloads`（时钟图标 + 官方 `Menu` 浮层、当前会话记录、整行重试、footer 清空、相对时间每 30 s 刷新）；重试确认弹窗与错误条渲染在树根部。
