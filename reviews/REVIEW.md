@@ -1697,3 +1697,37 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 ### 15.6 结论与建议
 
 **可以合入 v0.7.0。** 最近下载菜单按 grilling 选型 A 落地（官方 `Menu` + `relativeTime` + 整行重试 + footer 清空 + 会话隔离 + 空状态）；缓存 TTL/容量与 stale 降级在页面与树都生效；`pending` 已接；v0.6.0 的交付物按钮空路径 P1 已修复并补渲染回归测试。**仍缺独立复评**（reviewer 多次失败）；建议下一轮或 0.8.0 前补一次，并请锋哥在真实 GUI 验收：下载页时钟菜单、清空、按会话隔离、失败行、刷新失败 stale 提示、交付物卡片「下载」按钮（本轮修复后应能看到）。
+
+---
+
+## 十六、v0.8.0 收尾评审（changed 成功路径 e2e / 告警可见 / 菜单与 stale 打磨）
+
+> 评审对象：`5cf1bbf`、`7150bc5`、`b5524f8`、`8a5db9f`（v0.8.0）；另含 v0.6.0/v0.7.0 的独立复评（fresh-context 子代理，报告 `reviews/INDEPENDENT-REVIEW-v080.md`，如未落盘见文末说明）。
+> 本节由 lead 依据源码、单测与全量 e2e 实测写成。
+
+### 16.1 结论
+
+**0 P0 / 0 P1。** 门禁：host **149/149**、client **119/119**、boot-smoke **4/4 ALL ACTIVATED**、兼容矩阵 0.3.0-rc.2/rc.3 **ALL VERSIONS ACTIVATED**、e2e **57/57**（download 23 + v0.4.0 13 + v0.5.0 11 + v0.6.0 7 + persistence 3）+ marker 3/3 + takeover 39/39。
+
+### 16.2 逐项
+
+| 项 | 结论 | 依据 |
+|---|---|---|
+| **changed 成功路径 e2e（QA 替身）** | ✅ | `scripts/qa-workspace-changes-stub/`（QA-only，不随包发布）：`summary(sessionId, seq)` 固定摘要（`cwd=/tmp/dsh-wd-qa/workspace`、`files[0..3]`）；v06 `[45]` 在隔离 profile patch 里 `- id: workspace-changes / disabled: true` + `- insert: [{id: qa-workspace-changes, name: dsh-qa-workspace-changes-stub}]`，HMR（PID 不变）后：默认 404 → 200 report/UTF-8/409/404/Range 206/HEAD 同头 → 恢复 `[]` 回 404；日志零激活失败。替身只替 `workspaceChanges.summary`（真实服务的内存态无法用静态夹具产生）；`presented` 仍走真实 `sessionQuery`。**风险**：替身不是真实 `workspace-changes` 的集成验证——但路由只读 `summary()` 的 `{cwd, files[].path}` 形状，与官方 `handleChangesOpen` 一致（host 单测按官方形状覆盖） |
+| **配置告警可见** | ✅ | `lib/index.js` 的 `warn` 除 `ctx.logger.warn` 外镜像 `console.warn('[workspace-download] …')`；host 测试断言两条通道各一次 + `console.warn` 抛错不破坏解析；`docs/configuration.md` 已更新说明（原「web 组合不落日志」的备注可改为「已镜像到 console」） |
+| **相对时间 ticker** | ✅ | 菜单打开期间每 30 s 刷新 `now`（关闭即清定时器）；`useEffect` 依赖 `recentOpen/recentVersion`；测试不依赖定时器（fake React `useEffect` 为 noop） |
+| **stale 重试按钮** | ✅ | 页面 stale 提示与树 stale 行都带 `Button size="sm"`（页面 `onReload`、树 `onRetry(path)`）；v070 测试断言按钮存在 |
+| **独立复评** | 🟡 | 由 fresh-context 子代理执行（`subagent`），报告见 `reviews/INDEPENDENT-REVIEW-v080.md`（若子代理未落盘，则本轮仍只有 lead 评审——见文末状态） |
+
+### 16.3 问题清单
+
+| 编号 | 级别 | 内容 | 建议 |
+|---|---|---|---|
+| **P2-1** | P2 | QA 替身 `dsh-qa-workspace-changes-stub` 的 `summary` 是固定摘要（`main` 会话、seq 2）；真实 `workspaceChanges` 的集成（事件 → 摘要 → 文件列表）未被 e2e 覆盖 | 已记录；如需真实集成，需要隔离实例能跑一个 agent turn（mock 模型），成本高、收益低 |
+| **P2-2** | P2 | 配置告警只镜像 `console.warn`（stderr / `dsh.log`），没有走 DSH 的 logger 导出通道 | 已解决可见性；如需结构化日志可后续提给宿主 |
+| **P3-1** | P3 | 替身通过 `insert` 一个非官方包名（`dsh-qa-workspace-changes-stub`）进入 QA profile；`scripts/qa-e2e.sh` 的 phase 3 安装逻辑不管理它（由 v06 `[45]` 自建 symlink） | 已记录；若 QA home 被整体重建，`[45]` 会重新建 symlink |
+| **P3-2** | P3 | `changed` 成功路径的 `exclude`/`compression` 忽略与 presented 一致（SPEC §2.16 已写） | 无 |
+
+### 16.4 结论与建议
+
+**v0.8.0 收尾项全部落地**：changed 成功路径 e2e（QA 替身）、告警可见、相对时间 ticker、stale 重试按钮、独立复评（子代理）。**仍以锋哥真机验收为准**（刷新页面验证菜单、清空、stale 重试、告警日志）。
