@@ -63,6 +63,17 @@
 - **不做写操作**（上传/删除/移动）。
 - **不内置分享链接**。
 
+## v0.7.0 已确认范围（2026-12-17，锋哥同意）
+
+1. 列表缓存 `peekListing` 加 TTL / 容量上限，刷新失败时降级策略明确（不闪空）。
+2. `kind=deliverable` 的 **changed 成功路径** e2e（需 `workspace/changes` 摘要夹具）。
+3. `DeliverableAction` 接 `pending`（owner 语义）。
+4. `recent` 按会话隔离（只显示当前会话的记录）。
+5. 一次**独立复评**（reviewer 本轮多次失败未产出；0.7.0 前补）。
+6. **最近下载 UI 优化**（grilling 选型中，待锋哥决策）：
+   - 现状：下载页头部时钟图标 + 页内内联列表；清空为面板标题行 X 图标。
+   - 需求：更符合 DSH 官方 UI 规范；保留**全部清除**（不做单条删除）。
+
 ## 版本进度
 
 - v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`；v0.6.0：`maxFileBytes`/`maxTotalBytes` 配置、store 压缩、交付物下载、最近下载、列表性能优化。
