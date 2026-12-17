@@ -1,12 +1,13 @@
 # v0.6.0 评审（Lead 主评审）
 
 > 评审对象：`5ade9a6`（宿主 `bcaa48a` + 客户端 `e9a978a` + SPEC/docs）。
-> 说明：本轮 reviewer 与 QA 子任务中途多次失败，未产出正式评审报告与 v0.6.0 e2e；以下为 lead 依据实测与源码核对的主评审，**v0.6.0 e2e 与复评仍需补**。
+> 说明：reviewer 子任务本轮多次中途失败（未产出正式评审）；v0.6.0 e2e 由 lead 亲自补齐（`bf93250`）。以下为 lead 依据实测与源码核对的主评审。
 
 ## 结论
 
-- **可合入**（无阻断性缺陷）；门禁：host 147/147、client 110/110、boot-smoke 4/4 ALL ACTIVATED、兼容矩阵 0.3.0-rc.2/rc.3 ALL VERSIONS ACTIVATED、e2e 50/50（v0.5.0 套件，v0.6.0 新增用例未写）。
-- 两条**待补**（不阻断本周交付）：① v0.6.0 e2e（字节上限配置 / store / deliverable / 性能记录）；② `kind=deliverable` 成功路径的实测（当前仅 host 单测覆盖，隔离实例缺 presented 事件夹具；QA 的 `appendSessionEvent` 草稿因与 v4 多帧格式不兼容而报 `torn JSONL record`，已回退，未并入）。
+- **可合入**（无阻断性缺陷）；门禁：host 147/147、client 110/110、boot-smoke 4/4 ALL ACTIVATED、兼容矩阵 0.3.0-rc.2/rc.3 ALL VERSIONS ACTIVATED、**e2e 56/56 + marker 3/3 + takeover 39/39**（`bf93250`）。
+- 已补：① v0.6.0 e2e（`test/e2e/v06.e2e.test.mjs` [39]–[44]：store ZIP、非法 compression、presented deliverable 下载/Range/HEAD/UTF-8 名、坐标 400/404/409、changed 无 summary 404、`maxFileBytes`/`maxTotalBytes` 配置 HMR/独立/非法回退）；② `kind=deliverable` presented 成功路径实测（夹具在 main 会话 seq 0 追加 `deliverables/presented` 事件；**v4 事件 seq 必须从 0 连续**，QA 草稿 seq=1 才会报 `torn JSONL record`）。
+- 仍未覆盖：`kind=deliverable` 的 **changed 成功路径**（`workspaceChanges.summary` 由宿主按运行中的 `workspace/changes` 事件与真实文件改动实时计算，夹具没有对应摘要；仅 e2e 404/400/HEAD + 宿主单测覆盖）。
 
 ## 已核对并确认的点
 
@@ -18,7 +19,7 @@
 
 ## 待补 / 风险
 
-- [ ] v0.6.0 e2e：`maxFileBytes`/`maxTotalBytes` 配置（含非法回退）、`compression=store`、`kind=deliverable` 错误路径（presented/changed 成功路径需先修 fixture 或改用可兼容的多帧写入方式）。
-- [ ] `kind=deliverable` 成功路径真机验证（presented/changed 200 + Range 206）。
-- [ ] 复评：`reviewer` 对 `kind=deliverable` 与 store ZIP 的独立复核（本轮未完成）。
+- [x] v0.6.0 e2e（`bf93250`）：`maxFileBytes`/`maxTotalBytes` 配置、`compression=store`、`kind=deliverable` presented 成功路径 + 错误路径；56/56 全绿。
+- [ ] `kind=deliverable` changed 成功路径 e2e（需 `workspace/changes` 摘要夹具；当前宿主单测覆盖）。
+- [ ] 复评：`reviewer` 对 `kind=deliverable` 与 store ZIP 的独立复核（本轮多次失败，未完成；结论以 lead 主评审为准）。
 - 备注：`ui-deliverables` 未加载时 `registerSeat` 因 `slots.inject` 等待而 park，不影响启动（boot-smoke 已覆盖）。
