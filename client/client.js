@@ -117,6 +117,12 @@ window.__ModuleLoader__.load({
       'filter.treePlaceholder': '过滤已加载目录',
       'filter.treeAria': '按名称过滤已加载目录',
       'filter.clear': '清空过滤',
+      'sort.aria': '排序方式',
+      'sort.name': '名称',
+      'sort.size': '大小',
+      'sort.mtime': '修改时间',
+      'sort.asc': '升序',
+      'sort.desc': '降序',
       'filter.noMatch': '没有匹配项',
       'exclude.title': '排除规则',
       'exclude.toggleAria': '排除规则',
@@ -199,6 +205,12 @@ window.__ModuleLoader__.load({
       'filter.treePlaceholder': 'Filter loaded folders',
       'filter.treeAria': 'Filter loaded folders by name',
       'filter.clear': 'Clear filter',
+      'sort.aria': 'Sort by',
+      'sort.name': 'Name',
+      'sort.size': 'Size',
+      'sort.mtime': 'Modified',
+      'sort.asc': 'Ascending',
+      'sort.desc': 'Descending',
       'filter.noMatch': 'No matches',
       'exclude.title': 'Exclusions',
       'exclude.toggleAria': 'Exclusions',
@@ -304,6 +316,9 @@ window.__ModuleLoader__.load({
       '.dshwd-fileIcon{flex:none}',
       '.dshwd-name{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}',
       '.dshwd-size{color:var(--dsw-alias-label-tertiary);flex:none;font-size:12px}',
+      '.dshwd-mtime{color:var(--dsw-alias-label-tertiary);flex:none;font-size:12px;margin-left:auto;white-space:nowrap}',
+      '.dshwd-sort{display:inline-flex;align-items:center;gap:2px;flex:none}',
+      '.dshwd-sortSelect{height:28px;box-sizing:border-box;padding:0 4px;color:var(--dsw-alias-label-secondary);background:0 0;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);font:inherit;font-size:12px;cursor:pointer}',
       '.dshwd-rowAction{flex:none;align-items:center;display:inline-flex}',
       '.dshwd-check{width:14px;height:14px;margin:0;flex:none;accent-color:var(--dsw-alias-link);cursor:pointer}',
       '.dshwd-check:disabled{cursor:default;opacity:.5}',
@@ -619,6 +634,58 @@ window.__ModuleLoader__.load({
         if (left.name > right.name) return 1
         return 0
       })
+    }
+
+    /** Sort keys the download page offers (SPEC 4.3, v0.5.0). */
+    const SORT_KEYS = ['name', 'size', 'mtime']
+
+    /**
+     * Order a listing by one sort key and direction (v0.5.0).
+     *
+     * Directories always come first, ordered by name; files follow, ordered by the
+     * chosen key. Missing values (size/mtime absent) sort last in ascending order and
+     * last in descending order too, so an entry without metadata never jumps ahead.
+     * @param entries - the listing as the endpoint returned it.
+     * @param key - `'name'`, `'size'` or `'mtime'`.
+     * @param direction - `'asc'` or `'desc'`.
+     * @returns a new, ordered array.
+     */
+    function sortEntries(entries, key, direction) {
+      const source = sanitizeEntries(entries)
+      const sortKey = SORT_KEYS.includes(key) ? key : 'name'
+      const sign = direction === 'desc' ? -1 : 1
+      const byName = (left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
+      const valueOf = (entry) => {
+        if (sortKey === 'size') return typeof entry.size === 'number' ? entry.size : undefined
+        if (sortKey === 'mtime') return typeof entry.mtimeMs === 'number' ? entry.mtimeMs : undefined
+        return undefined
+      }
+      return [...source].sort((left, right) => {
+        const leftDir = left.type === 'directory'
+        const rightDir = right.type === 'directory'
+        if (leftDir !== rightDir) return leftDir ? -1 : 1
+        if (sortKey === 'name' || leftDir) return sign * byName(left, right)
+        const leftValue = valueOf(left)
+        const rightValue = valueOf(right)
+        if (leftValue === undefined && rightValue === undefined) return byName(left, right)
+        if (leftValue === undefined) return 1
+        if (rightValue === undefined) return -1
+        if (leftValue !== rightValue) return sign * (leftValue - rightValue)
+        return byName(left, right)
+      })
+    }
+
+    /**
+     * Format a modification time for a row (local time, minute precision).
+     * @param mtimeMs - epoch milliseconds from the listing endpoint.
+     * @returns the formatted text, or undefined when the value is absent.
+     */
+    function formatMtime(mtimeMs) {
+      if (typeof mtimeMs !== 'number' || !Number.isFinite(mtimeMs) || mtimeMs <= 0) return undefined
+      const date = new Date(mtimeMs)
+      if (Number.isNaN(date.getTime())) return undefined
+      const pad = (value) => String(value).padStart(2, '0')
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
     }
 
     /**
@@ -1778,10 +1845,15 @@ window.__ModuleLoader__.load({
       const sizeText = typeof props.entry.size === 'number'
         ? jsx.jsx('span', { className: 'dshwd-size', 'data-workspace-download': 'size', children: primitives.fileSizeText(props.entry.size) })
         : null
+      const mtimeText = formatMtime(props.entry.mtimeMs)
+      const mtime = mtimeText === undefined
+        ? null
+        : jsx.jsx('span', { className: 'dshwd-mtime', 'data-workspace-download': 'mtime', children: mtimeText })
       return jsx.jsxs(jsx.Fragment, { children: [
         entryIcon(props.entry, props.isDirectory),
         jsx.jsx('span', { className: 'dshwd-name', children: props.entry.name }),
         sizeText,
+        mtime,
       ] })
     }
 
@@ -1862,6 +1934,44 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The sort control of the download page (v0.5.0): a select for the key and a
+     * direction toggle.
+     * @param props - copy, current key and direction, change gesture.
+     * @returns the control element.
+     */
+    function SortControl(props) {
+      const t = props.t
+      const key = SORT_KEYS.includes(props.sortKey) ? props.sortKey : 'name'
+      const direction = props.sortDir === 'desc' ? 'desc' : 'asc'
+      const onChange = typeof props.onSortChange === 'function' ? props.onSortChange : () => {}
+      return jsx.jsxs('span', {
+        className: 'dshwd-sort',
+        'data-workspace-download': 'sort',
+        children: [
+          jsx.jsx('select', {
+            className: 'dshwd-sortSelect',
+            'data-workspace-download': 'sort-select',
+            'aria-label': t('sort.aria'),
+            title: t('sort.aria'),
+            value: key,
+            onChange: (event) => onChange({ key: event.target.value, dir: direction }),
+            children: SORT_KEYS.map((option) => jsx.jsx('option', {
+              key: option,
+              value: option,
+              children: t(`sort.${option}`),
+            })),
+          }),
+          toolButton({
+            kind: 'sort-direction',
+            label: t(direction === 'desc' ? 'sort.desc' : 'sort.asc'),
+            icon: jsx.jsx('span', { 'aria-hidden': 'true', children: direction === 'desc' ? '↓' : '↑' }),
+            onClick: () => onChange({ key, dir: direction === 'desc' ? 'asc' : 'desc' }),
+          }),
+        ],
+      })
+    }
+
+    /**
      * Render the download page: path header, breadcrumb chips, the listing and its
      * state blocks.
      * @param props - workspace root, current path, listing state, copy and gestures.
@@ -1903,7 +2013,10 @@ window.__ModuleLoader__.load({
       const excludeOpen = props.excludeOpen === true
       const checked = checkedPaths(props.checked)
       const checkedCount = checked.length
-      const ordered = listing.status === 'ready' ? orderEntries(listing.entries) : []
+      const sortKey = SORT_KEYS.includes(props.sortKey) ? props.sortKey : 'name'
+      const sortDir = props.sortDir === 'desc' ? 'desc' : 'asc'
+      const onSortChange = typeof props.onSortChange === 'function' ? props.onSortChange : () => {}
+      const ordered = listing.status === 'ready' ? sortEntries(listing.entries, sortKey, sortDir) : []
       const visible = filterEntries(ordered, filter)
       const downloadable = visible
         .filter((entry) => entry.type === 'file' || entry.type === 'directory')
@@ -1957,6 +2070,12 @@ window.__ModuleLoader__.load({
           ariaLabel: t('select.downloadSelected', { count: checkedCount }),
           t,
         })
+      const sortRow = jsx.jsx(SortControl, {
+        t,
+        sortKey,
+        sortDir,
+        onSortChange,
+      })
       const header = jsx.jsxs('div', {
         className: 'dshwd-header',
         'data-workspace-download': 'header',
@@ -1977,6 +2096,7 @@ window.__ModuleLoader__.load({
             icon: jsx.jsx(primitives.IconShieldOutlineRegular, {}),
             onClick: () => onToggleExcludeOpen(),
           }),
+          sortRow,
           toolButton({
             kind: 'reload',
             label: t('action.refresh'),
@@ -2870,6 +2990,8 @@ window.__ModuleLoader__.load({
       }, [sessionId, cwd, tabId])
       const [, setVersion] = react.useState(0)
       const [filter, setFilter] = react.useState('')
+      const [sortKey, setSortKey] = react.useState('name')
+      const [sortDir, setSortDir] = react.useState('asc')
       const [excludeOpen, setExcludeOpen] = react.useState(false)
       const [excludeDraft, setExcludeDraft] = react.useState('')
       const [excludeError, setExcludeError] = react.useState(false)
@@ -2998,7 +3120,12 @@ window.__ModuleLoader__.load({
      * @returns the listing the page performs.
      */
     function createListWorkspace(ctx) {
-      return (sessionId, path, signal) => {
+      return async (sessionId, path, signal) => {
+        // v0.5.0: our own `kind=list` route carries size and mtime (SPEC 2.12). When
+        // the Host does not offer it (older plugin version, or a failing fetch), fall
+        // back to the official workspace-files listing (names/types/size only).
+        const detailed = await listDetailed(sessionId, path, signal)
+        if (detailed !== undefined) return detailed
         let workspaceFiles
         try {
           const remote = ctx.remote
@@ -3008,17 +3135,59 @@ window.__ModuleLoader__.load({
         }
         if (workspaceFiles === undefined || workspaceFiles === null
           || typeof workspaceFiles.list !== 'function') {
-          return Promise.resolve({ ok: false, error: { code: UNAVAILABLE, message: '' } })
+          return { ok: false, error: { code: UNAVAILABLE, message: '' } }
         }
         try {
-          return Promise.resolve(workspaceFiles.list(sessionId, path, signal))
+          return await workspaceFiles.list(sessionId, path, signal)
         } catch (error) {
-          return Promise.resolve({
+          return {
             ok: false,
             error: { code: 'workspace-download/read-failed', message: messageOf(error) },
-          })
+          }
         }
       }
+    }
+
+    /**
+     * Fetch one directory's detailed listing from our own route (v0.5.0).
+     *
+     * The official workspace-files listing has no modification time, so the download
+     * page asks the plugin's own `kind=list` route for `{name, type, size?, mtimeMs?}`
+     * (SPEC 2.12). Returns `undefined` when the route is unavailable or refuses, so
+     * the caller can fall back to the official listing.
+     * @param sessionId - the Session whose workspace resolves the path.
+     * @param path - directory to list.
+     * @param signal - cancellation.
+     * @returns `{ok:true, value}` on success, or undefined to trigger the fallback.
+     */
+    async function listDetailed(sessionId, path, signal) {
+      if (typeof globalThis.fetch !== 'function' || typeof sessionId !== 'string' || sessionId === '') return undefined
+      const query = new URLSearchParams()
+      query.set('sessionId', sessionId)
+      query.append('path', path)
+      query.set('kind', 'list')
+      const relative = `api/workspace.download?${query.toString()}`
+      const href = absoluteUrl(relative)
+      let response
+      try {
+        response = await globalThis.fetch(href, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal,
+        })
+      } catch (error) {
+        return undefined
+      }
+      if (response === undefined || response === null || response.ok !== true) return undefined
+      let body
+      try {
+        body = await response.json()
+      } catch (error) {
+        return undefined
+      }
+      if (body === undefined || body === null || !Array.isArray(body.entries)) return undefined
+      return { ok: true, value: { entries: body.entries, truncated: body.truncated === true } }
     }
 
     /**
@@ -3098,6 +3267,8 @@ window.__ModuleLoader__.load({
       // selection. The exclusion settings are shared with the tree and persisted in
       // localStorage by the module-level store.
       const [filter, setFilter] = react.useState('')
+      const [sortKey, setSortKey] = react.useState('name')
+      const [sortDir, setSortDir] = react.useState('asc')
       const [excludeOpen, setExcludeOpen] = react.useState(false)
       const [excludeDraft, setExcludeDraft] = react.useState('')
       const [excludeError, setExcludeError] = react.useState(false)
@@ -3167,6 +3338,11 @@ window.__ModuleLoader__.load({
         }
       }, [sessionId, current, revision, lifetime])
 
+      const changeSort = react.useCallback((next) => {
+        if (next === undefined || next === null) return
+        if (SORT_KEYS.includes(next.key)) setSortKey(next.key)
+        setSortDir(next.dir === 'desc' ? 'desc' : 'asc')
+      }, [])
       const navigate = react.useCallback((next) => {
         if (typeof next !== 'string' || next === '') return
         setPath(next === root ? undefined : next)
@@ -3222,6 +3398,9 @@ window.__ModuleLoader__.load({
         onClearChecked: clearChecked,
         filter,
         onFilterChange: changeFilter,
+        sortKey,
+        sortDir,
+        onSortChange: changeSort,
         exclude,
         excludeOpen,
         onToggleExcludeOpen: toggleExcludeOpen,
@@ -3699,6 +3878,11 @@ window.__ModuleLoader__.load({
       joinPath,
       breadcrumb,
       orderEntries,
+      sortEntries,
+      formatMtime,
+      SORT_KEYS,
+      SortControl,
+      listDetailed,
       ToolbarDownloadView,
       RowDownloadView,
       DownloadPaneView,

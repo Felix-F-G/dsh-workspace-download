@@ -228,3 +228,58 @@ test('a single checked file downloads as itself (kind=auto), not as a one-entry 
   assert.equal(query.get('kind'), 'auto', 'a single file must not be forced into a ZIP')
   assert.equal(fakeDocument.clicked()[0].download, 'notes.md')
 })
+
+test('sort: directories first by name, files by the chosen key and direction', () => {
+  const { sortEntries } = seam()
+  const entries = [
+    { name: 'zeta.md', type: 'file', size: 10, mtimeMs: 300 },
+    { name: 'alpha.md', type: 'file', size: 30, mtimeMs: 100 },
+    { name: 'beta', type: 'directory' },
+    { name: 'mid.md', type: 'file', size: 20, mtimeMs: 200 },
+  ]
+  const names = (list) => list.map((entry) => entry.name)
+  assert.deepEqual(names(sortEntries(entries, 'name', 'asc')), ['beta', 'alpha.md', 'mid.md', 'zeta.md'])
+  assert.deepEqual(names(sortEntries(entries, 'name', 'desc')), ['beta', 'zeta.md', 'mid.md', 'alpha.md'])
+  assert.deepEqual(names(sortEntries(entries, 'size', 'asc')), ['beta', 'zeta.md', 'mid.md', 'alpha.md'])
+  assert.deepEqual(names(sortEntries(entries, 'size', 'desc')), ['beta', 'alpha.md', 'mid.md', 'zeta.md'])
+  assert.deepEqual(names(sortEntries(entries, 'mtime', 'asc')), ['beta', 'alpha.md', 'mid.md', 'zeta.md'])
+  assert.deepEqual(names(sortEntries(entries, 'mtime', 'desc')), ['beta', 'zeta.md', 'mid.md', 'alpha.md'])
+})
+
+test('sort: files without the sort value stay last', () => {
+  const { sortEntries } = seam()
+  const entries = [
+    { name: 'no-size.md', type: 'file' },
+    { name: 'big.md', type: 'file', size: 100 },
+    { name: 'small.md', type: 'file', size: 1 },
+  ]
+  const names = (list) => list.map((entry) => entry.name)
+  assert.deepEqual(names(sortEntries(entries, 'size', 'asc')), ['small.md', 'big.md', 'no-size.md'])
+  assert.deepEqual(names(sortEntries(entries, 'size', 'desc')), ['big.md', 'small.md', 'no-size.md'])
+})
+
+test('mtime formatting is local and tolerant of missing values', () => {
+  const { formatMtime } = seam()
+  assert.equal(formatMtime(undefined), undefined)
+  assert.equal(formatMtime(0), undefined)
+  assert.equal(formatMtime(Number.NaN), undefined)
+  const text = formatMtime(1700000000000)
+  assert.match(text, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u)
+})
+
+test('sort control renders the three keys and toggles direction', () => {
+  const { SortControl } = seam()
+  const t = (key) => key
+  const changes = []
+  const tree = render(SortControl({ t, sortKey: 'size', sortDir: 'asc', onSortChange: (next) => changes.push(next) }))
+  const select = tree.props.children[0]
+  assert.equal(select.props.value, 'size')
+  assert.deepEqual(select.props.children.map((option) => option.props.value), ['name', 'size', 'mtime'])
+  select.props.onChange({ target: { value: 'mtime' } })
+  const direction = tree.props.children[1].props.children
+  direction.props.onClick()
+  assert.deepEqual(changes, [
+    { key: 'mtime', dir: 'asc' },
+    { key: 'size', dir: 'desc' },
+  ])
+})
