@@ -10,7 +10,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, stat, symlink, truncate, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,11 +18,15 @@ import { test } from 'node:test'
 
 import {
   createDownloadHandler,
+  DOWNLOAD_KINDS,
   DOWNLOAD_PATH,
+  MAX_CONFIGURED_ENTRIES,
   MAX_ENTRIES,
   MAX_FILE_BYTES,
   MAX_TOTAL_BYTES,
+  normalizeMaxEntries,
   parseDownloadParams,
+  parseRangeHeader,
   safeErrorMessage,
   SKIPPED_SYMLINKS_HEADER,
 } from '../../lib/download-route.js'
@@ -35,13 +39,17 @@ import { createFakeContext, createLocalFs } from './support/local-fs.mjs'
  * An array value repeats the parameter (`path=a&path=b`), which is the
  * multi-selection form; a scalar sets it once.
  */
-function requestFor(params, method = 'GET', signal) {
+function requestFor(params, method = 'GET', signal, headers) {
   const url = new URL(`http://127.0.0.1${DOWNLOAD_PATH}`)
   for (const [name, value] of Object.entries(params)) {
     if (Array.isArray(value)) for (const item of value) url.searchParams.append(name, item)
     else url.searchParams.set(name, value)
   }
-  return new Request(url, signal === undefined ? { method } : { method, signal })
+  return new Request(url, {
+    method,
+    ...(signal === undefined ? {} : { signal }),
+    ...(headers === undefined ? {} : { headers }),
+  })
 }
 
 /** Read a response body into one buffer. */
@@ -1460,4 +1468,453 @@ test('a single-file download ignores exclude and carries no archive statistics h
   assert.equal(response.headers.get('x-workspace-download-total-bytes'), null)
   assert.equal((await bodyOf(response)).toString('utf8'), 'alpha\n')
   assert.equal(workspace.length > 0, true)
+})
+
+// --- v0.5.0 §2.11: Range resume -------------------------------------------------
+
+/** Build the shared range fixture once: small, empty, multi-chunk, and oversized files. */
+let rangeFixtureData
+async function rangeFixture() {
+  if (rangeFixtureData !== undefined) return rangeFixtureData
+  const base = await mkdtemp(join(tmpdir(), 'range-'))
+  const workspace = join(base, 'ws')
+  await mkdir(join(workspace, 'docs'), { recursive: true })
+  await writeFile(join(workspace, 'alpha.txt'), '0123456789')
+  await writeFile(join(workspace, 'empty.txt'), '')
+  const big = Buffer.alloc(2 * 1024 * 1024 + 123)
+  for (let index = 0; index < big.length; index += 1) big[index] = index & 0xff
+  await writeFile(join(workspace, 'big.bin'), big)
+  await writeFile(join(workspace, 'docs', 'inner.txt'), 'inner\n')
+  await writeFile(join(workspace, 'huge.bin'), '')
+  await truncate(join(workspace, 'huge.bin'), MAX_FILE_BYTES + 1)
+  const fs = createLocalFs({ cwd: workspace })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  rangeFixtureData = { base, workspace, big, fs, ctx, handler: createDownloadHandler(ctx) }
+  return rangeFixtureData
+}
+
+test('a satisfiable Range answers 206 with exactly that byte range', async () => {
+  const { handler } = await rangeFixture()
+  const cases = [
+    ['bytes=0-3', 0, 3, '0123'],
+    ['bytes=4-', 4, 9, '456789'],
+    ['bytes=-3', 7, 9, '789'],
+    ['bytes=9-9', 9, 9, '9'],
+    ['bytes=0-100', 0, 9, '0123456789'],
+    ['bytes=-100', 0, 9, '0123456789'],
+    ['BYTES=2-5', 2, 5, '2345'],
+  ]
+  for (const [range, start, end, expected] of cases) {
+    for (const kind of ['file', 'auto']) {
+      const response = await handler(
+        requestFor({ sessionId: 's', path: 'alpha.txt', kind }, 'GET', undefined, { range }),
+      )
+      assert.equal(response.status, 206, `${kind} ${range}`)
+      assert.equal(response.headers.get('content-range'), `bytes ${start}-${end}/10`, range)
+      assert.equal(response.headers.get('content-length'), String(end - start + 1), range)
+      assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+      assert.equal(response.headers.get('accept-ranges'), 'bytes')
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      assert.match(response.headers.get('content-disposition'), /^attachment; filename="alpha\.txt"; filename\*=UTF-8''alpha\.txt$/u)
+      assert.equal(await response.text(), expected, `${kind} ${range}`)
+    }
+  }
+})
+
+test('a plain 200 file response advertises accept-ranges', async () => {
+  const { handler } = await rangeFixture()
+  const response = await handler(requestFor({ sessionId: 's', path: 'alpha.txt' }))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('accept-ranges'), 'bytes')
+  assert.equal(response.headers.get('content-range'), null)
+  assert.equal(response.headers.get('content-length'), '10')
+  assert.equal(await response.text(), '0123456789')
+})
+
+test('a range spanning read windows reads only the requested bytes', async () => {
+  const { workspace, big, handler } = await rangeFixture()
+  const start = 1_000_000
+  const end = 2_000_000
+  const response = await handler(
+    requestFor({ sessionId: 's', path: join(workspace, 'big.bin') }, 'GET', undefined, {
+      range: `bytes=${start}-${end}`,
+    }),
+  )
+  assert.equal(response.status, 206)
+  assert.equal(response.headers.get('content-range'), `bytes ${start}-${end}/${big.length}`)
+  assert.equal(response.headers.get('content-length'), String(end - start + 1))
+  const body = await bodyOf(response)
+  assert.equal(body.length, end - start + 1)
+  assert.equal(Buffer.compare(body, big.subarray(start, end + 1)), 0)
+})
+
+test('an unsatisfiable range answers 416 with content-range and the §2.6 error body', async () => {
+  const { handler } = await rangeFixture()
+  for (const range of ['bytes=10-12', 'bytes=10-', 'bytes=5-3', 'bytes=-0']) {
+    const response = await handler(
+      requestFor({ sessionId: 's', path: 'alpha.txt' }, 'GET', undefined, { range }),
+    )
+    assert.equal(response.status, 416, range)
+    assert.equal(response.headers.get('content-range'), 'bytes */10', range)
+    assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8')
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    const body = await errorBodyOf(response)
+    assert.equal(body.error, 'range-not-satisfiable', range)
+    assert.equal(typeof body.message, 'string')
+    assert.equal(/stack|at \w+ \(/u.test(body.message), false)
+  }
+})
+
+test('any Range on an empty file is 416 with bytes */0', async () => {
+  const { handler } = await rangeFixture()
+  for (const range of ['bytes=0-0', 'bytes=0-', 'bytes=-1']) {
+    const response = await handler(requestFor({ sessionId: 's', path: 'empty.txt' }, 'GET', undefined, { range }))
+    assert.equal(response.status, 416, range)
+    assert.equal(response.headers.get('content-range'), 'bytes */0')
+    assert.equal((await errorBodyOf(response)).error, 'range-not-satisfiable')
+  }
+  // Without a Range an empty file is a normal 200 with content-length 0.
+  const plain = await handler(requestFor({ sessionId: 's', path: 'empty.txt' }))
+  assert.equal(plain.status, 200)
+  assert.equal(plain.headers.get('content-length'), '0')
+  assert.equal((await bodyOf(plain)).length, 0)
+})
+
+test('malformed or multi-range headers are ignored and serve the full 200', async () => {
+  const { handler } = await rangeFixture()
+  for (const range of ['bytes=abc', 'bytes=0-1,3-4', 'bytes=0-1, 5-6', 'items=0-3', 'bytes=', 'bytes=-', 'bytes=0 - 3', 'bytes=1-2-3', 'not-a-range']) {
+    const response = await handler(requestFor({ sessionId: 's', path: 'alpha.txt' }, 'GET', undefined, { range }))
+    assert.equal(response.status, 200, range)
+    assert.equal(response.headers.get('content-range'), null, range)
+    assert.equal(response.headers.get('accept-ranges'), 'bytes', range)
+    assert.equal(await response.text(), '0123456789', range)
+  }
+})
+
+test('ZIP responses ignore Range and stay a full 200', async () => {
+  const { handler } = await rangeFixture()
+  for (const params of [
+    { sessionId: 's', path: 'docs', kind: 'zip' },
+    { sessionId: 's', path: ['docs', 'alpha.txt'], kind: 'zip' },
+  ]) {
+    const response = await handler(requestFor(params, 'GET', undefined, { range: 'bytes=0-3' }))
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'application/zip')
+    assert.equal(response.headers.get('content-range'), null)
+    assert.equal(response.headers.get('accept-ranges'), null)
+    const archive = parseZip(await bodyOf(response))
+    assert.ok(archive.entries.length > 0)
+  }
+})
+
+test('HEAD with a Range returns the same 206 headers without a body or a read', async () => {
+  const { fs, ctx } = await rangeFixture()
+  let reads = 0
+  const counting = {
+    ...fs,
+    async readByteRange(...args) {
+      reads += 1
+      return fs.readByteRange(...args)
+    },
+  }
+  const handler = createDownloadHandler(
+    createFakeContext({
+      fs: counting,
+      sessions: ctx.get('sessions'),
+      workspaceRoot: ctx.get('sandboxPolicy').workspaceRoot,
+    }),
+  )
+  const headers = { range: 'bytes=2-5' }
+  const head = await handler(requestFor({ sessionId: 's', path: 'alpha.txt' }, 'HEAD', undefined, headers))
+  assert.equal(head.status, 206)
+  assert.equal(head.body, null)
+  assert.equal(reads, 0, 'HEAD performs no file read')
+  const get = await handler(requestFor({ sessionId: 's', path: 'alpha.txt' }, 'GET', undefined, headers))
+  for (const header of ['content-range', 'content-length', 'content-type', 'content-disposition', 'accept-ranges', 'cache-control', 'x-content-type-options']) {
+    assert.equal(head.headers.get(header), get.headers.get(header), header)
+  }
+  assert.equal(await get.text(), '2345')
+  // An unsatisfiable HEAD range is the same 416 without a body.
+  const head416 = await handler(requestFor({ sessionId: 's', path: 'alpha.txt' }, 'HEAD', undefined, { range: 'bytes=99-' }))
+  assert.equal(head416.status, 416)
+  assert.equal(head416.body, null)
+  assert.equal(head416.headers.get('content-range'), 'bytes */10')
+})
+
+test('Range does not bypass the size cap or the target checks', async () => {
+  const { handler } = await rangeFixture()
+  const tooLarge = await handler(
+    requestFor({ sessionId: 's', path: 'huge.bin' }, 'GET', undefined, { range: 'bytes=0-9' }),
+  )
+  assert.equal(tooLarge.status, 413)
+  assert.equal((await errorBodyOf(tooLarge)).limit, MAX_FILE_BYTES)
+  const missing = await handler(requestFor({ sessionId: 's', path: 'nope.txt' }, 'GET', undefined, { range: 'bytes=0-1' }))
+  assert.equal(missing.status, 404)
+  assert.equal((await errorBodyOf(missing)).error, 'not-found')
+})
+
+test('parseRangeHeader covers the RFC edge cases', () => {
+  assert.equal(parseRangeHeader(null, 10), null)
+  assert.equal(parseRangeHeader('bytes=0-3', 10).start, 0)
+  assert.deepEqual(parseRangeHeader('bytes=0-3', 10), { start: 0, end: 3 })
+  assert.deepEqual(parseRangeHeader('bytes=4-', 10), { start: 4, end: 9 })
+  assert.deepEqual(parseRangeHeader('bytes=-3', 10), { start: 7, end: 9 })
+  assert.deepEqual(parseRangeHeader('bytes=-99', 10), { start: 0, end: 9 })
+  assert.deepEqual(parseRangeHeader('bytes=0-99', 10), { start: 0, end: 9 })
+  assert.deepEqual(parseRangeHeader('bytes=10-', 10), { unsatisfiable: true })
+  assert.deepEqual(parseRangeHeader('bytes=5-3', 10), { unsatisfiable: true })
+  assert.deepEqual(parseRangeHeader('bytes=-0', 10), { unsatisfiable: true })
+  assert.deepEqual(parseRangeHeader('bytes=0-0', 0), { unsatisfiable: true })
+  assert.equal(parseRangeHeader('bytes=0-1,3-4', 10), null)
+  assert.equal(parseRangeHeader('bytes=abc', 10), null)
+  assert.equal(parseRangeHeader('bytes=0 - 3', 10), null)
+  assert.equal(parseRangeHeader('bytes=-', 10), null)
+  assert.equal(parseRangeHeader('items=0-3', 10), null)
+  assert.equal(parseRangeHeader('', 10), null)
+  assert.deepEqual(parseRangeHeader('bytes=99999999999999999999-', 10), { unsatisfiable: true })
+  assert.deepEqual(parseRangeHeader('bytes=0-99999999999999999999', 10), { start: 0, end: 9 })
+})
+
+// --- v0.5.0 §2.12: kind=list directory details ---------------------------------
+
+/** Build the listing fixture: files, dirs, symlinks, a broken link, and a socket. */
+async function listFixture() {
+  const base = await mkdtemp(join(tmpdir(), 'list-'))
+  const workspace = join(base, 'ws')
+  const outside = join(base, 'outside')
+  await mkdir(join(workspace, 'docs'), { recursive: true })
+  await mkdir(join(workspace, 'empty'), { recursive: true })
+  await mkdir(outside, { recursive: true })
+  await writeFile(join(workspace, 'a.txt'), 'alpha')
+  await writeFile(join(workspace, 'docs', 'inner.txt'), 'inner\n')
+  await writeFile(join(workspace, '中文.txt'), '中文内容\n')
+  await writeFile(join(outside, 'secret.txt'), 'secret\n')
+  await symlink(join(workspace, 'a.txt'), join(workspace, 'link-file'))
+  await symlink(join(workspace, 'docs'), join(workspace, 'link-dir'))
+  await symlink(join(workspace, 'does-not-exist'), join(workspace, 'broken'))
+  const server = createServer().listen(join(workspace, 'a.sock'))
+  await new Promise((resolve) => server.once('listening', resolve))
+  const fs = createLocalFs({ cwd: workspace })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  })
+  return {
+    base,
+    workspace,
+    outside,
+    server,
+    fs,
+    ctx,
+    handler: createDownloadHandler(ctx),
+    async close() {
+      server.close()
+    },
+  }
+}
+
+test('kind=list returns sorted directory details with size and mtime', async () => {
+  const fixture = await listFixture()
+  try {
+    const { workspace, handler } = fixture
+    const response = await handler(requestFor({ sessionId: 's', path: 'docs', kind: 'list' }))
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8')
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(response.headers.get('content-disposition'), null)
+    const body = await errorBodyOf(response)
+    assert.equal(response.headers.get('content-length'), String(Buffer.byteLength(JSON.stringify(body), 'utf8')))
+    assert.equal(body.path, await realpath(join(workspace, 'docs')))
+    assert.equal(body.truncated, false)
+    assert.deepEqual(body.entries.map((entry) => entry.name), ['inner.txt'])
+    const inner = body.entries[0]
+    assert.equal(inner.type, 'file')
+    assert.equal(inner.size, 6)
+    assert.equal(inner.mtimeMs, (await stat(join(workspace, 'docs', 'inner.txt'))).mtimeMs)
+
+    // The workspace root exercises every entry kind and the name order.
+    const rootResponse = await handler(requestFor({ sessionId: 's', path: workspace, kind: 'list' }))
+    const root = await errorBodyOf(rootResponse)
+    assert.equal(root.path, await realpath(workspace))
+    assert.deepEqual(
+      root.entries.map((entry) => entry.name),
+      ['a.sock', 'a.txt', 'broken', 'docs', 'empty', 'link-dir', 'link-file', '中文.txt'],
+      'entries sort by name in code-point order',
+    )
+    const byName = new Map(root.entries.map((entry) => [entry.name, entry]))
+    assert.deepEqual(byName.get('a.txt'), {
+      name: 'a.txt',
+      type: 'file',
+      size: 5,
+      mtimeMs: (await stat(join(workspace, 'a.txt'))).mtimeMs,
+    })
+    assert.equal(byName.get('docs').type, 'directory')
+    assert.equal('size' in byName.get('docs'), false, 'directories carry no size')
+    assert.equal(typeof byName.get('docs').mtimeMs, 'number')
+    assert.equal(byName.get('link-file').type, 'file', 'a symlink reports its target type')
+    assert.equal(byName.get('link-file').size, 5)
+    assert.equal(byName.get('link-file').mtimeMs, (await stat(join(workspace, 'a.txt'))).mtimeMs)
+    assert.equal(byName.get('link-dir').type, 'directory')
+    assert.equal('size' in byName.get('link-dir'), false)
+    assert.deepEqual(byName.get('broken'), { name: 'broken', type: 'other' }, 'a broken link is "other" with no size or mtime')
+    assert.equal(byName.get('a.sock').type, 'other')
+    assert.equal('size' in byName.get('a.sock'), false)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test('kind=list enforces the directory rule and the workspace fence', async () => {
+  const fixture = await listFixture()
+  try {
+    const { workspace, outside, handler } = fixture
+    for (const method of ['GET', 'HEAD']) {
+      const outsideDir = await handler(requestFor({ sessionId: 's', path: outside, kind: 'list' }, method))
+      assert.equal(outsideDir.status, 403, method)
+      if (method === 'GET') assert.equal((await errorBodyOf(outsideDir)).error, 'outside-workspace')
+      const traversal = await handler(requestFor({ sessionId: 's', path: '../outside', kind: 'list' }, method))
+      assert.equal(traversal.status, 403, method)
+      const file = await handler(requestFor({ sessionId: 's', path: 'a.txt', kind: 'list' }, method))
+      assert.equal(file.status, 409, method)
+      if (method === 'GET') assert.equal((await errorBodyOf(file)).error, 'not-directory')
+      const link = await handler(requestFor({ sessionId: 's', path: 'link-dir', kind: 'list' }, method))
+      assert.equal(link.status, 409, method, 'a symlink target is not followed for list')
+      const missing = await handler(requestFor({ sessionId: 's', path: 'nope', kind: 'list' }, method))
+      assert.equal(missing.status, 404, method)
+      if (method === 'GET') assert.equal((await errorBodyOf(missing)).error, 'not-found')
+      if (method === 'HEAD') assert.equal(missing.body, null)
+    }
+    assert.equal(workspace.length > 0, true)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test('kind=list honors maxEntries with a truncated flag and stays zero-read on HEAD', async () => {
+  const fixture = await listFixture()
+  try {
+    const { fs, ctx, handler } = fixture
+    let reads = 0
+    const counting = {
+      ...fs,
+      async readByteRange(...args) {
+        reads += 1
+        return fs.readByteRange(...args)
+      },
+    }
+    const counted = createDownloadHandler(
+      createFakeContext({
+        fs: counting,
+        sessions: ctx.get('sessions'),
+        workspaceRoot: ctx.get('sandboxPolicy').workspaceRoot,
+      }),
+    )
+    const limited = createDownloadHandler(ctx, { maxEntries: 2 })
+    const truncated = await errorBodyOf(
+      await limited(requestFor({ sessionId: 's', path: '.', kind: 'list' })),
+    )
+    assert.equal(truncated.entries.length, 2)
+    assert.deepEqual(truncated.entries.map((entry) => entry.name), ['a.sock', 'a.txt'])
+    assert.equal(truncated.truncated, true)
+
+    const exact = createDownloadHandler(ctx, { maxEntries: 8 })
+    const full = await errorBodyOf(await exact(requestFor({ sessionId: 's', path: '.', kind: 'list' })))
+    assert.equal(full.entries.length, 8)
+    assert.equal(full.truncated, false)
+
+    const head = await counted(requestFor({ sessionId: 's', path: '.', kind: 'list' }, 'HEAD'))
+    assert.equal(head.status, 200)
+    assert.equal(head.body, null)
+    assert.equal(reads, 0, 'HEAD list reads no file content')
+    assert.equal(head.headers.get('content-type'), 'application/json; charset=utf-8')
+    assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(JSON.stringify(full), 'utf8')))
+    const get = await counted(requestFor({ sessionId: 's', path: '.', kind: 'list' }))
+    assert.equal(await get.text(), JSON.stringify(full))
+    assert.equal(reads, 0)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test('kind=list rejects a multi-selection and ignores exclude and Range', async () => {
+  const fixture = await listFixture()
+  try {
+    const { handler } = fixture
+    const multi = await handler(requestFor({ sessionId: 's', path: ['docs', 'empty'], kind: 'list' }))
+    assert.equal(multi.status, 400)
+    assert.equal((await errorBodyOf(multi)).error, 'invalid-params')
+    // A listing shows the real directory: exclude is an archive rule, Range a file rule.
+    const ignored = await handler(
+      requestFor({ sessionId: 's', path: 'docs', kind: 'list', exclude: ['inner.txt'] }, 'GET', undefined, {
+        range: 'bytes=0-3',
+      }),
+    )
+    assert.equal(ignored.status, 200)
+    const body = await errorBodyOf(ignored)
+    assert.deepEqual(body.entries.map((entry) => entry.name), ['inner.txt'])
+    assert.equal(DOWNLOAD_KINDS.includes('list'), true)
+  } finally {
+    await fixture.close()
+  }
+})
+
+// --- v0.5.0 §2.13: maxEntries configuration -----------------------------------
+
+test('maxEntries config bounds ZIP pre-scans and kind=list', async () => {
+  const children = {}
+  for (let index = 0; index < 5; index += 1) children[`f${index}`] = { type: 'file', size: 1, content: 'x' }
+  const ctx = createFakeContext({
+    fs: virtualFs({ type: 'directory', children }),
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  // Default cap: all five files fit.
+  const defaultHandler = createDownloadHandler(ctx)
+  const defaultHead = await defaultHandler(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }, 'HEAD'))
+  assert.equal(defaultHead.status, 200)
+  assert.equal(defaultHead.headers.get('x-workspace-download-entries'), '5')
+  // Configured cap of 4 refuses the five-entry archive with limit = 4.
+  const capped = createDownloadHandler(ctx, { maxEntries: 4 })
+  const refused = await capped(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }, 'HEAD'))
+  assert.equal(refused.status, 413)
+  const refusedBody = await errorBodyOf(
+    await capped(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' })),
+  )
+  assert.equal(refusedBody.limit, 4)
+  // Multi-selection caps use the same configured value.
+  const selection = await capped(
+    requestFor({ sessionId: 's', path: ['/virtual/f0', '/virtual/f1', '/virtual/f2', '/virtual/f3', '/virtual/f4'], kind: 'zip' }, 'HEAD'),
+  )
+  assert.equal(selection.status, 413)
+  const selectionAtCap = await capped(
+    requestFor({ sessionId: 's', path: ['/virtual/f0', '/virtual/f1', '/virtual/f2', '/virtual/f3'], kind: 'zip' }, 'HEAD'),
+  )
+  assert.equal(selectionAtCap.status, 200)
+  // An invalid maxEntries option falls back to the default instead of throwing.
+  const invalid = createDownloadHandler(ctx, { maxEntries: 0 })
+  const invalidHead = await invalid(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }, 'HEAD'))
+  assert.equal(invalidHead.status, 200)
+})
+
+test('normalizeMaxEntries accepts only integers in 1..65535', () => {
+  assert.equal(normalizeMaxEntries(undefined), undefined)
+  assert.equal(normalizeMaxEntries(0), undefined)
+  assert.equal(normalizeMaxEntries(-1), undefined)
+  assert.equal(normalizeMaxEntries(1.5), undefined)
+  assert.equal(normalizeMaxEntries(65536), undefined)
+  assert.equal(normalizeMaxEntries('500'), undefined)
+  assert.equal(normalizeMaxEntries(Number.NaN), undefined)
+  assert.equal(normalizeMaxEntries(1), 1)
+  assert.equal(normalizeMaxEntries(500), 500)
+  assert.equal(normalizeMaxEntries(MAX_CONFIGURED_ENTRIES), MAX_CONFIGURED_ENTRIES)
+  assert.equal(MAX_CONFIGURED_ENTRIES, 65535)
+  assert.equal(MAX_ENTRIES, 20000)
 })

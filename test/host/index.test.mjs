@@ -16,6 +16,7 @@ import { test } from 'node:test'
 import {
   apply,
   BOOT_MARKER_GLOBAL,
+  configuredMaxEntries,
   DOWNLOAD_PATH,
   FILES_TREE_MODES,
   filesTreeMode,
@@ -23,6 +24,7 @@ import {
   isAcceptedFilesTreeValue,
   name,
 } from '../../lib/index.js'
+import { MAX_CONFIGURED_ENTRIES, MAX_ENTRIES } from '../../lib/download-route.js'
 import { serviceOf } from '../../lib/services.js'
 import { createFakeContext, createLocalFs } from './support/local-fs.mjs'
 
@@ -353,4 +355,75 @@ test('filesTreeMode accepts only safe and takeover', () => {
   assert.equal(isAcceptedFilesTreeValue('safe'), true)
   assert.equal(isAcceptedFilesTreeValue('takeover'), true)
   assert.equal(isAcceptedFilesTreeValue('other'), false)
+})
+
+// --- v0.5.0 §2.13: maxEntries configuration ---------------------------------
+
+test('configuredMaxEntries validates 1..65535 and falls back with a warning', () => {
+  const { ctx, warnings } = fakeHost()
+  assert.equal(configuredMaxEntries(ctx, undefined), MAX_ENTRIES)
+  assert.equal(configuredMaxEntries(ctx, {}), MAX_ENTRIES)
+  assert.equal(warnings.length, 0)
+  assert.equal(configuredMaxEntries(ctx, { maxEntries: 1 }), 1)
+  assert.equal(configuredMaxEntries(ctx, { maxEntries: 500 }), 500)
+  assert.equal(configuredMaxEntries(ctx, { maxEntries: MAX_CONFIGURED_ENTRIES }), MAX_CONFIGURED_ENTRIES)
+  assert.equal(warnings.length, 0, 'valid values never warn')
+  for (const invalid of [0, -1, 65536, 1.5, '500', Number.NaN, null]) {
+    const before = warnings.length
+    assert.equal(configuredMaxEntries(ctx, { maxEntries: invalid }), MAX_ENTRIES, JSON.stringify(invalid))
+    assert.equal(warnings.length, before + 1, JSON.stringify(invalid))
+    assert.match(warnings.at(-1), /maxEntries config value must be an integer between 1 and 65535/u)
+  }
+})
+
+test('apply passes config.maxEntries to the route handler', async () => {
+  const workspace = await mkdtempWorkspace()
+  for (let index = 0; index < 4; index += 1) await writeFile(join(workspace, `f${index}.txt`), 'x')
+  /** Build a strict host around the workspace with four files. */
+  function host() {
+    return fakeHost({
+      fs: createLocalFs({ cwd: workspace }),
+      sessions: { get: () => ({ header: { cwd: workspace } }) },
+      workspaceRoot: workspace,
+    })
+  }
+  /** Issue a HEAD zip request through the registered route. */
+  async function head(hosted) {
+    const url = new URL(`http://127.0.0.1${DOWNLOAD_PATH}`)
+    url.searchParams.set('sessionId', 's')
+    url.searchParams.set('path', workspace)
+    url.searchParams.set('kind', 'zip')
+    return hosted.registrations[0].fetch(new Request(url, { method: 'HEAD' }))
+  }
+  // cap of 3 refuses the four-entry archive, with limit = 3.
+  const capped = host()
+  apply(capped.ctx, { maxEntries: 3 })
+  assert.equal(capped.warnings.length, 0)
+  const refused = await head(capped)
+  assert.equal(refused.status, 413)
+  const cappedBody = await capped.registrations[0].fetch(
+    new Request(`http://127.0.0.1${DOWNLOAD_PATH}?sessionId=s&path=${encodeURIComponent(workspace)}&kind=zip`),
+  )
+  assert.equal(cappedBody.status, 413)
+  assert.equal((await cappedBody.json()).limit, 3)
+  // cap of 4 admits exactly four entries.
+  const exact = host()
+  apply(exact.ctx, { maxEntries: 4 })
+  assert.equal((await head(exact)).status, 200)
+  // No config, or an invalid config, keeps the default 20000 (and warns for the latter).
+  const defaulted = host()
+  apply(defaulted.ctx)
+  assert.equal(defaulted.warnings.length, 0)
+  assert.equal((await head(defaulted)).status, 200)
+  const invalid = host()
+  apply(invalid.ctx, { maxEntries: 0 })
+  assert.equal(invalid.warnings.length, 1)
+  assert.match(invalid.warnings[0], /maxEntries/u)
+  assert.equal((await head(invalid)).status, 200)
+})
+
+test('apply still registers the boot marker alongside a maxEntries config', () => {
+  const { ctx, warnings } = fakeHost({ fs: createLocalFs() })
+  assert.doesNotThrow(() => apply(ctx, { filesTree: 'takeover', maxEntries: 7 }))
+  assert.equal(warnings.length, 0)
 })
