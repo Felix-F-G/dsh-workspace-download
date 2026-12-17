@@ -131,16 +131,22 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 `exclude` 可重复：`&exclude=node_modules&exclude=.git`。每个值是一个**段名**；扫描目录时，任何名字等于某个 `exclude` 值的条目（文件或目录）连同其子树被跳过，不进入归档、不计入上限。未传 `exclude` 时行为不变（全部包含）。默认排除列表由客户端决定并显式传入（`node_modules`、`.git`、`__pycache__`），宿主不设默认值。
 
 - 适用单目录、多选；HEAD 与 GET 都按同一规则计算（影响条目数/总大小/跳过计数）。
-- 响应头新增 `x-workspace-download-excluded: <被排除的顶层条目数>`（仅统计被排除的条目个数，不含子树内部；无排除时为 0 或省略）。
-- `exclude` 值必须是单个段名（不含 `/`、`\`、NUL）；非法值 → `400 invalid-params`。
+- 响应头新增 `x-workspace-download-excluded: <n>`：**所有深度**上命中排除的条目个数（每个命中条目计 1，不含其子树内部）；无 `exclude` 时为 0；单文件下载（无扫描）不带该头。
+- `exclude` 值必须是单个段名（不含 `/`、`\`、NUL），且不能是 `.` 或 `..`；非法值 → `400 invalid-params`。
+- **排除只作用于扫描发现的子条目，不作用于显式选中的顶层 `path` 目标**（多选里显式点选的目录/文件即使名字与 `exclude` 相同也保留）。
+- 名字匹配的排除**优先于**符号链接跳过计数：被排除的符号链接计入 `excluded`，不计入 `x-workspace-download-skipped-symlinks`。
+- 被排除的条目不参与 `MAX_ENTRIES` / `MAX_TOTAL_BYTES` / 同名碰撞校验。
 
 ### 2.10 大目录预检（HEAD 统计头，v0.4.0）
 
 `HEAD` 在 `kind=zip`（单目录或多选）时，除既有头外**额外返回**（仅在完成预扫描后）：
 
-- `x-workspace-download-entries: <n>` —— 归档条目总数（文件 + 目录，与 `MAX_ENTRIES` 同口径）；
-- `x-workspace-download-total-bytes: <n>` —— 归档内文件总字节数（与 `MAX_TOTAL_BYTES` 同口径）；
-- `x-workspace-download-skipped-symlinks: <n>`（既有，已有）。
+- `x-workspace-download-entries: <n>` —— 归档条目总数（文件 + 目录，与 `MAX_ENTRIES` 同口径；单目录下载**不含下载根自身**，多选含顶层条目与顶层文件）；
+- `x-workspace-download-total-bytes: <n>` —— 归档内文件总字节数（与 `MAX_TOTAL_BYTES` 同口径，排除后）；
+- `x-workspace-download-skipped-symlinks: <n>`（既有）；
+- `x-workspace-download-excluded: <n>`（§2.9）。
+
+**GET 也携带以上统计头**（HEAD 与 GET 同头：HEAD 就是 GET 的头 + 空 body）。超限 `413` 时预扫描提前失败，**没有任何统计头**。单文件下载（`kind=file` / `auto`→文件）不带任何 `x-workspace-download-*` 头。
 
 客户端在 HEAD 预检后若 `entries > 5000` 或 `total-bytes > 1 GiB`（阈值客户端常量），先弹确认再触发 GET 下载；用户取消则不发起 GET。HEAD 仍为零文件读取（只扫描元数据）。
 

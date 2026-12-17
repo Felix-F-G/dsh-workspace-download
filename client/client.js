@@ -112,6 +112,26 @@ window.__ModuleLoader__.load({
       'select.clear': '清空选择',
       'select.count': '已选 {count} 项',
       'select.downloadSelected': '下载选中（{count}）项',
+      'filter.placeholder': '过滤当前目录',
+      'filter.aria': '按名称过滤当前目录',
+      'filter.treePlaceholder': '过滤已加载目录',
+      'filter.treeAria': '按名称过滤已加载目录',
+      'filter.clear': '清空过滤',
+      'filter.noMatch': '没有匹配项',
+      'exclude.title': '排除规则',
+      'exclude.toggleAria': '排除规则',
+      'exclude.toggle': '排除 {name}',
+      'exclude.addPlaceholder': '添加排除段名',
+      'exclude.add': '添加',
+      'exclude.addAria': '添加排除段名',
+      'exclude.remove': '移除排除项 {name}',
+      'exclude.invalid': '排除项必须是单个段名（不含 / 或 \\）',
+      'exclude.count': '已排除 {count} 个条目',
+      'precheck.title': '确认下载',
+      'precheck.message': '即将打包 {entries} 个条目（{size}），可能较慢，继续？',
+      'precheck.confirm': '继续下载',
+      'precheck.cancel': '取消',
+      'precheck.close': '关闭',
       'error.duplicateNames': '选中的项目里有同名条目（{name}），无法放进同一个 ZIP；请取消其中一个后重试。',
       'error.invalidParams': '请求参数不合法。',
       'error.sessionNotFound': '会话不存在或已结束。',
@@ -174,6 +194,26 @@ window.__ModuleLoader__.load({
       'select.clear': 'Clear selection',
       'select.count': '{count} selected',
       'select.downloadSelected': 'Download selected ({count})',
+      'filter.placeholder': 'Filter this folder',
+      'filter.aria': 'Filter this folder by name',
+      'filter.treePlaceholder': 'Filter loaded folders',
+      'filter.treeAria': 'Filter loaded folders by name',
+      'filter.clear': 'Clear filter',
+      'filter.noMatch': 'No matches',
+      'exclude.title': 'Exclusions',
+      'exclude.toggleAria': 'Exclusions',
+      'exclude.toggle': 'Exclude {name}',
+      'exclude.addPlaceholder': 'Add a segment name',
+      'exclude.add': 'Add',
+      'exclude.addAria': 'Add an exclusion segment',
+      'exclude.remove': 'Remove exclusion {name}',
+      'exclude.invalid': 'An exclusion must be a single segment name (no / or \\)',
+      'exclude.count': 'Excluded {count} items',
+      'precheck.title': 'Confirm download',
+      'precheck.message': 'About to archive {entries} entries ({size}). This may take a while. Continue?',
+      'precheck.confirm': 'Download',
+      'precheck.cancel': 'Cancel',
+      'precheck.close': 'Close',
       'error.duplicateNames': 'The selection has more than one item named "{name}"; they cannot share one ZIP. Deselect one and try again.',
       'error.invalidParams': 'The request parameters are invalid.',
       'error.sessionNotFound': 'The session does not exist or has ended.',
@@ -271,6 +311,16 @@ window.__ModuleLoader__.load({
       '.dshwd-checkLabel:hover{color:var(--dsw-alias-label-primary)}',
       '.dshwd-checkLabel[data-disabled=true]{cursor:default;opacity:.6}',
       '.dshwd-count{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;white-space:nowrap}',
+      '.dshwd-filter{display:flex;align-items:center;gap:4px;flex:none;padding:6px 8px 0 8px}',
+      '.dshwd-filterInput{flex:1;min-width:0;height:28px;box-sizing:border-box;padding:0 8px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);font:inherit;font-size:var(--dsh-content-font-size-secondary,13px)}',
+      '.dshwd-filterInput::placeholder{color:var(--dsw-alias-label-tertiary)}',
+      '.dshwd-filterInput:focus{outline:2px solid var(--dsw-alias-link);outline-offset:-1px}',
+      '.dshwd-excludePanel{flex-direction:column;gap:6px;flex:none;padding:8px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);display:flex}',
+      '.dshwd-excludeTitle{color:var(--dsw-alias-label-secondary);margin:0;font-size:12px}',
+      '.dshwd-excludeList{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:0;padding:0;list-style:none}',
+      '.dshwd-excludeItem{display:inline-flex;align-items:center;gap:2px}',
+      '.dshwd-excludeAdd{display:flex;align-items:center;gap:4px}',
+      '.dshwd-confirmText{color:var(--dsw-alias-label-primary);margin:0;font-size:var(--dsh-content-font-size-secondary,13px);line-height:1.5}',
       '.dshwd-note{color:var(--dsw-alias-label-tertiary);margin:0;padding:3px 10px;font-size:12px}',
       '.dshwd-error{color:var(--dsw-alias-label-error);margin:0;padding:3px 10px;font-size:12px}',
       '.dshwd-status{flex-direction:column;gap:8px;padding:12px 10px;display:flex;align-items:flex-start}',
@@ -677,6 +727,288 @@ window.__ModuleLoader__.load({
       return [...next].sort()
     }
 
+    /** Exclusion settings storage key (localStorage, best effort). */
+    const EXCLUDE_STORAGE_KEY = 'dsh-workspace-download.exclude'
+    /** Segment names excluded by default while scanning directories (SPEC 2.9). */
+    const DEFAULT_EXCLUDE_SEGMENTS = ['node_modules', '.git', '__pycache__']
+    /** Characters an `exclude` value cannot contain: it must be one segment name. */
+    const INVALID_EXCLUDE_SEGMENT = /[\\/\u0000]/u
+
+    /**
+     * Whether one value is a usable `exclude` segment name (SPEC 2.9).
+     * @param value - candidate segment name.
+     * @returns true for one non-empty segment that is not `.`/`..` and holds no `/`, `\` or NUL.
+     */
+    function isExcludeSegment(value) {
+      return typeof value === 'string' && value !== '' && value !== '.' && value !== '..'
+        && !INVALID_EXCLUDE_SEGMENT.test(value)
+    }
+
+    /**
+     * Keep only valid, unique `exclude` segment names in their given order.
+     * @param value - candidate list.
+     * @returns the normalized list.
+     */
+    function normalizeExcludeList(value) {
+      if (!Array.isArray(value)) return []
+      const unique = []
+      for (const item of value) {
+        if (!isExcludeSegment(item)) continue
+        if (unique.includes(item)) continue
+        unique.push(item)
+      }
+      return unique
+    }
+
+    /** @returns the default exclusion settings: the three defaults enabled, no custom names. */
+    function defaultExcludeConfig() {
+      return { excluded: [...DEFAULT_EXCLUDE_SEGMENTS], custom: [] }
+    }
+
+    /**
+     * Normalize one stored or edited exclusion settings object.
+     * @param raw - parsed settings, whatever shape it arrived in.
+     * @returns `{ excluded, custom }` with valid, unique segment names.
+     */
+    function normalizeExcludeConfig(raw) {
+      if (raw === undefined || raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        return defaultExcludeConfig()
+      }
+      const excluded = Array.isArray(raw.excluded)
+        ? normalizeExcludeList(raw.excluded)
+        : [...DEFAULT_EXCLUDE_SEGMENTS]
+      const custom = normalizeExcludeList(raw.custom)
+        .filter((name) => !DEFAULT_EXCLUDE_SEGMENTS.includes(name))
+      return { excluded, custom }
+    }
+
+    /**
+     * Read the exclusion settings from localStorage, falling back to the defaults
+     * when storage is unavailable, unreadable or malformed.
+     * @returns the loaded settings.
+     */
+    function loadExcludeConfig() {
+      try {
+        const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : undefined
+        if (storage === undefined || storage === null || typeof storage.getItem !== 'function') {
+          return defaultExcludeConfig()
+        }
+        const text = storage.getItem(EXCLUDE_STORAGE_KEY)
+        if (typeof text !== 'string' || text === '') return defaultExcludeConfig()
+        return normalizeExcludeConfig(JSON.parse(text))
+      } catch (error) {
+        return defaultExcludeConfig()
+      }
+    }
+
+    /**
+     * Persist the exclusion settings to localStorage; failures are ignored.
+     * @param config - settings to store.
+     * @returns whether the write succeeded.
+     */
+    function saveExcludeConfig(config) {
+      try {
+        const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : undefined
+        if (storage === undefined || storage === null || typeof storage.setItem !== 'function') return false
+        storage.setItem(EXCLUDE_STORAGE_KEY, JSON.stringify({
+          excluded: normalizeExcludeList(config.excluded),
+          custom: normalizeExcludeList(config.custom),
+        }))
+        return true
+      } catch (error) {
+        return false
+      }
+    }
+
+    /** Module-level exclusion settings shared by the tree and the download page. */
+    let excludeConfig = loadExcludeConfig()
+    /** Listeners notified when the exclusion settings change. */
+    const excludeListeners = new Set()
+
+    /**
+     * Read the current exclusion settings as plain data.
+     * @returns every known segment (defaults then custom) with its enabled flag, and
+     *   the enabled segment names in request order.
+     */
+    function excludeSnapshot() {
+      const items = [...DEFAULT_EXCLUDE_SEGMENTS, ...excludeConfig.custom].map((name) => ({
+        name,
+        custom: !DEFAULT_EXCLUDE_SEGMENTS.includes(name),
+        enabled: excludeConfig.excluded.includes(name),
+      }))
+      return {
+        items,
+        enabled: items.filter((item) => item.enabled).map((item) => item.name),
+      }
+    }
+
+    /**
+     * Observe exclusion settings changes.
+     * @param listener - synchronous invalidation callback.
+     * @returns unsubscribe callback.
+     */
+    function subscribeExclude(listener) {
+      excludeListeners.add(listener)
+      return () => {
+        excludeListeners.delete(listener)
+      }
+    }
+
+    /**
+     * Replace the exclusion settings, persist them and notify subscribers.
+     * @param next - settings to apply.
+     */
+    function updateExcludeConfig(next) {
+      excludeConfig = normalizeExcludeConfig(next)
+      saveExcludeConfig(excludeConfig)
+      for (const listener of [...excludeListeners]) listener()
+    }
+
+    /**
+     * Enable or disable one segment in the exclusion settings.
+     * @param name - segment name.
+     * @param enabled - the new state.
+     * @returns false for an invalid segment name.
+     */
+    function setExcludeEnabled(name, enabled) {
+      if (!isExcludeSegment(name)) return false
+      const next = new Set(excludeConfig.excluded)
+      if (enabled) next.add(name)
+      else next.delete(name)
+      updateExcludeConfig({ excluded: [...next], custom: excludeConfig.custom })
+      return true
+    }
+
+    /**
+     * Add (and enable) one custom exclusion segment.
+     * @param name - segment name to add.
+     * @returns false for an invalid segment name.
+     */
+    function addExcludeSegment(name) {
+      const trimmed = typeof name === 'string' ? name.trim() : ''
+      if (!isExcludeSegment(trimmed)) return false
+      const custom = excludeConfig.custom.includes(trimmed) || DEFAULT_EXCLUDE_SEGMENTS.includes(trimmed)
+        ? excludeConfig.custom
+        : [...excludeConfig.custom, trimmed]
+      const excluded = excludeConfig.excluded.includes(trimmed)
+        ? excludeConfig.excluded
+        : [...excludeConfig.excluded, trimmed]
+      updateExcludeConfig({ excluded, custom })
+      return true
+    }
+
+    /**
+     * Remove one custom exclusion segment; a default segment can only be unchecked.
+     * @param name - custom segment name.
+     * @returns false when the name is not a custom segment.
+     */
+    function removeExcludeSegment(name) {
+      if (typeof name !== 'string' || !excludeConfig.custom.includes(name)) return false
+      updateExcludeConfig({
+        excluded: excludeConfig.excluded.filter((item) => item !== name),
+        custom: excludeConfig.custom.filter((item) => item !== name),
+      })
+      return true
+    }
+
+    /** Restore the default exclusion settings and clear the stored value (tests). */
+    function resetExcludeConfig() {
+      excludeConfig = defaultExcludeConfig()
+      try {
+        const storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : undefined
+        if (storage !== undefined && storage !== null && typeof storage.removeItem === 'function') {
+          storage.removeItem(EXCLUDE_STORAGE_KEY)
+        }
+      } catch (error) {
+        // Storage failures degrade to defaults.
+      }
+      for (const listener of [...excludeListeners]) listener()
+    }
+
+    /**
+     * Trim a filter query.
+     * @param value - raw input.
+     * @returns the trimmed query (empty means no filter).
+     */
+    function normalizeFilter(value) {
+      return typeof value === 'string' ? value.trim() : ''
+    }
+
+    /**
+     * Whether one entry name matches a filter: case-insensitive substring.
+     * @param name - entry basename.
+     * @param filter - filter input.
+     * @returns true when the filter is empty or the name contains it.
+     */
+    function matchesFilter(name, filter) {
+      const needle = normalizeFilter(filter).toLowerCase()
+      if (needle === '') return true
+      return String(name).toLowerCase().includes(needle)
+    }
+
+    /**
+     * Filter one listing by entry name; the filter is pure client-side, no request.
+     * @param entries - entries to filter.
+     * @param filter - filter input.
+     * @returns the matching entries in their given order.
+     */
+    function filterEntries(entries, filter) {
+      const source = Array.isArray(entries) ? entries : []
+      if (normalizeFilter(filter) === '') return source
+      return source.filter((entry) => matchesFilter(entry !== undefined && entry !== null ? entry.name : '', filter))
+    }
+
+    /** Entries above this count turn a HEAD preflight into a confirmation (SPEC 2.10). */
+    const PRECHECK_ENTRY_THRESHOLD = 5000
+    /** Total bytes above this value turn a HEAD preflight into a confirmation (SPEC 2.10). */
+    const PRECHECK_BYTES_THRESHOLD = 1024 * 1024 * 1024
+
+    /**
+     * Read one non-negative numeric response header.
+     * @param response - HEAD reply.
+     * @param name - header name.
+     * @returns the number, or undefined when absent or unreadable.
+     */
+    function headerNumber(response, name) {
+      const header = response !== undefined && response !== null && response.headers !== undefined
+        && typeof response.headers.get === 'function'
+        ? response.headers.get(name)
+        : undefined
+      if (typeof header !== 'string' || header.trim() === '') return undefined
+      const value = Number(header.trim())
+      return Number.isFinite(value) && value >= 0 ? value : undefined
+    }
+
+    /**
+     * Whether a settled HEAD preflight needs the user's confirmation first.
+     *
+     * Above either threshold the UI asks before any GET; when the Host sent no
+     * statistics headers the download proceeds directly (SPEC 2.10).
+     * @param result - settled preflight result.
+     * @returns true when confirmation is required.
+     */
+    function needsPrecheckConfirmation(result) {
+      if (result === undefined || result === null) return false
+      const entries = typeof result.entries === 'number' ? result.entries : undefined
+      const totalBytes = typeof result.totalBytes === 'number' ? result.totalBytes : undefined
+      return (entries !== undefined && entries > PRECHECK_ENTRY_THRESHOLD)
+        || (totalBytes !== undefined && totalBytes > PRECHECK_BYTES_THRESHOLD)
+    }
+
+    /**
+     * Build the success notice for a download that skipped links or excluded entries.
+     * @param t - copy function.
+     * @param skipped - skipped symbolic links count.
+     * @param excluded - excluded entries count.
+     * @returns the notice text, or undefined when there is nothing to report.
+     */
+    function successNotice(t, skipped, excluded) {
+      const parts = []
+      if (typeof skipped === 'number' && skipped > 0) parts.push(t('tree.skippedLinks', { count: skipped }))
+      if (typeof excluded === 'number' && excluded > 0) parts.push(t('exclude.count', { count: excluded }))
+      return parts.length === 0 ? undefined : parts.join(' ')
+    }
+
     /**
      * Build the document-relative download URL (SPEC 4.2 step 1).
      *
@@ -692,6 +1024,7 @@ window.__ModuleLoader__.load({
         query.set('sessionId', params.sessionId)
       }
       for (const path of normalizeDownloadPaths(params)) query.append('path', path)
+      for (const segment of normalizeExcludeList(params.exclude)) query.append('exclude', segment)
       if (typeof params.kind === 'string' && params.kind !== '') {
         query.set('kind', params.kind)
       }
@@ -857,6 +1190,7 @@ window.__ModuleLoader__.load({
       const relative = downloadUrl({
         sessionId: source.sessionId,
         paths,
+        exclude: source.exclude,
         kind: source.kind,
       })
       const duplicateName = duplicateSelectionName(paths)
@@ -894,6 +1228,9 @@ window.__ModuleLoader__.load({
           url: href,
           filename: filenameFor(response, paths, source.kind),
           skipped: skippedLinksFor(response),
+          excluded: headerNumber(response, 'x-workspace-download-excluded'),
+          entries: headerNumber(response, 'x-workspace-download-entries'),
+          totalBytes: headerNumber(response, 'x-workspace-download-total-bytes'),
         }
       }
       const failure = await readFailure(response)
@@ -939,6 +1276,8 @@ window.__ModuleLoader__.load({
       const controllerRef = react.useRef(undefined)
       const paths = normalizeDownloadPaths(options)
       const pathsKey = paths.join('\u0000')
+      const exclude = normalizeExcludeList(options.exclude)
+      const excludeKey = exclude.join('\u0000')
       react.useEffect(() => () => {
         const controller = controllerRef.current
         if (controller !== undefined) controller.abort()
@@ -956,24 +1295,45 @@ window.__ModuleLoader__.load({
         const result = await requestDownload({
           sessionId,
           paths: target,
+          exclude: normalizeExcludeList(options.exclude),
           kind: options.kind,
           signal: controller !== undefined ? controller.signal : undefined,
         })
         if (controller !== undefined && controller.signal.aborted === true) return
         if (result.ok === true) {
+          const notice = successNotice(options.t, result.skipped, result.excluded)
+          if (needsPrecheckConfirmation(result)) {
+            // Large archive: ask before the GET. The anchor click is the GET, so
+            // nothing is fetched until the user confirms; cancel sends nothing.
+            setState({
+              status: 'confirm',
+              url: result.url,
+              filename: result.filename,
+              entries: typeof result.entries === 'number' ? result.entries : 0,
+              totalBytes: typeof result.totalBytes === 'number' ? result.totalBytes : 0,
+              notice,
+            })
+            return
+          }
           triggerBrowserDownload(result.url, result.filename)
-          const skipped = typeof result.skipped === 'number' ? result.skipped : 0
-          setState(skipped > 0
-            ? { status: 'idle', notice: options.t('tree.skippedLinks', { count: skipped }) }
-            : { status: 'idle' })
+          setState(notice !== undefined ? { status: 'idle', notice } : { status: 'idle' })
           return
         }
         setState({ status: 'error', message: failureText(options.t, result) })
-      }, [options.sessionId, pathsKey, options.kind, options.t])
+      }, [options.sessionId, pathsKey, excludeKey, options.kind, options.t])
       const dismiss = react.useCallback(() => {
         setState({ status: 'idle' })
       }, [])
-      return { state, run, dismiss }
+      const confirm = react.useCallback(() => {
+        if (state === undefined || state === null || state.status !== 'confirm') return
+        triggerBrowserDownload(state.url, state.filename)
+        setState(state.notice !== undefined ? { status: 'idle', notice: state.notice } : { status: 'idle' })
+      }, [state])
+      const cancel = react.useCallback(() => {
+        if (state === undefined || state === null || state.status !== 'confirm') return
+        setState({ status: 'idle' })
+      }, [state])
+      return { state, run, dismiss, confirm, cancel }
     }
 
     /**
@@ -995,6 +1355,192 @@ window.__ModuleLoader__.load({
      */
     function tabVisible(tab) {
       return tab === undefined || tab === null || tab.visible !== false
+    }
+
+    /**
+     * The filter row both surfaces place under their header. Pure client-side:
+     * typing filters the loaded entries by name, Escape or the clear tool empties it.
+     * @param props - copy, surface kind (`pane`/`tree`) and the current query.
+     * @returns the filter row element.
+     */
+    function FilterRow(props) {
+      const t = props.t
+      const value = typeof props.value === 'string' ? props.value : ''
+      const onChange = typeof props.onChange === 'function' ? props.onChange : () => {}
+      const kind = props.kind === 'tree' ? 'tree' : 'pane'
+      const placeholder = t(kind === 'tree' ? 'filter.treePlaceholder' : 'filter.placeholder')
+      const ariaLabel = t(kind === 'tree' ? 'filter.treeAria' : 'filter.aria')
+      return jsx.jsxs('div', {
+        className: 'dshwd-filter',
+        'data-workspace-download': 'filter',
+        'data-filter-kind': kind,
+        children: [
+          jsx.jsx('input', {
+            type: 'search',
+            className: 'dshwd-filterInput',
+            'data-workspace-download': 'filter-input',
+            value,
+            placeholder,
+            'aria-label': ariaLabel,
+            onChange: (event) => onChange(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Escape') onChange('')
+            },
+          }),
+          value === ''
+            ? null
+            : toolButton({
+              kind: 'filter-clear',
+              label: t('filter.clear'),
+              icon: jsx.jsx(primitives.IconCloseOutlineRegular, {}),
+              onClick: () => onChange(''),
+            }),
+        ],
+      })
+    }
+
+    /**
+     * The exclusion rules panel both surfaces open from their header.
+     * @param props - copy, the current exclusion snapshot, the custom-name draft
+     *   and the toggle/add/remove/draft gestures.
+     * @returns the panel element.
+     */
+    function ExcludePanel(props) {
+      const t = props.t
+      const exclude = props.exclude !== undefined && props.exclude !== null
+        ? props.exclude
+        : { items: [], enabled: [] }
+      const items = Array.isArray(exclude.items) ? exclude.items : []
+      const draft = typeof props.draft === 'string' ? props.draft : ''
+      const onToggle = typeof props.onToggle === 'function' ? props.onToggle : () => {}
+      const onRemove = typeof props.onRemove === 'function' ? props.onRemove : () => {}
+      const onDraftChange = typeof props.onDraftChange === 'function' ? props.onDraftChange : () => {}
+      const onAdd = typeof props.onAdd === 'function' ? props.onAdd : () => {}
+      return jsx.jsxs('div', {
+        className: 'dshwd-excludePanel',
+        'data-workspace-download': 'exclude-panel',
+        children: [
+          jsx.jsx('p', { className: 'dshwd-excludeTitle', children: t('exclude.title') }),
+          jsx.jsx('ul', {
+            className: 'dshwd-excludeList',
+            children: items.map((item) => jsx.jsxs('li', {
+              key: item.name,
+              className: 'dshwd-excludeItem',
+              'data-exclude-item': item.name,
+              'data-exclude-enabled': item.enabled === true ? 'true' : 'false',
+              children: [
+                jsx.jsxs('label', {
+                  className: 'dshwd-checkLabel',
+                  title: t('exclude.toggle', { name: item.name }),
+                  children: [
+                    jsx.jsx('input', {
+                      type: 'checkbox',
+                      className: 'dshwd-check',
+                      'data-exclude-toggle': item.name,
+                      'aria-label': t('exclude.toggle', { name: item.name }),
+                      title: t('exclude.toggle', { name: item.name }),
+                      checked: item.enabled === true,
+                      onChange: () => onToggle(item.name),
+                    }),
+                    jsx.jsx('span', { children: item.name }),
+                  ],
+                }),
+                item.custom === true
+                  ? jsx.jsx('button', {
+                    type: 'button',
+                    className: 'dshwd-tool',
+                    'data-exclude-remove': item.name,
+                    'aria-label': t('exclude.remove', { name: item.name }),
+                    title: t('exclude.remove', { name: item.name }),
+                    onClick: () => onRemove(item.name),
+                    children: jsx.jsx(primitives.IconCloseOutlineRegular, {}),
+                  })
+                  : null,
+              ],
+            })),
+          }),
+          jsx.jsxs('div', {
+            className: 'dshwd-excludeAdd',
+            children: [
+              jsx.jsx('input', {
+                type: 'text',
+                className: 'dshwd-filterInput',
+                'data-workspace-download': 'exclude-input',
+                value: draft,
+                placeholder: t('exclude.addPlaceholder'),
+                'aria-label': t('exclude.addAria'),
+                onChange: (event) => onDraftChange(event.target.value),
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter') onAdd()
+                  else if (event.key === 'Escape') onDraftChange('')
+                },
+              }),
+              jsx.jsx(primitives.Button, {
+                size: 'sm',
+                'data-workspace-download': 'exclude-add',
+                disabled: draft.trim() === '',
+                onClick: () => onAdd(),
+                children: t('exclude.add'),
+              }),
+            ],
+          }),
+          props.error === true
+            ? jsx.jsx('p', {
+              className: 'dshwd-error',
+              role: 'alert',
+              'data-workspace-download': 'exclude-error',
+              children: t('exclude.invalid'),
+            })
+            : null,
+        ],
+      })
+    }
+
+    /**
+     * Confirmation for a large archive (SPEC 2.10): shown after a HEAD preflight
+     * reports more entries or bytes than the thresholds, before any GET. The Modal
+     * primitive portals to the document body, traps focus and closes on Escape.
+     * @param props - copy, the pending preflight state and confirm/cancel gestures.
+     * @returns the modal element, or null when nothing awaits confirmation.
+     */
+    function ConfirmDownload(props) {
+      const state = props.state
+      if (state === undefined || state === null || state.status !== 'confirm') return null
+      const t = props.t
+      const entries = typeof state.entries === 'number' ? state.entries : 0
+      const totalBytes = typeof state.totalBytes === 'number' ? state.totalBytes : 0
+      const cancel = () => {
+        if (typeof props.onCancel === 'function') props.onCancel()
+      }
+      return jsx.jsx(primitives.Modal, {
+        open: true,
+        title: t('precheck.title'),
+        closeLabel: t('precheck.close'),
+        onClose: cancel,
+        footer: jsx.jsxs(jsx.Fragment, { children: [
+          jsx.jsx(primitives.Button, {
+            size: 'sm',
+            onClick: cancel,
+            children: t('precheck.cancel'),
+          }),
+          jsx.jsx(primitives.Button, {
+            size: 'sm',
+            variant: 'primary',
+            onClick: () => {
+              if (typeof props.onConfirm === 'function') props.onConfirm()
+            },
+            children: t('precheck.confirm'),
+          }),
+        ] }),
+        children: jsx.jsx('p', {
+          className: 'dshwd-confirmText',
+          'data-workspace-download': 'precheck-message',
+          children: t('precheck.message', {
+            entries,
+            size: primitives.fileSizeText(totalBytes),
+          }),
+        }),
+      })
     }
 
     /**
@@ -1038,6 +1584,12 @@ window.__ModuleLoader__.load({
             onDone: () => props.dismiss(),
           })
           : null,
+        jsx.jsx(ConfirmDownload, {
+          state: props.state,
+          t,
+          onConfirm: props.confirm,
+          onCancel: props.cancel,
+        }),
       ] })
     }
 
@@ -1058,6 +1610,7 @@ window.__ModuleLoader__.load({
       const action = useDownloadAction({
         sessionId: props.sessionId,
         paths,
+        exclude: props.exclude,
         kind,
         t,
       })
@@ -1069,6 +1622,8 @@ window.__ModuleLoader__.load({
         ariaLabel: typeof props.ariaLabel === 'string' ? props.ariaLabel : t(ariaKey),
         run: action.run,
         dismiss: action.dismiss,
+        confirm: action.confirm,
+        cancel: action.cancel,
       })
     }
 
@@ -1126,6 +1681,12 @@ window.__ModuleLoader__.load({
               children: props.state.message,
             })
             : null,
+          jsx.jsx(ConfirmDownload, {
+            state: props.state,
+            t: props.t,
+            onConfirm: props.confirm,
+            onCancel: props.cancel,
+          }),
         ],
       })
     }
@@ -1141,13 +1702,17 @@ window.__ModuleLoader__.load({
       const action = useDownloadAction({
         sessionId: props.sessionId,
         path: props.path,
+        exclude: props.exclude,
         kind: props.kind,
         t,
       })
       return jsx.jsx(RowDownloadView, {
         state: action.state,
+        t,
         label: props.label,
         run: action.run,
+        confirm: action.confirm,
+        cancel: action.cancel,
       })
     }
 
@@ -1244,6 +1809,7 @@ window.__ModuleLoader__.load({
           sessionId: props.sessionId,
           path,
           kind: isFile ? 'file' : 'zip',
+          exclude: isDirectory ? props.exclude : undefined,
           t,
           label: downloadLabel,
         })
@@ -1313,13 +1879,21 @@ window.__ModuleLoader__.load({
       const onToggleChecked = typeof props.onToggleChecked === 'function' ? props.onToggleChecked : () => {}
       const onToggleAll = typeof props.onToggleAll === 'function' ? props.onToggleAll : () => {}
       const onClearChecked = typeof props.onClearChecked === 'function' ? props.onClearChecked : () => {}
+      const onFilterChange = typeof props.onFilterChange === 'function' ? props.onFilterChange : () => {}
+      const onToggleExcludeOpen = typeof props.onToggleExcludeOpen === 'function' ? props.onToggleExcludeOpen : () => {}
+      const filter = typeof props.filter === 'string' ? props.filter : ''
+      const excludeValue = props.exclude !== undefined && props.exclude !== null
+        ? props.exclude
+        : { items: [], enabled: [] }
+      const excludeSegments = Array.isArray(excludeValue.enabled) ? excludeValue.enabled : []
+      const excludeOpen = props.excludeOpen === true
       const checked = checkedPaths(props.checked)
       const checkedCount = checked.length
-      const downloadable = listing.status === 'ready'
-        ? orderEntries(listing.entries)
-          .filter((entry) => entry.type === 'file' || entry.type === 'directory')
-          .map((entry) => joinPath(current, entry.name))
-        : []
+      const ordered = listing.status === 'ready' ? orderEntries(listing.entries) : []
+      const visible = filterEntries(ordered, filter)
+      const downloadable = visible
+        .filter((entry) => entry.type === 'file' || entry.type === 'directory')
+        .map((entry) => joinPath(current, entry.name))
       const allSelected = allChecked(checked, downloadable)
       const selectAllLabel = t(allSelected ? 'select.deselectAll' : 'select.selectAll')
       const selectAllAria = t(allSelected ? 'select.deselectAllAria' : 'select.selectAllAria')
@@ -1361,6 +1935,7 @@ window.__ModuleLoader__.load({
         : jsx.jsx(ToolbarDownloadButton, {
           sessionId: props.sessionId,
           paths: checked,
+          exclude: excludeSegments,
           kind: 'zip',
           label: t('select.downloadSelected', { count: checkedCount }),
           ariaLabel: t('select.downloadSelected', { count: checkedCount }),
@@ -1380,12 +1955,37 @@ window.__ModuleLoader__.load({
           clearSelection,
           downloadSelected,
           toolButton({
+            kind: 'exclude-toggle',
+            label: t('exclude.toggleAria'),
+            pressed: excludeOpen ? 'true' : 'false',
+            icon: jsx.jsx(primitives.IconShieldOutlineRegular, {}),
+            onClick: () => onToggleExcludeOpen(),
+          }),
+          toolButton({
             kind: 'reload',
             label: t('action.refresh'),
             icon: jsx.jsx(primitives.IconRefreshOutlineRegular, {}),
             onClick: () => onReload(),
           }),
         ],
+      })
+      const excludePanel = excludeOpen
+        ? jsx.jsx(ExcludePanel, {
+          t,
+          exclude: excludeValue,
+          draft: props.excludeDraft,
+          error: props.excludeError,
+          onToggle: props.onToggleExclude,
+          onRemove: props.onRemoveExclude,
+          onDraftChange: props.onExcludeDraftChange,
+          onAdd: props.onAddExclude,
+        })
+        : null
+      const filterRow = jsx.jsx(FilterRow, {
+        t,
+        kind: 'pane',
+        value: filter,
+        onChange: onFilterChange,
       })
       const trail = crumbs.length === 0
         ? null
@@ -1448,8 +2048,7 @@ window.__ModuleLoader__.load({
           ],
         }))
       } else if (listing.status === 'ready') {
-        const entries = orderEntries(listing.entries)
-        if (entries.length === 0) {
+        if (ordered.length === 0) {
           body.push(jsx.jsx('div', {
             key: 'empty',
             className: 'dshwd-status',
@@ -1457,8 +2056,23 @@ window.__ModuleLoader__.load({
             'data-workspace-download': 'empty',
             children: jsx.jsx('p', { className: 'dshwd-statusLine', children: t('pane.empty') }),
           }))
+        } else if (visible.length === 0) {
+          body.push(jsx.jsxs('div', {
+            key: 'no-match',
+            className: 'dshwd-status',
+            role: 'status',
+            'data-workspace-download': 'no-match',
+            children: [
+              jsx.jsx('p', { className: 'dshwd-statusLine', children: t('filter.noMatch') }),
+              jsx.jsx(primitives.Button, {
+                size: 'sm',
+                onClick: () => onFilterChange(''),
+                children: t('filter.clear'),
+              }),
+            ],
+          }))
         } else {
-          const rows = entries.map((entry) => jsx.jsx(DownloadPaneRow, {
+          const rows = visible.map((entry) => jsx.jsx(DownloadPaneRow, {
             key: entry.name,
             parent: current,
             entry,
@@ -1467,6 +2081,7 @@ window.__ModuleLoader__.load({
             onNavigate,
             checked,
             onToggleChecked,
+            exclude: excludeSegments,
           }))
           if (listing.truncated === true) {
             rows.push(jsx.jsx('li', {
@@ -1491,6 +2106,8 @@ window.__ModuleLoader__.load({
         'data-path': current,
         children: [
           header,
+          excludePanel,
+          filterRow,
           jsx.jsxs('div', {
             className: 'dshwd-body',
             'data-workspace-download': 'body',
@@ -1935,6 +2552,7 @@ window.__ModuleLoader__.load({
           sessionId: props.sessionId,
           path,
           kind: isFile ? 'file' : 'zip',
+          exclude: isDirectory ? props.exclude : undefined,
           t,
           label: downloadLabel,
         })
@@ -1993,10 +2611,13 @@ window.__ModuleLoader__.load({
           ],
         })]
       }
-      const entries = orderEntries(level.entries)
+      const ordered = orderEntries(level.entries)
+      const entries = filterEntries(ordered, props.filter)
       const rows = []
       if (entries.length === 0) {
-        rows.push(jsx.jsx('li', { key: 'empty', className: 'dshwd-note', 'data-files-row': 'empty', children: props.t('tree.empty') }))
+        rows.push(ordered.length === 0
+          ? jsx.jsx('li', { key: 'empty', className: 'dshwd-note', 'data-files-row': 'empty', children: props.t('tree.empty') })
+          : jsx.jsx('li', { key: 'no-match', className: 'dshwd-note', 'data-files-row': 'no-match', children: props.t('filter.noMatch') }))
       }
       for (const entry of entries) {
         rows.push(jsx.jsx(TreeRow, { key: entry.name, ...props, entry }))
@@ -2046,6 +2667,12 @@ window.__ModuleLoader__.load({
       const current = selected !== undefined ? selected : root
       const checked = checkedPaths(snapshot.checked)
       const checkedCount = checked.length
+      const filter = typeof props.filter === 'string' ? props.filter : ''
+      const excludeValue = props.exclude !== undefined && props.exclude !== null
+        ? props.exclude
+        : { items: [], enabled: [] }
+      const excludeSegments = Array.isArray(excludeValue.enabled) ? excludeValue.enabled : []
+      const excludeOpen = props.excludeOpen === true
       const downloadLabel = checkedCount > 0
         ? t('tree.downloadSelected', { count: checkedCount })
         : t('tree.downloadWorkspace')
@@ -2087,11 +2714,21 @@ window.__ModuleLoader__.load({
               if (typeof props.onRefresh === 'function') props.onRefresh()
             },
           }),
+          toolButton({
+            kind: 'exclude-toggle',
+            label: t('exclude.toggleAria'),
+            pressed: excludeOpen ? 'true' : 'false',
+            icon: jsx.jsx(primitives.IconShieldOutlineRegular, {}),
+            onClick: () => {
+              if (typeof props.onToggleExcludeOpen === 'function') props.onToggleExcludeOpen()
+            },
+          }),
           clear,
           checkedCount > 0
             ? jsx.jsx(ToolbarDownloadButton, {
               sessionId: props.sessionId,
               paths: checked,
+              exclude: excludeSegments,
               kind: 'zip',
               label: downloadLabel,
               ariaLabel: downloadLabel,
@@ -2100,6 +2737,7 @@ window.__ModuleLoader__.load({
             : jsx.jsx(ToolbarDownloadButton, {
               sessionId: props.sessionId,
               path: root,
+              exclude: excludeSegments,
               kind: 'zip',
               label: downloadLabel,
               ariaLabel: downloadLabel,
@@ -2108,12 +2746,32 @@ window.__ModuleLoader__.load({
           typeof props.renderActions === 'function' ? props.renderActions(current) : null,
         ],
       })
+      const excludePanel = excludeOpen
+        ? jsx.jsx(ExcludePanel, {
+          t,
+          exclude: excludeValue,
+          draft: props.excludeDraft,
+          error: props.excludeError,
+          onToggle: props.onToggleExclude,
+          onRemove: props.onRemoveExclude,
+          onDraftChange: props.onExcludeDraftChange,
+          onAdd: props.onAddExclude,
+        })
+        : null
+      const filterRow = jsx.jsx(FilterRow, {
+        t,
+        kind: 'tree',
+        value: filter,
+        onChange: props.onFilterChange,
+      })
       return jsx.jsxs('div', {
         className: 'dshwd-root',
         'data-files-state': 'tree',
         'data-files-root': root,
         children: [
           header,
+          excludePanel,
+          filterRow,
           jsx.jsx('div', {
             ref: props.bodyRef,
             className: 'dshwd-body',
@@ -2134,6 +2792,8 @@ window.__ModuleLoader__.load({
                 onRetry: props.onRetry,
                 checked,
                 onToggleChecked: props.onToggleChecked,
+                filter,
+                exclude: excludeSegments,
               }),
             }),
           }),
@@ -2191,6 +2851,13 @@ window.__ModuleLoader__.load({
         })
       }, [sessionId, cwd, tabId])
       const [, setVersion] = react.useState(0)
+      const [filter, setFilter] = react.useState('')
+      const [excludeOpen, setExcludeOpen] = react.useState(false)
+      const [excludeDraft, setExcludeDraft] = react.useState('')
+      const [excludeError, setExcludeError] = react.useState(false)
+      const [excludeVersion, setExcludeVersion] = react.useState(0)
+      react.useEffect(() => subscribeExclude(() => setExcludeVersion((value) => value + 1)), [])
+      const exclude = excludeSnapshot()
       react.useEffect(() => {
         if (tree !== undefined) tree.setVisible(visible)
       }, [tree, visible])
@@ -2252,6 +2919,29 @@ window.__ModuleLoader__.load({
         onClearChecked: () => {
           if (tree !== undefined) tree.clearChecked()
         },
+        filter,
+        onFilterChange: (value) => setFilter(typeof value === 'string' ? value : ''),
+        exclude,
+        excludeOpen,
+        onToggleExcludeOpen: () => setExcludeOpen((value) => !value),
+        onToggleExclude: (name) => setExcludeEnabled(name, !excludeSnapshot().enabled.includes(name)),
+        onRemoveExclude: (name) => removeExcludeSegment(name),
+        excludeDraft,
+        onExcludeDraftChange: (value) => {
+          setExcludeDraft(typeof value === 'string' ? value : '')
+          setExcludeError(false)
+        },
+        onAddExclude: () => {
+          const name = excludeDraft.trim()
+          if (name === '') return
+          if (addExcludeSegment(name)) {
+            setExcludeDraft('')
+            setExcludeError(false)
+          } else {
+            setExcludeError(true)
+          }
+        },
+        excludeError,
         onAutoRefresh: (enabled) => {
           if (tree !== undefined) tree.setAutoRefresh(enabled)
         },
@@ -2386,6 +3076,16 @@ window.__ModuleLoader__.load({
       // The selection is a set of absolute paths, independent of the directory the
       // page currently shows: navigating keeps it, so a batch can span folders.
       const [checked, setChecked] = react.useState([])
+      // Filtering is pure client-side over the loaded listing; it never changes the
+      // selection. The exclusion settings are shared with the tree and persisted in
+      // localStorage by the module-level store.
+      const [filter, setFilter] = react.useState('')
+      const [excludeOpen, setExcludeOpen] = react.useState(false)
+      const [excludeDraft, setExcludeDraft] = react.useState('')
+      const [excludeError, setExcludeError] = react.useState(false)
+      const [excludeVersion, setExcludeVersion] = react.useState(0)
+      react.useEffect(() => subscribeExclude(() => setExcludeVersion((value) => value + 1)), [])
+      const exclude = excludeSnapshot()
       const current = typeof path === 'string' && path !== '' ? path : root
       // The seat's inject face is read through a ref: one listing is one request
       // per path, not one per face identity, so a re-created face cannot restart it.
@@ -2465,6 +3165,32 @@ window.__ModuleLoader__.load({
       const clearChecked = react.useCallback(() => {
         setChecked([])
       }, [])
+      const changeFilter = react.useCallback((value) => {
+        setFilter(typeof value === 'string' ? value : '')
+      }, [])
+      const toggleExcludeOpen = react.useCallback(() => {
+        setExcludeOpen((value) => !value)
+      }, [])
+      const toggleExclude = react.useCallback((name) => {
+        setExcludeEnabled(name, !excludeSnapshot().enabled.includes(name))
+      }, [])
+      const removeExclude = react.useCallback((name) => {
+        removeExcludeSegment(name)
+      }, [])
+      const changeExcludeDraft = react.useCallback((value) => {
+        setExcludeDraft(typeof value === 'string' ? value : '')
+        setExcludeError(false)
+      }, [])
+      const addExclude = react.useCallback(() => {
+        const name = excludeDraft.trim()
+        if (name === '') return
+        if (addExcludeSegment(name)) {
+          setExcludeDraft('')
+          setExcludeError(false)
+        } else {
+          setExcludeError(true)
+        }
+      }, [excludeDraft])
 
       return jsx.jsx(DownloadPaneView, {
         root,
@@ -2476,6 +3202,17 @@ window.__ModuleLoader__.load({
         onToggleChecked: toggleChecked,
         onToggleAll: toggleAll,
         onClearChecked: clearChecked,
+        filter,
+        onFilterChange: changeFilter,
+        exclude,
+        excludeOpen,
+        onToggleExcludeOpen: toggleExcludeOpen,
+        onToggleExclude: toggleExclude,
+        onRemoveExclude: removeExclude,
+        excludeDraft,
+        onExcludeDraftChange: changeExcludeDraft,
+        onAddExclude: addExclude,
+        excludeError,
         onNavigate: navigate,
         onReload: reload,
       })
