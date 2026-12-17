@@ -432,6 +432,10 @@ test('[44] maxFileBytes and maxTotalBytes move the 413 limits through a live pat
     const dirFallback = await waitFor(`invalid caps=${label} dir fallback`, () => oversizeDirUrl, (response) => response.status === 413 && limitOf(response) === 2147483648)
     assert.equal(assertError(dirFallback.response, 413, 'too-large', oversizeDirUrl).limit, 2147483648, `invalid maxTotalBytes=${label} must fall back to 2 GiB`)
     assertCleanBootLog(`invalid caps=${label}`)
+    // v0.8.0: the fallback warning is mirrored to console.warn and reaches the host log.
+    const log = readFileSync(BOOT_LOG, 'utf8')
+    assert.match(log, new RegExp(`\\[workspace-download\\] the maxFileBytes config value must be an integer between 1 and 9007199254740991; using 536870912`, 'u'), `invalid caps=${label}: the maxFileBytes warning must appear in the host log`)
+    assert.match(log, new RegExp(`\\[workspace-download\\] the maxTotalBytes config value must be an integer between 1 and 9007199254740991; using 2147483648`, 'u'), `invalid caps=${label}: the maxTotalBytes warning must appear in the host log`)
   }
 
   restorePatch()
@@ -458,6 +462,9 @@ test('[45] kind=deliverable changed source downloads the summarized file (QA wor
 
   // Before the stub patch the real service has no summary for the fixture session.
   assertError(await request(reportUrl), 404, 'not-found', reportUrl)
+  // The stub summary's cwd is `workspace/deliverables` — different from the fixture
+  // session's cwd (`workspace`). A relative `report.txt` resolving to 200 proves the
+  // route really uses `summary.cwd` as the root (not the session scope root).
 
   writeChangesStubPatch()
   const live = await waitFor('changed summary via QA stub', () => reportUrl, (response) => response.status === 200)
@@ -496,5 +503,5 @@ test('[45] kind=deliverable changed source downloads the summarized file (QA wor
   assert.equal(restored.response.status, 404, 'restored default must answer 404 again')
   assertCleanBootLog('changed stub restored')
   assert.equal(instancePid(), pidBefore, 'restoring the patch must not restart the instance')
-  console.log('[evidence] kind=deliverable changed (QA workspaceChanges stub): 200 report/UTF-8, dir 409, missing 404, Range 206, HEAD parity; [] restored')
+  console.log('[evidence] kind=deliverable changed (QA workspaceChanges stub, cwd=workspace/deliverables != session cwd): 200 report/UTF-8, dir 409, missing 404, Range 206, HEAD parity; [] restored')
 })

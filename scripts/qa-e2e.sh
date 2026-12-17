@@ -149,6 +149,9 @@ else
 fi
 
 # --- phase 4/7: start the isolated instance ----------------------------------
+# v0.8.0: a crashed previous run may have left a config patch (maxEntries / byte caps /
+# the QA workspaceChanges stub); start every run from the default `[]`.
+restore_profile_patch
 step "phase 4/7: start isolated instance (DSH_HOME=$DSH_HOME, port $PORT)"
 if "$ROOT/scripts/qa-boot.sh" start 9>&- 2>&1 | tee -a "$LOG"; then
   pass_phase "boot" "instance up on $QA_BASE_URL"
@@ -339,7 +342,7 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
   printf -- '- single-owner lock: `%s` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$E2E_LOCK"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
-  printf -- '- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0/v0.7.0 + persistence suites): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf -- '- totals (safe config: download + v0.4.0 + v0.5.0 + v0.6.0/v0.8.0 + persistence suites; v0.7.0 is client-only, covered by client contract tests): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf -- '- filesTree marker suite ([12][13][14]): pass=%s fail=%s\n' "$MARKER_PASS" "$MARKER_FAIL"
   if [ "$TAKEOVER_RERUN_STATUS" = "skipped" ]; then
     printf -- '- takeover re-run of the download suite: skipped (QA_E2E_TAKEOVER_RERUN=0)\n\n'
@@ -466,7 +469,7 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   log "report: $REPORT (mirrored to docs/e2e-report.latest.md)"
 }
 
-# --- phase 6/7: stop and report ----------------------------------------------
+# --- phase 7/7: stop and report ----------------------------------------------
 step "phase 7/7: stop isolated instance"
 stop_instance
 log "instance stopped"

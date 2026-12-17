@@ -202,9 +202,11 @@ profile patch 的 `- id: workspace-download` 行 `config` 新增两个可选整�
 
 与 `maxEntries`（§2.13）同样贯穿所有相关判定（单文件 413 的 `limit`、ZIP 预扫描、`kind=list` 不受影响）。三者互相独立；`maxFileBytes` 仍按完整文件大小判断（Range 请求也一样）。
 
+**ZIP32 夹取（v0.8.0）**：ZIP 响应是 classic ZIP（无 ZIP64），每个大小/偏移必须落在 32 位内。因此在 **ZIP 路径**（单目录与多选）上生效的上限为 `min(配置值, 4294967295)`（`0xffffffff`）；超限在预扫描阶段返回 `413`，`limit` 为夹取后的生效值——不会出现「200 已发出、流到一半才失败」。**单文件下载**（`kind=file`/`auto`→文件/`kind=deliverable`）不是 ZIP，不受此夹取，可用到配置值。
+
 ### 2.15 ZIP 压缩选项 `compression`（v0.6.0）
 
-`compression=deflate`（默认）| `compression=store`。`store` 时 ZIP 条目以**不压缩（store / method 0）**写出（对已压缩文件更快、CPU 更省）；单目录与多选都生效。**任何 kind 都校验值**：非法值 → `400 invalid-params`；但只有 ZIP 响应执行 `store`（`kind=list`/`file`/`deliverable` 忽略其效果）。HEAD 与 GET 同判定。ZIP 仍是合法归档（`unzip -t` 通过）。
+`compression=deflate`（默认）| `compression=store`。`store` 时 ZIP 条目以**不压缩（store / method 0）**写出（对已压缩文件更快、CPU 更省）；单目录与多选都生效。**任何 kind 都校验值**：非法值 → `400 invalid-params`（`compression` 空值或缺省 = `deflate`）；但只有 ZIP 响应执行 `store`（`kind=list`/`file`/`deliverable` 忽略其效果）。HEAD 与 GET 同判定。ZIP 仍是合法归档（`unzip -t` 通过）。
 
 ### 2.16 交付物下载 `kind=deliverable`（v0.6.0）
 

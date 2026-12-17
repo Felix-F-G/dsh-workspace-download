@@ -1731,3 +1731,44 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 ### 16.4 结论与建议
 
 **v0.8.0 收尾项全部落地**：changed 成功路径 e2e（QA 替身）、告警可见、相对时间 ticker、stale 重试按钮、独立复评（子代理）。**仍以锋哥真机验收为准**（刷新页面验证菜单、清空、stale 重试、告警日志）。
+
+---
+
+## 十七、独立评审问题修复记录（v0.8.0 复评，`reviews/INDEPENDENT-REVIEW-v080.md`）
+
+> 独立评审（fresh-context 子代理）结论 **0 P0 / 2 P1 + 3 P2 + 若干 P3**；本节逐条记录修复与验证。修复后门禁：host **150/150**、client **125/125**、boot-smoke **4/4 ALL ACTIVATED**、兼容矩阵 **ALL VERSIONS ACTIVATED**、e2e **57/57** + marker 3/3 + takeover 39/39。
+
+### 17.1 P1 修复
+
+| 编号 | 问题 | 修复 | 验证 |
+|---|---|---|---|
+| **P1-1** | 接管文件树打开「排除」面板抛 `ReferenceError: compression is not defined`（`FilesTreeView` 引用了 `compression`/`onToggleCompression`，`FilesTreeBody` 未传入） | `FilesTreeView` 从 props 解构 `compression`/`onToggleCompression`；`FilesTreeBody` 传 `compression` 与 `onToggleCompression: toggleCompression` | 新增 `test/client/v070.test.mjs`「the tree exclude panel renders the compression toggle (P1 regression)」：`excludeOpen: true` + `compression: 'store'` 渲染不抛、checkbox 勾选、`onChange` 触发回调；`children: {` 仍 0 |
+| **P1-2** | `maxFileBytes`/`maxTotalBytes` 接受 2^53-1，但 classic ZIP（无 ZIP64）在配置 > 4 GiB 时预检通过、200 后 `assertUint32` 抛 `RangeError`（中断/损坏 ZIP） | ZIP 路径（单目录/多选）把生效上限夹到 `MAX_ZIP_BYTES = 0xffffffff`（`lib/download-route.js` 的 `zipDownload`/`selectionDownload`），超限在预扫描返回 413、`limit` 为夹取后的生效值；单文件/`deliverable`（非 ZIP）不受夹取，可用到配置值；`lib/zip.js` 注释、SPEC §2.14 同步 | 新增 host 测试「byte caps above the classic ZIP32 limit are clamped on the ZIP path only」：4 GiB 目录 + 8 GiB 配置 → 413 `limit=0xffffffff`；多选 5 GiB 顶层文件 → 413 `limit=0xffffffff`；单文件 5 GiB HEAD → 200（不夹取）；小上限不受影响 |
+
+### 17.2 P2 修复
+
+| 编号 | 问题 | 修复 | 验证 |
+|---|---|---|---|
+| **P2-1** | 最近下载重试不遵守记录的 `compression`（记录 `deflate`、当前偏好 `store` 时重试发 `store`） | `useDownloadAction`/`requestDownload`：`source.compression` 为 `store` 或 `deflate` 时直接用，仅缺省时读偏好 | 新增 v070 测试「a retry honours the recorded compression over the current preference」（两种方向） |
+| **P2-2** | `loadRecentDownloads` 全局截断 10 条，重载后丢其他会话记录 | 按 `sessionId` 分组、组内按 `at` 降序各取 10 条，再全局按 `at` 合并；同时校验/清洗 `names`/`kind`/`ok`/`exclude`/`deliverable`/`directory` | 新增 v070 测试「recent reload keeps each session capped at ten (P2 regression)」+「recent reload sanitizes malformed entries and names」 |
+| **P2-3** | QA stub 硬编码 `/tmp/dsh-wd-qa/workspace` 与 main 会话 cwd 相同（掩盖 `summary.cwd`） | stub 从 `QA_DIR`/`DSH_HOME`/`TMPDIR` 推导 QA 根；`cwd` 改为 `workspace/deliverables`（**不同于**夹具会话 cwd），文件为相对该 cwd 的 `report.txt`/`中文 交付物.txt`/`.`/`missing.txt` | e2e [45] 相对路径 200 即证明路由用了 `summary.cwd`；`qa-e2e.sh` 启动前强制 `restore_profile_patch`（防残留） |
+
+### 17.3 P3 修复
+
+| 编号 | 问题 | 修复 |
+|---|---|---|
+| P3-1 | 失败的 deliverable 记录显示「0 项」 | `recentLabel`：无 names 的 deliverable 记录显示「交付物」/「Deliverable」（`recent.deliverable` 键） |
+| P3-2 | 目录记录不显示文件夹图标 | 记录新增 `directory: true`（单 zip 目录目标）；`recentIcon` 优先按 `directory` 判定；测试覆盖 |
+| P3-3 | `parseDeliverableActionUrl` 把缺失/空 `seq`/`index` 当 0 | 要求 `query.get` 非 null 且 `^\d+$`；测试覆盖 missing/empty |
+| P3-4 | `loadRecentDownloads` 不校验 `names` | 加载时清洗（非字符串 names 过滤；字段类型校验）；测试覆盖 |
+| P3-5 | e2e [45] 未证明 `summary.cwd` | 见 P2-3（异根 stub） |
+| P3-6 | e2e 未断言 console.warn 可见性 | [44] 增加断言：非法 caps 后 `dsh.log` 含 `[workspace-download] the maxFileBytes/maxTotalBytes config value …` |
+| P3-7 | `qa-e2e.sh` 注释 phase 6/7 与 totals 文案 | 改为 7/7；totals 文案改为 `v0.6.0/v0.8.0` + 注明 v0.7.0 为纯客户端 |
+| P3-8 | `compression=` 空字符串按缺省 | SPEC §2.15 明确「空值或缺省 = deflate」（与 `kind=` 空值一致） |
+| P3-9 | stub 只覆盖 cold 会话 + 仅 `summary`/`diff` | stub 注释与 `docs/e2e-report.md` 写明限制；真实 live 摘要/`diff` 不在 e2e 窗口内 |
+| P3-10 | 死代码（`FilesTreeBody` 的 `recent`/`recentOpen`/`clearRecent`、`DeliverableDownloadButton`、`setOpenInternal`） | 已删除；`children: {` 仍 0；boot-smoke/compat 仍过 |
+| P3-11 | stub patch 崩溃残留 | `qa-e2e.sh` phase 4 启动前 `restore_profile_patch`；测试 `restorePatch` + `process.on('exit')` + trap 仍在 |
+
+### 17.4 结论
+
+独立评审的 2 个 P1 与 3 个 P2 全部修复并补回归测试；P3 逐条处理/记录。**修复后无已知 P0/P1**。独立评审未独立重跑完整 e2e（只核对报告）；本轮修复后由 lead 重跑全量 e2e（57/57）。建议锋哥真机验收时重点看：**接管树打开「排除」面板**（原 P1 崩溃点）与**配置 > 4 GiB 的 ZIP 请求应 413 而非中断**。

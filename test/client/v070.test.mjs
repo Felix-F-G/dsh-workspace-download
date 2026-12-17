@@ -7,9 +7,12 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import {
   createBrowserContext,
+  createFetch,
   createTranslator,
   findAll,
   findByProp,
+  headResponse,
+  installFakeDocument,
   loadBundle,
   render,
 } from './harness.mjs'
@@ -21,6 +24,22 @@ afterEach(() => {
 
 function seam() {
   return loadBundle().plugin.__test
+}
+
+/** A minimal localStorage stand-in; restored after the test. */
+function installStorage(initial = {}) {
+  const store = new Map(Object.entries(initial))
+  const previous = globalThis.localStorage
+  globalThis.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => { store.set(key, String(value)) },
+    removeItem: (key) => { store.delete(key) },
+  }
+  restores.push(() => {
+    if (previous === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previous
+  })
+  return store
 }
 
 function settle() {
@@ -177,4 +196,110 @@ test('deliverables: the owner pending prop shows the busy state on the download 
   const idleButton = findAll(idle, 'Button')[0]
   assert.equal(idleButton.props['aria-busy'], 'false')
   assert.equal(idleButton.props.disabled, false)
+})
+
+// --- v0.8.0: independent-review fixes ------------------------------------------
+
+test('the tree exclude panel renders the compression toggle (P1 regression)', () => {
+  const { FilesTreeView } = seam()
+  const t = (key) => `copy:${key}`
+  const snapshot = {
+    root: '/workspace/demo',
+    levels: { '/workspace/demo': { kind: 'ready', entries: [{ name: 'notes.md', type: 'file', size: 1 }], truncated: false } },
+    expanded: ['/workspace/demo'],
+    selected: undefined,
+    checked: [],
+    autoRefresh: true,
+    scrollTop: 0,
+  }
+  const toggles = []
+  const tree = render(FilesTreeView({
+    snapshot,
+    t,
+    sessionId: 'session-1',
+    excludeOpen: true,
+    compression: 'store',
+    onToggleCompression: () => toggles.push('toggled'),
+    onToggle: () => {},
+    onOpen: () => {},
+    onRefresh: () => {},
+    onAutoRefresh: () => {},
+    onScrolled: () => {},
+  }))
+  const boxes = findByProp(tree, 'data-compression', 'store')
+  assert.equal(boxes.length, 1, 'the tree exclude panel shows the compression toggle')
+  assert.equal(boxes[0].props.checked, true)
+  boxes[0].props.onChange()
+  assert.deepEqual(toggles, ['toggled'])
+  assert.equal(findByProp(tree, 'data-files-row', 'failed').length, 0)
+})
+
+test('a retry honours the recorded compression over the current preference', async () => {
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  installStorage()
+  const fetchImpl = createFetch(() => headResponse(200, { 'content-disposition': 'attachment; filename="a.txt"' }))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { useDownloadAction, setCompressionPreference } = seam()
+  const t = (key) => key
+  // Current preference store; the record says deflate → the retry sends deflate (no param).
+  setCompressionPreference('store')
+  const action = useDownloadAction({ sessionId: 's-comp', t })
+  await action.run({ paths: ['/ws/a.txt'], kind: 'file', compression: 'deflate' })
+  const url = new URL(fetchImpl.calls[0].url, 'http://x/')
+  assert.equal(url.searchParams.get('compression'), null, 'a recorded deflate must not become store')
+  // Record says store; current preference deflate → the retry keeps store.
+  setCompressionPreference('deflate')
+  await action.run({ paths: ['/ws/a.txt'], kind: 'file', compression: 'store' })
+  const second = new URL(fetchImpl.calls[1].url, 'http://x/')
+  assert.equal(second.searchParams.get('compression'), 'store', 'a recorded store must be kept')
+  setCompressionPreference('deflate')
+})
+
+test('recent reload keeps each session capped at ten (P2 regression)', () => {
+  const s1 = Array.from({ length: 10 }, (_, index) => ({ sessionId: 's1', paths: [`/ws/a${index}.txt`], kind: 'file', compression: 'deflate', names: [`a${index}.txt`], at: 1000 + index, ok: true }))
+  const s2 = Array.from({ length: 3 }, (_, index) => ({ sessionId: 's2', paths: [`/ws/b${index}.txt`], kind: 'file', compression: 'deflate', names: [`b${index}.txt`], at: 2000 + index, ok: true }))
+  installStorage({ 'dsh-workspace-download.recent': JSON.stringify([...s1, ...s2]) })
+  const { recentDownloadsFor, recentDownloadsSnapshot } = seam()
+  assert.equal(recentDownloadsFor('s1').length, 10, 'session s1 keeps ten')
+  assert.equal(recentDownloadsFor('s2').length, 3, 'session s2 keeps its three records after reload')
+  assert.equal(recentDownloadsSnapshot().length, 13, 'the stored list keeps both sessions')
+})
+
+test('recent reload sanitizes malformed entries and names', () => {
+  installStorage({
+    'dsh-workspace-download.recent': JSON.stringify([
+      { sessionId: 's1', paths: ['/ws/a.txt'], kind: 'file', names: [{}], at: 1000, ok: true },
+      { sessionId: 's1', paths: ['/ws/b.txt'], names: ['b.txt'], at: 1001, ok: 'yes' },
+      { nope: true },
+    ]),
+  })
+  const { recentDownloadsFor, recentLabel } = seam()
+  const records = recentDownloadsFor('s1')
+  assert.equal(records.length, 2, 'malformed entries are dropped')
+  assert.deepEqual(records[1].names, [], 'non-string names are filtered out')
+  const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  assert.equal(typeof recentLabel(records[1], t), 'string', 'a label is always a string')
+  assert.equal(records[0].ok, true, 'a non-false ok stays true')
+})
+
+test('recent: failed deliverable labels and folder icons', () => {
+  const { recentLabel, recentIcon, render: _unused } = { ...seam(), render: undefined }
+  const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  assert.equal(recentLabel({ kind: 'deliverable', paths: [], names: [], ok: false }, t), 'recent.deliverable')
+  const folder = render(recentIcon({ kind: 'zip', paths: ['/ws/docs'], names: ['docs'], directory: true }))
+  assert.equal(folder.type, 'IconFolderCloseRegular', 'a single-directory record draws the folder icon')
+})
+
+test('parseDeliverableActionUrl rejects missing or empty coordinates', () => {
+  const { parseDeliverableActionUrl } = seam()
+  assert.equal(parseDeliverableActionUrl('api/present.open?sessionId=s'), undefined)
+  assert.equal(parseDeliverableActionUrl('api/present.open?sessionId=s&seq=&index=1'), undefined)
+  assert.equal(parseDeliverableActionUrl('api/present.open?sessionId=s&seq=1&index='), undefined)
+  assert.deepEqual(parseDeliverableActionUrl('api/present.open?sessionId=s&seq=0&index=0'), { sessionId: 's', seq: 0, index: 0 })
 })

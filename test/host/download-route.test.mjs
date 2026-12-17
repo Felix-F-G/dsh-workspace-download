@@ -25,6 +25,7 @@ import {
   MAX_ENTRIES,
   MAX_FILE_BYTES,
   MAX_TOTAL_BYTES,
+  MAX_ZIP_BYTES,
   normalizeByteLimit,
   normalizeMaxEntries,
   parseDownloadParams,
@@ -2030,6 +2031,44 @@ test('the three configured caps are independent', async () => {
   const capRefused = await byteCapped(requestFor({ sessionId: 's', path: '/virtual/a.bin' }))
   assert.equal(capRefused.status, 413)
   assert.equal((await errorBodyOf(capRefused)).limit, 2)
+})
+
+test('byte caps above the classic ZIP32 limit are clamped on the ZIP path only', async () => {
+  const gib = 1024 * 1024 * 1024
+  // A 4 GiB file is over 0xffffffff: a configured 8 GiB total cap is clamped to the
+  // ZIP32 limit and refused with 413 BEFORE any response (never mid-stream).
+  const fs = virtualFs({
+    type: 'directory',
+    children: {
+      'huge.bin': { type: 'file', size: 4 * gib },
+      'five.bin': { type: 'file', size: 5 * gib },
+    },
+  })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  assert.equal(MAX_ZIP_BYTES, 0xffffffff)
+  const bigCaps = createDownloadHandler(ctx, { maxFileBytes: 8 * gib, maxTotalBytes: 8 * gib })
+  // Single directory: the clamped total cap refuses the 4 GiB file.
+  const dir = await bigCaps(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }))
+  assert.equal(dir.status, 413)
+  assert.equal((await errorBodyOf(dir)).limit, MAX_ZIP_BYTES)
+  // Multi-selection: the top-level file is a ZIP entry too, so the clamped per-file
+  // cap refuses it before any response.
+  const selection = await bigCaps(requestFor({ sessionId: 's', path: ['/virtual/five.bin', '/virtual/huge.bin'], kind: 'zip' }))
+  assert.equal(selection.status, 413)
+  assert.equal((await errorBodyOf(selection)).limit, MAX_ZIP_BYTES)
+  // Single-file download is NOT a ZIP: the configured 8 GiB cap applies as-is.
+  const single = await bigCaps(requestFor({ sessionId: 's', path: '/virtual/five.bin', kind: 'file' }, 'HEAD'))
+  assert.equal(single.status, 200)
+  assert.equal(single.headers.get('content-length'), String(5 * gib))
+  // A cap below the ZIP32 limit is untouched: the 413 limit is the configured value.
+  const small = createDownloadHandler(ctx, { maxTotalBytes: 10 })
+  const ok = await small(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }))
+  assert.equal(ok.status, 413)
+  assert.equal((await errorBodyOf(ok)).limit, 10)
 })
 
 // --- v0.6.0 §2.15: compression=store ---------------------------------------

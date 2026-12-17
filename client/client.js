@@ -132,6 +132,7 @@ window.__ModuleLoader__.load({
       'recent.failed': '失败',
       'recent.ok': '成功',
       'recent.items': '{count} 项',
+      'recent.deliverable': '交付物',
       'recent.retryHint': '点击重试下载',
       'recent.retryName': '重试下载 {name}',
       'recent.failedName': '重试下载 {name}（上次失败：{message}）',
@@ -242,6 +243,7 @@ window.__ModuleLoader__.load({
       'recent.failed': 'Failed',
       'recent.ok': 'Done',
       'recent.items': '{count} items',
+      'recent.deliverable': 'Deliverable',
       'recent.retryHint': 'Click to download again',
       'recent.retryName': 'Download {name} again',
       'recent.failedName': 'Download {name} again (last attempt failed: {message})',
@@ -1268,9 +1270,38 @@ window.__ModuleLoader__.load({
       try {
         const parsed = JSON.parse(raw)
         if (!Array.isArray(parsed)) return []
-        return parsed.filter((entry) => entry !== null && typeof entry === 'object'
-          && typeof entry.sessionId === 'string' && typeof entry.at === 'number'
-          && Array.isArray(entry.paths)).slice(0, RECENT_LIMIT)
+        const clean = []
+        for (const entry of parsed) {
+          if (entry === null || typeof entry !== 'object') continue
+          if (typeof entry.sessionId !== 'string' || typeof entry.at !== 'number' || !Array.isArray(entry.paths)) continue
+          // v0.8.0: keep only the shapes the menu renders (names are React children).
+          clean.push({
+            sessionId: entry.sessionId,
+            paths: entry.paths.filter((value) => typeof value === 'string'),
+            kind: typeof entry.kind === 'string' ? entry.kind : 'zip',
+            compression: entry.compression === 'store' ? 'store' : 'deflate',
+            names: Array.isArray(entry.names) ? entry.names.filter((value) => typeof value === 'string').slice(0, 5) : [],
+            at: entry.at,
+            ok: entry.ok !== false,
+            ...(entry.deliverable !== undefined && entry.deliverable !== null && typeof entry.deliverable === 'object' ? { deliverable: entry.deliverable } : {}),
+            ...(Array.isArray(entry.exclude) ? { exclude: entry.exclude.filter((value) => typeof value === 'string') } : {}),
+            ...(typeof entry.message === 'string' && entry.message !== '' ? { message: entry.message } : {}),
+            ...(entry.directory === true ? { directory: true } : {}),
+          })
+        }
+        // v0.8.0 (P2): cap per session, not globally — one busy session must not drop
+        // another session's records on reload.
+        const bySession = new Map()
+        for (const entry of clean) {
+          const list = bySession.get(entry.sessionId) ?? []
+          list.push(entry)
+          bySession.set(entry.sessionId, list)
+        }
+        const kept = []
+        for (const list of bySession.values()) {
+          kept.push(...[...list].sort((left, right) => right.at - left.at).slice(0, RECENT_LIMIT))
+        }
+        return kept.sort((left, right) => right.at - left.at)
       } catch (error) {
         return []
       }
@@ -1528,9 +1559,11 @@ window.__ModuleLoader__.load({
       const source = options === undefined || options === null ? {} : options
       const paths = normalizeDownloadPaths(source)
       const deliverable = normalizeDeliverable(source.deliverable)
-      const compression = source.compression === 'store' || (source.compression === undefined && compressionSnapshot() === 'store')
-        ? 'store'
-        : 'deflate'
+      // v0.8.0 (P2): an explicit `store` or `deflate` (e.g. a recent retry) wins over
+      // the current preference; only an absent value reads the preference.
+      const compression = source.compression === 'store' || source.compression === 'deflate'
+        ? source.compression
+        : compressionSnapshot() === 'store' ? 'store' : 'deflate'
       const relative = downloadUrl({
         sessionId: source.sessionId,
         paths,
@@ -1635,10 +1668,11 @@ window.__ModuleLoader__.load({
         return cut === -1 ? trimmed : trimmed.slice(cut + 1)
       })
       if (deliverable !== undefined && filename !== undefined && filename !== '') names.splice(0, names.length, filename)
+      const recordKind = deliverable !== undefined ? 'deliverable' : (options.kind === 'file' ? 'file' : options.kind === 'auto' ? 'auto' : 'zip')
       const record = {
         sessionId: options.sessionId,
         paths,
-        kind: deliverable !== undefined ? 'deliverable' : (options.kind === 'file' ? 'file' : options.kind === 'auto' ? 'auto' : 'zip'),
+        kind: recordKind,
         compression: compression === 'store' ? 'store' : 'deflate',
         deliverable,
         names,
@@ -1646,6 +1680,8 @@ window.__ModuleLoader__.load({
         ok,
         message,
       }
+      // v0.8.0: remember a single-directory target so the row draws a folder icon.
+      if (deliverable === undefined && recordKind === 'zip' && paths.length === 1) record.directory = true
       const exclude = normalizeExcludeList(options.exclude)
       if (exclude.length > 0) record.exclude = exclude
       return record
@@ -1684,7 +1720,9 @@ window.__ModuleLoader__.load({
         controllerRef.current = controller
         const stateLabel = typeof source.label === 'string' && source.label !== '' ? source.label : undefined
         setState(stateLabel === undefined ? { status: 'downloading' } : { status: 'downloading', label: stateLabel })
-        const effectiveCompression = source.compression === 'store' ? 'store' : compressionSnapshot()
+        const effectiveCompression = source.compression === 'store' || source.compression === 'deflate'
+          ? source.compression
+          : compressionSnapshot()
         const result = await requestDownload({
           sessionId,
           paths: target,
@@ -2337,7 +2375,7 @@ window.__ModuleLoader__.load({
       const names = Array.isArray(record.names) ? record.names : []
       const first = names.length > 0 ? names[0] : undefined
       if (record.kind === 'deliverable') return jsx.jsx(primitives.IconDeliverDocRegular, { className: 'dshwd-icon' })
-      if (first !== undefined && first.endsWith('/')) return jsx.jsx(primitives.IconFolderCloseRegular, { className: 'dshwd-icon' })
+      if (record.directory === true || (first !== undefined && first.endsWith('/'))) return jsx.jsx(primitives.IconFolderCloseRegular, { className: 'dshwd-icon' })
       return jsx.jsx(primitives.FileTypeIcon, {
         kind: typeof first === 'string' ? primitives.classifyFileType(first) : 'file',
         size: 16,
@@ -2354,7 +2392,11 @@ window.__ModuleLoader__.load({
      */
     function recentLabel(record, t) {
       const names = Array.isArray(record.names) ? record.names : []
-      if (names.length === 0) return t('recent.items', { count: Array.isArray(record.paths) ? record.paths.length : 0 })
+      if (names.length === 0) {
+        // v0.8.0: a failed deliverable has no filename; name the kind instead of "0 items".
+        if (record.kind === 'deliverable') return t('recent.deliverable')
+        return t('recent.items', { count: Array.isArray(record.paths) ? record.paths.length : 0 })
+      }
       if (names.length === 1) return names[0]
       return t('recent.items', { count: names.length })
     }
@@ -2421,7 +2463,6 @@ window.__ModuleLoader__.load({
       const onClose = typeof props.onClose === 'function' ? props.onClose : () => {}
       const onMenuOpen = typeof props.onMenuOpen === 'function' ? props.onMenuOpen : () => {}
       const onRetry = typeof props.onRetry === 'function' ? props.onRetry : () => {}
-      const setOpenInternal = typeof props.setOpenInternal === 'function' ? props.setOpenInternal : () => {}
       const open = props.open === true
       // The official Menu primitive owns the footer item and its click (onSelect);
       // the anchor is the header clock tool button, and the rows arrive as Menu's
@@ -2481,26 +2522,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The deliverables download action (v0.6.0, SPEC 2.16): a single file resolved
-     * from a presented-file card or a changed-file review row.
-     * @param props - copy, session, source and coordinates.
-     * @returns the button element.
-     */
-    function DeliverableDownloadButton(props) {
-      const t = react.useMemo(() => slotCopy(props.t), [props.t])
-      const deliverable = normalizeDeliverable(props)
-      if (deliverable === undefined) return null
-      return jsx.jsx(ToolbarDownloadButton, {
-        sessionId: props.sessionId,
-        deliverable,
-        kind: 'deliverable',
-        label: t('deliverable.download'),
-        ariaLabel: t('deliverable.downloadAria'),
-        t,
-      })
-    }
-
-    /**
      * Parse the coordinates out of a deliverables action URL (v0.6.0).
      *
      * The deliverables slot hands `actionUrl` = `api/present.open?sessionId=…&seq=…&index=…`
@@ -2515,10 +2536,14 @@ window.__ModuleLoader__.load({
       if (question === -1) return undefined
       const query = new URLSearchParams(actionUrl.slice(question + 1))
       const sessionId = query.get('sessionId')
-      const seq = Number(query.get('seq'))
-      const index = Number(query.get('index'))
+      const rawSeq = query.get('seq')
+      const rawIndex = query.get('index')
       if (typeof sessionId !== 'string' || sessionId === '') return undefined
-      if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isSafeInteger(index) || index < 0) return undefined
+      // v0.8.0: missing/empty coordinates are not "0" — the owner always supplies them.
+      if (rawSeq === null || rawIndex === null || !/^\d+$/u.test(rawSeq) || !/^\d+$/u.test(rawIndex)) return undefined
+      const seq = Number(rawSeq)
+      const index = Number(rawIndex)
+      if (!Number.isSafeInteger(seq) || !Number.isSafeInteger(index)) return undefined
       return { sessionId, seq, index }
     }
 
@@ -3484,6 +3509,10 @@ window.__ModuleLoader__.load({
         : { items: [], enabled: [] }
       const excludeSegments = Array.isArray(excludeValue.enabled) ? excludeValue.enabled : []
       const excludeOpen = props.excludeOpen === true
+      // v0.8.0 (P1): the exclude panel carries the ZIP compression toggle; these
+      // props were referenced here but never passed from the tree body.
+      const compression = props.compression === 'store' ? 'store' : 'deflate'
+      const onToggleCompression = typeof props.onToggleCompression === 'function' ? props.onToggleCompression : () => {}
       const downloadLabel = checkedCount > 0
         ? t('tree.downloadSelected', { count: checkedCount })
         : t('tree.downloadWorkspace')
@@ -3676,15 +3705,8 @@ window.__ModuleLoader__.load({
       const [compressionVersion, setCompressionVersion] = react.useState(0)
       react.useEffect(() => subscribeCompression(() => setCompressionVersion((value) => value + 1)), [])
       const compression = compressionSnapshot()
-      const [recentVersion, setRecentVersion] = react.useState(0)
-      react.useEffect(() => subscribeRecent(() => setRecentVersion((value) => value + 1)), [])
-      const recent = recentDownloadsSnapshot()
-      const [recentOpen, setRecentOpen] = react.useState(false)
       const toggleCompression = react.useCallback(() => {
         setCompressionPreference(compressionSnapshot() === 'store' ? 'deflate' : 'store')
-      }, [])
-      const clearRecent = react.useCallback(() => {
-        clearRecentDownloads()
       }, [])
       react.useEffect(() => {
         if (tree !== undefined) tree.setVisible(visible)
@@ -3770,6 +3792,8 @@ window.__ModuleLoader__.load({
           }
         },
         excludeError,
+        compression,
+        onToggleCompression: toggleCompression,
         onAutoRefresh: (enabled) => {
           if (tree !== undefined) tree.setAutoRefresh(enabled)
         },
