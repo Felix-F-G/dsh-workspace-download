@@ -35,15 +35,14 @@
 ### 6. 🟡 归档选项 · P2（v0.4.0 完成排除规则）
 - ✅ 打包排除规则（默认 `node_modules`/`.git`/`__pycache__`，可开关/自定义）
 - ❌ 只打包、不下载 —— 2026-12-17 确认不做
-- ⬜ 未压缩（store 模式）
+- ✅ 未压缩（store 模式）—— v0.6.0 完成（`compression=store` + 下载页开关）
 - **风险**：低。
 
-### 7. ⬜ 会话/工作区之外的「最近下载」 · P3
-- 记录最近下载条目、失败原因、一键重试；注意多会话隔离。
+### 7. ✅ 「最近下载」 · P3（v0.6.0 完成）
+- 下载页记录最近 10 次下载（成功/失败），可重试、可清空；localStorage 持久化。
 
-### 8. ⬜ 与「交付物」联动 · P3
-- 在 DSH 的 deliverables 卡片、改变文件审查列表里加「下载」动作（官方已有 `deliverables.file.actions`、`deliverables.review.file.actions` 席位）。
-- **风险**：低（只注册条目，不声明槽位）。
+### 8. ✅ 与「交付物」联动 · P3（v0.6.0 完成）
+- 在 DSH 的 deliverables 卡片（presented files）、改变文件审查列表里加「下载」动作（`deliverables.file.actions`、`deliverables.review.file.actions` 席位，只渲染不声明）；宿主 `kind=deliverable` 按坐标解析文件。
 
 ## 三、长期
 
@@ -66,6 +65,6 @@
 
 ## 版本进度
 
-- v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`。
+- v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`；v0.6.0：`maxFileBytes`/`maxTotalBytes` 配置、store 压缩、交付物下载、最近下载、列表性能优化。
 - 验收记录：v0.3.0 takeover 灰度、v0.4.0、v0.5.0 均由锋哥在真实 GUI 验收通过（2026-12-17）。
 - 下一步候选（未承诺）：`MAX_TOTAL_BYTES`/`MAX_FILE_BYTES` 可配置、未压缩模式、交付物联动、最近下载。
