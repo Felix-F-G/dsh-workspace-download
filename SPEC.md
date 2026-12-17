@@ -156,9 +156,10 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 仅对**单文件下载**（`kind=file`，或 `kind=auto` 解析为文件）生效；目录 ZIP 忽略 `Range` 返回完整 200。
 
 - 请求头 `Range: bytes=<start>-<end>`（也支持 `bytes=<start>-`、`bytes=-<suffix>`）。
-- 文件响应头新增 `accept-ranges: bytes`（200 与 206 都带）。
+- 文件响应头新增 `accept-ranges: bytes`（200、206、416 都带）。
 - 合法且可满足：`206 Partial Content`，`content-range: bytes <start>-<end>/<total>`，`content-length: <end-start+1>`，`content-type: application/octet-stream`，`content-disposition` 同 200，`x-content-type-options: nosniff`、`cache-control: no-store`。正文只读该字节区间（流式）。
-- 不可满足（`start >= total`，或 `end < start`）：`416`，`content-range: bytes */<total>`，错误体 `{ "error": "range-not-satisfiable", "message": ... }`（§2.6 新增错误码）。
+- 不可满足（`start >= total`，`end < start`，`bytes=-0`，空文件上的任何合法 Range）：`416`，`content-range: bytes */<total>`，错误体 `{ "error": "range-not-satisfiable", "message": ... }`（§2.6 新增错误码）。
+- `end` 超出文件末尾时钳制到 `total-1`；单位大小写不敏感（`BYTES=…` 接受）；`bytes=-N` 中 `N >= total` 表示整个文件。
 - 语法不合法或多段 `Range`（含逗号）：**忽略 `Range`，返回完整 200**（RFC 允许）。
 - 空文件（total=0）：任何 `Range` 都按不可满足处理（416，`content-range: bytes */0`）。
 - 既有约束不变：`MAX_FILE_BYTES` 仍按完整文件大小判断（大文件即使只请求一段也 413）；鉴权/围栏/会话作用域/HEAD 同判定不变。
@@ -179,15 +180,16 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 }
 ```
 
-- 目标必须是目录且**围栏在工作区内**（同 §2.3 目录规则；越界 `403 outside-workspace`，不存在 `404 not-found`，非目录 `409 not-directory`）。
-- 条目按**名称排序**；`type` 为 `file|directory|other`（符号链接按目标类型报告，与官方 `workspaceFiles.list` 同口径）；`size` 仅普通文件；`mtimeMs` 为 `fs.stat` 的 `mtimeMs`（后端不提供时省略）。
+- 目标必须是目录且**围栏在工作区内**（同 §2.3 目录规则；越界 `403 outside-workspace`，不存在 `404 not-found`，非目录 `409 not-directory`；不 follow symlink 判定目录）。
+- **多 `path` + `kind=list` → `400 invalid-params`**；`kind=list` 忽略 `exclude` 与 `Range`（列表反映真实目录）。
+- `path` 为规范绝对路径（`processPath`）；条目按**名称 code-point 序**；`type` 为 `file|directory|other`（符号链接按目标类型报告，与官方 `workspaceFiles.list` 同口径）；`size` 仅普通文件；`mtimeMs` 优先取后端 `fs.stat` 的 `mtimeMs`，当前后端 `FsInfo` 无该字段时对 host-backed 目标用宿主 `node:fs` stat 补齐，取不到则省略。
 - 条目上限用 `maxEntries`（§2.13）；`truncated` 表示被截断。
-- 鉴权同路由（Connection）；HEAD 返回同头无 body（`content-type: application/json`）；不产生 ZIP。
-- 响应带 `cache-control: no-store`、`x-content-type-options: nosniff`。
+- 鉴权同路由（Connection）；HEAD 返回同头无 body（`content-type: application/json`）；不产生 ZIP；响应带 `content-length`。
+- 响应带 `cache-control: no-store`、`x-content-type-options: nosniff`；不带任何 `x-workspace-download-*` 头。
 
 ### 2.13 配置 `maxEntries`（v0.5.0）
 
-profile patch 的 `- id: workspace-download` 行 `config.maxEntries`（整数 1..65535，默认 20000）覆盖 `MAX_ENTRIES`；非法值忽略并 warn、用默认值。`MAX_FILE_BYTES` 与 `MAX_TOTAL_BYTES` 仍为常量。`maxEntries` 同时约束 ZIP 预扫描与 `kind=list` 的条目数。
+profile patch 的 `- id: workspace-download` 行 `config.maxEntries`（整数 1..65535，默认 20000）覆盖 `MAX_ENTRIES`；非法值（0、负数、65536、非整数、字符串、null）warn 一次并用默认值。`MAX_FILE_BYTES` 与 `MAX_TOTAL_BYTES` 仍为常量。`maxEntries` 同时约束 ZIP 预扫描（单目录/多选）与 `kind=list` 的条目数；超限 `413` 的 `limit` 为生效的 `maxEntries`。
 
 ## 3. ZIP 规范
 
