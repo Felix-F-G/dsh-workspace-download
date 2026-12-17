@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-17
+
+### Fixed
+
+- `filesTree: takeover` was a no-op: the client boot graph carries no config, so the
+  browser half never saw the switch. The host now injects
+  `globalThis.__DSH_WORKSPACE_DOWNLOAD__` through `webserver/index-inject` and the
+  client reads it; the runtime-only `__DSH_WORKSPACE_DOWNLOAD_STATE__` exposes
+  `{ filesTree, takeover }` for verification.
+- Takeover tree state: `keepMounted` keeps the tree alive across tab switches (dead
+  cache removed); turning auto-refresh off really stops the watch streams; hidden
+  tabs pause watching; malformed listing entries are filtered; a render error
+  boundary with a retry button keeps a render bug inside our pane; symlink 409 copy
+  explains itself.
+
+### Added
+
+- e2e cases [12]-[14]: boot-marker assertions for both configurations, live patch
+  switch without a restart, and the whole download+persistence suite re-run under
+  takeover.
+- Takeover gray-rolled out and validated in the real GUI (default remains `safe`).
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
