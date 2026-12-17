@@ -664,13 +664,22 @@ window.__ModuleLoader__.load({
     function duplicateSelectionName(paths) {
       const list = normalizeDownloadPaths({ paths })
       if (list.length < 2) return undefined
+      // The Host canonicalises a POSIX path on '/' only: a backslash is an ordinary
+      // character there, so 'a\\b.txt' is one top-level name, not a path. A Windows
+      // drive/UNC path keeps both separators.
+      const windowsStyle = (path) => /^[A-Za-z]:/u.test(path) || path.startsWith('\\\\')
+      const absolute = (path) => path.startsWith('/') || windowsStyle(path)
+      // Mixing absolute and relative spellings may name one target the Host dedupes;
+      // let the Host decide rather than refuse a valid selection here.
+      const kinds = new Set(list.map((path) => (absolute(path) ? 'abs' : 'rel')))
+      if (kinds.size > 1) return undefined
       const targets = new Set()
       const names = new Set()
       for (const path of list) {
         const key = String(path).replace(/^\.\//, '').replace(/[/\\]+$/, '')
         if (targets.has(key)) continue
         targets.add(key)
-        const name = basename(key)
+        const name = windowsStyle(key) ? basename(key) : key.slice(key.lastIndexOf('/') + 1)
         if (name === '') continue
         if (names.has(name)) return name
         names.add(name)
@@ -1105,7 +1114,9 @@ window.__ModuleLoader__.load({
       const fromHeader = filenameFromDisposition(header)
       if (fromHeader !== undefined && fromHeader !== '') return fromHeader
       const paths = Array.isArray(target) ? target : (typeof target === 'string' && target !== '' ? [target] : [])
-      if (paths.length !== 1) return kind === 'zip' ? 'selection.zip' : 'download'
+      // Two or more targets are always one ZIP (SPEC 2.8), whatever `kind` said; a
+      // single target follows `kind` ('auto'/'file' = the target itself, 'zip' = archive).
+      if (paths.length !== 1) return 'selection.zip'
       const base = basename(paths[0])
       if (kind === 'zip') return base === '' ? 'download.zip' : `${base}.zip`
       return base === '' ? 'download' : base
@@ -1604,7 +1615,10 @@ window.__ModuleLoader__.load({
     function ToolbarDownloadButton(props) {
       const t = react.useMemo(() => slotCopy(props.t), [props.t])
       const paths = normalizeDownloadPaths({ paths: props.paths, path: props.path })
-      const kind = props.kind === 'file' ? 'file' : 'zip'
+      // 'auto' lets the Host decide by target type: one selected file downloads as
+      // itself, one selected directory as a ZIP, two or more items as one ZIP
+      // (SPEC 2.8). Only the preview toolbar's single-file action asks for 'file'.
+      const kind = props.kind === 'file' ? 'file' : props.kind === 'auto' ? 'auto' : 'zip'
       const labelKey = props.labelKey !== undefined ? props.labelKey : 'action.download'
       const ariaKey = props.ariaKey !== undefined ? props.ariaKey : labelKey
       const action = useDownloadAction({
@@ -1936,7 +1950,9 @@ window.__ModuleLoader__.load({
           sessionId: props.sessionId,
           paths: checked,
           exclude: excludeSegments,
-          kind: 'zip',
+          // One checked file must download as itself, not as a one-entry ZIP
+          // (SPEC 2.8: a single path keeps the target-type decision).
+          kind: 'auto',
           label: t('select.downloadSelected', { count: checkedCount }),
           ariaLabel: t('select.downloadSelected', { count: checkedCount }),
           t,
@@ -2729,7 +2745,9 @@ window.__ModuleLoader__.load({
               sessionId: props.sessionId,
               paths: checked,
               exclude: excludeSegments,
-              kind: 'zip',
+              // One checked file downloads as itself; one directory or several items
+              // become one ZIP (SPEC 2.8).
+              kind: 'auto',
               label: downloadLabel,
               ariaLabel: downloadLabel,
               t,

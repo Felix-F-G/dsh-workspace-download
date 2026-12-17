@@ -1294,3 +1294,139 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 | **P2-13**（观测项） | `RenderBoundary` 只包 body，title（`FilesTitle`/`DownloadTabTitle`）没包；但官方 `TabSlot` 的 title 也受 `SlotErrorBoundary` 保护，且官方 `FilesTitle` 同样没包 → **与官方风险等价，不算缺陷** | — | 无需改；若将来 title 变复杂再考虑包 |
 
 **结论不变**：P2-11 建议在灰度期间顺手改掉文案（一行），P2-12 作为观察项；两者都不阻断灰度。
+
+---
+
+## 十二、v0.4.0 增量评审（多选 / exclude / HEAD 统计 / 客户端预检）
+
+> 评审对象：`95478b5`（多选宿主）、`ca97534`（多选客户端）、`e1e58a0`（重复名拦截）、`92449af`（exclude + HEAD 统计）、`88819bf`（过滤/排除/预检确认）、`aefd4f0`/`e94a581`（SPEC §2.8–2.10）→ HEAD `88819bf`。
+> 方式：读 SPEC + 读实现 + 独立探针（真实临时目录 / 虚拟 fs / 真实宿主 handler），不复用 owner 结论。
+> 门禁基线：host **108/108**、client **94/94**、boot-smoke **ALL ACTIVATED**（4/4）。
+
+### 12.1 结论
+
+| 项 | 结论 |
+|---|---|
+| 多选宿主（§2.8） | ✅ 与 SPEC 一致（顶层名/碰撞/去重/重叠/围栏/上限汇总/fail-fast 逐项实测） |
+| exclude（§2.9） | ✅ 一致（lstat 前匹配、计数、排除优先于符号链接、非法值 400、不可用于绕过上限/围栏） |
+| HEAD 统计头（§2.10） | ✅ 一致（与 GET 同头、零读取、413 无统计头、单文件无统计头、口径正确） |
+| 客户端过滤/排除/确认 | ✅ 行为正确（确认才 GET、取消不发、localStorage 降级、错误文案） |
+| 重复名客户端预检 | ⚠️ 存在两类误拒（见 P2-1），原文案是「best-effort 提示，宿主权威」，不算阻断 |
+| **新注册面** | ✅ **无新增**（`children` 声明 0、tab 类型仍是既有 2 个、locale 仍是 1 个命名空间）；boot-smoke 仍有效 |
+| **P0 / P1** | **1 条 P1**（见 §12.2），**无 P0** |
+
+### 12.2 P1（需修）
+
+#### P1-1 树/下载页勾选**恰好 1 个文件**时，批量按钮发 `kind=zip` + 单 `path` → 宿主 409
+
+- **位置**：`client/client.js:1939`（下载页 `downloadSelected`：`paths: checked, kind: 'zip'`）与 `client/client.js:2732`（树头部 `checkedCount > 0` 分支：`paths: checked, kind: 'zip'`）。
+- **复现**：
+  1. 在树或下载页**只勾一个普通文件**（例如 `a.txt`）→ 头部按钮变成「下载选中（1）项」；
+  2. 点击 → 发出的 URL 是 `api/workspace.download?sessionId=s&path=<a.txt>&kind=zip`（`paths` 只有 1 项，`ToolbarDownloadButton` 把 `kind:'zip'` 原样传给 `useDownloadAction`）；
+  3. 宿主按 §2.3 矩阵：单 `path` + 普通文件 + `kind=zip` → **`409 not-directory`**；客户端按状态码映射显示「目标不是目录，无法打包下载」。
+
+  实测（真实宿主 handler，`HEAD`）：
+
+  ```
+  single file + kind=zip -> 409
+  1 file auto            -> 200 application/octet-stream
+  1 dir  auto            -> 200 application/zip
+  2 files auto           -> 200 application/zip (selection.zip)
+  ```
+
+  即：**只有 `kind=auto` 能同时满足「勾 1 个文件」「勾 1 个目录」「勾 2 个以上任意」**（§2.8：`path` ≥ 2 时无论 `auto` 还是 `zip` 都产出 ZIP；单 `path` 时 `auto` 按目标类型决定）。
+
+- **影响**：最常见操作「勾一个文件点下载」必然失败（报「不是目录」），用户只能取消勾选改用行内下载按钮。属于用户可见的功能缺陷。
+- **建议修法**（一行）：两处批量按钮的 `kind: 'zip'` 改成 **`kind: 'auto'`**——多 `path` 时契约就是「总是 ZIP」（§2.8），单 `path` 时 `auto` 按目标类型正确落成 file/zip。同时补一条用例：「勾选 1 个文件 → 请求 `kind=auto` 且宿主返回 200」。
+
+### 12.3 多选宿主逐项核对（§2.8）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| 顶层名 = 规范目标 basename（段清洗） | ✅ | `canonicalBasename(fs.processPath(target))` + `sanitizeArchiveSegment`；POSIX 反斜杠名 `a\b.txt`→`a_b.txt`（不按 `\` 拆） |
+| 同名碰撞 → 400 | ✅ | `dir1/a.txt` + `dir2/a.txt` → `400 invalid-params: two selected items map to the same archive name "a.txt"` |
+| 去重（按规范目标，保留首次） | ✅ | `a.txt` + `a.txt` → 200 单条目；`a.txt` + `./a.txt` → 200 单条目 |
+| 重叠（目录 + 其子项）不折叠 | ✅ | `dir1` + `dir1/a.txt` → 200，条目 `dir1/…` 与 `a.txt` 都在 |
+| 围栏（每个目录都 contains；越界整单 403） | ✅ | `d1 + ../outside` → 403；目录 symlink 选中 → 409 `kind:symlink` |
+| 单文件沿用预览权限 | ✅ | 选中工作区外文件 → 200（与单文件下载同权限） |
+| fail-fast（任一失败整单，不返回部分 ZIP） | ✅ | 第二个 path 不存在 → 404；任一 symlink → 409；均在响应前 |
+| kind=file + 多 path → 400 | ✅ | 实测 400；`kind=auto` + 多 path → 按 ZIP |
+| 空 path → 400 | ✅ | 实测 400 |
+| 上限汇总（`MAX_ENTRIES`/`MAX_TOTAL_BYTES` 全单汇总） | ✅ | 虚拟 fs：`d1+d2` 超 20000 → 413（`entries` 头为空，无统计头）；`d1` 单间 11000 → 200 |
+| `MAX_FILE_BYTES` 对顶层文件单独生效 | ✅ | 大文件 + 其它 → 413（per-file cap） |
+| 响应头 | ✅ | `selection.zip`（`content-disposition`）、无 `content-length`、`nosniff`、`no-store`；统计头齐全 |
+| `skipped-symlinks` 为所有选中项之和 | ✅ | 多选跳过数相加（单测 + 探针） |
+
+**绕过检查**：`..` 组合、symlink 组合全部被 403/409 拦住；去重发生在围栏**之前**（同一目标用不同拼写重复出现只算一次，不会因第二次漏过围栏）；碰撞校验在响应前。**未发现绕过。**
+
+### 12.4 exclude 逐项核对（§2.9）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| 匹配时机（lstat **前**） | ✅ | `if (excludedNames.has(child.name)) { stats.excluded += 1; continue }` 在 `fs.lstat` 之前（`lib/download-route.js:430`） |
+| `x-workspace-download-excluded` 计数（所有深度、每命中条目计 1、不含子树） | ✅ | 整树 `exclude=node_modules,.git` → excluded=4（`node_modules`、`.git`、`keep/node_modules`、`x/node_modules` 各 1，子树不另计）；单目录 `keep` + `exclude=node_modules,sub` → excluded=2（`keep/node_modules`、`keep/sub`） |
+| 排除优先于符号链接 | ✅ | `exclude=linkname`（一个符号链接名）→ `excluded` 5、`skipped-symlinks` 1（未排除时 2）→ 被排除的符号链接计入 excluded、不计入 skipped ✅ |
+| 非法值（`.`/`..`/`/`/`\`/NUL）→ 400 | ✅ | 全部 400；空白与 `*` 被接受（段名字符集未限制，合规——SPEC 只禁这些） |
+| exclude 不影响显式选中的顶层 path | ✅ | 选中 `node_modules` 目录 + `exclude=node_modules` → 200 且保留（`entries=2`） |
+| 排除项不参与上限/碰撞 | ✅ | 虚拟 fs：d1（11000 + nm/11000）`exclude=nm` → 200 entries=11000；`d1+d2` 不排除 → 413 |
+| 单文件下载不带 excluded 头 | ✅ | 单文件头集无 `x-workspace-download-*` |
+| 可被用来绕过围栏/上限？ | ✅ 不能 | 见上：围栏在 resolve 后 contains；上限只看未被排除的汇总 |
+| 默认排除由客户端传、宿主不设默认 | ✅ | 宿主 `excludes=[]` 默认；客户端 `DEFAULT_EXCLUDE_SEGMENTS = ['node_modules','.git','__pycache__']` |
+
+### 12.5 HEAD 统计头（§2.10）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| HEAD 与 GET 同头 | ✅ | 逐头对比（status / 统计头 / content-type / disposition / content-length / nosniff / cache-control）全部 same=true |
+| 零文件读取 | ✅ | HEAD 插桩 `readByteRange` 调用数 = 0（所有场景） |
+| HEAD 不产生响应体 | ✅ | bodyLen=0 |
+| 413 无统计头 | ✅ | 多选含大文件 HEAD → 413，`x-workspace-download-*` 全空 |
+| 单文件无统计头 | ✅ | `kind=file`/`auto→file` → 无任何 `x-workspace-download-*` |
+| entries 口径（单目录不含根；多选含顶层条目与顶层文件） | ✅ | 单目录 `dir`（sub/、sub/y.txt、x.txt）→ entries=3；多选 `dir`+`a.txt`+`empty` → 6（含 `dir/`、`empty/`、`a.txt`） |
+| total-bytes（排除后） | ✅ | `dir` 6B；`dir + a.txt` 9B |
+| 阈值：>5000 或 >1GiB 才确认（严格大于） | ✅ | `entries=5000`→false、`5001`→true；`1GiB`→false、`1GiB+1`→true；无统计头→false |
+
+### 12.6 客户端（过滤 / 排除 / 预检确认 / 重复名预检）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| 过滤：大小写不敏感子串、纯客户端 | ✅ | `matchesFilter` / `filterEntries`；无请求 |
+| 排除段校验（客户端与宿主机一致） | ✅ | `isExcludeSegment`：非空、非 `.`/`..`、无 `/ \ NUL`；`normalizeExcludeList` 去重 |
+| URL 重复 `exclude` | ✅ | `query.append('exclude', …)` 每个段一次，去重后（实测 `node_modules,node_modules,.git,bad/seg,..` → 只发 `node_modules,.git`） |
+| 阈值判定（confirm） | ✅ | 实测 `needsPrecheckConfirmation`：5001/1GiB+1 → 确认；5000/1GiB → 直接下 |
+| 确认/取消流程 | ✅ | 实测驱动 `useDownloadAction`：HEAD(entries=6000) 后 `anchors clicked=0`、出现「取消/继续下载」；**取消后 0 次点击**；再次运行并确认后 **1 次点击**，且点击的 href === HEAD 预检 URL；确认前无 GET |
+| localStorage 降级 | ✅ | 损坏 JSON / 缺失 localStorage → 默认三件套；factory 期 `loadExcludeConfig()` 有 try/catch，bundle 仍可加载（实测 corrupt localStorage 下 loadBundle 成功） |
+| 错误文案 | ✅ | 新增 `error.duplicateNames`（含 `{name}`）、`exclude.invalid`、`precheck.*` 中英双语，locale 78/78 对齐、无空值、无未引用键 |
+| checkbox 无障碍 | ✅ | `aria-label` + `title`（`select.item`）；`exclude` 面板 checkbox 有 `aria-label` + `title`；`select-all` 有 `aria-label` + `title` |
+| `e1e58a0` 重复名客户端预检误拒 | ⚠️ 见下 | 两类误拒；属 best-effort 提示（文案与测试写明宿主权威），不算阻断 |
+
+**重复名预检的误拒分析**（`duplicateSelectionName` 用字符串 `key` 与 `basename` 比较）：
+
+| 输入 | 客户端预检 | 宿主实际 |
+|---|---|---|
+| `/ws/a.txt` + `/ws/a.txt`（同一路径两次） | 不报（key 相同） | 200 |
+| `/ws/a.txt` + `a.txt`（同目标不同拼写） | **报 `a.txt`**（key 不同、basename 相同） | **200**（宿主按规范目标去重）→ **误拒** |
+| `/ws/a\b.txt` + `/ws/c\b.txt`（POSIX 反斜杠名） | **报 `b.txt`**（按 `/\\/` 拆后 basename 都是 `b.txt`） | **200**（宿主 `canonicalBasename` 得 `a\b.txt`/`c\b.txt` → `a_b.txt`/`c_b.txt`）→ **误拒** |
+| 不同名（真冲突） | 报 | 400 → 正确 |
+
+- 这两类误拒需要在界面上同时选到「同目标的两种拼写」或「两个含 `\` 的同尾名文件」，**概率低**，且预检文案是「同名条目」提示；不阻断合入。**建议**（P2）：`duplicateSelectionName` 至少对 POSIX 路径不要按 `\` 拆 basename（与宿主 `canonicalBasename` 对齐）；并把它降级为「提示」而非拒绝（或者仅在宿主确认冲突时拒绝）。
+
+### 12.7 新注册面（任务 5）
+
+- `grep -c "children: {" client/client.js` → **0**（没有新的槽位声明）。
+- `tabs.register` 仍只有 2 处（`tabDefinition` 的 `workspaceDownload` + `filesDefinition` 的 `files`），`locale.register` 仍 1 处（`workspace-download`）——**v0.4.0 未新增任何 tab / slot / locale 注册面**。
+- 新增 primitives 使用（`Modal`、`IconShieldOutlineRegular`、`IconCloseOutlineRegular`）**全部存在于 shell 导出**（逐个在 shell bundle 中确认），渲染不会因缺组件崩。
+- boot-smoke 4/4 `ALL ACTIVATED`（两顺序 × 两模式）仍通过；兼容矩阵（0.3.0-rc.2/rc.3）由 lead 已跑。
+
+### 12.8 剩余 P2（建议排期，不阻断）
+
+| 编号 | 内容 | 建议 |
+|---|---|---|
+| P2-14 | `duplicateSelectionName` 两类误拒（同目标不同拼写、POSIX 反斜杠名） | 按 §12.6 表：对齐宿主 `canonicalBasename`（不按 `\` 拆），并考虑只作提示/交由宿主判定 |
+| P2-15 | 单文件勾选的 `kind=zip` 问题（即 P1-1 的同一处） | 同 P1-1 修法（`kind: 'auto'`） |
+| 观测 | 树/下载页勾选 1 个**目录**时 `paths:[dir], kind=zip` → 200（正确）；勾 1 个**文件**才 409（已列 P1-1） | 修 P1-1 时一并覆盖单目录/单文件/多选三种 |
+
+### 12.9 复评待办
+
+- **P1-1 修复后**：复验「勾 1 个文件 → `kind=auto` → 200」，「勾 1 个目录 → 200」，「勾 ≥2 项 → 200 selection.zip」；并加客户端用例。
+- 其余 P2 不阻断；§12.3–12.6 的探针结论不因 P1-1 修复而改变。

@@ -604,7 +604,8 @@ test('the page download-selected button preflights and downloads the batch', asy
         '/workspace/demo/archive',
         '/workspace/demo/notes.md',
       ])
-      assert.equal(new URL(call.url).searchParams.get('kind'), 'zip')
+      // 'auto' lets one checked file download as itself while several items become a ZIP.
+      assert.equal(new URL(call.url).searchParams.get('kind'), 'auto')
       assert.equal(fakeDocument.clicked().length, 1)
     } finally {
       if (previousFetch === undefined) delete globalThis.fetch

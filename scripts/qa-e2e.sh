@@ -180,6 +180,19 @@ else
   STATUS=1
 fi
 
+# --- phase 6a/7: v0.4.0 suite (multi-select, exclude, pre-scan headers) ------
+# Same instance, same safe config: this suite only exercises host/API behaviour, so it
+# does not depend on the browser half's bundle.
+step "phase 6a/7: v0.4.0 suite (multi-select, exclude, pre-scan statistics)"
+node --test --test-reporter=spec "$ROOT/test/e2e/v04.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
+V04_STATUS=${PIPESTATUS[0]}
+if [ "$V04_STATUS" -eq 0 ]; then
+  pass_phase "v0.4.0 suite" "multi-select + exclude + pre-scan headers green"
+else
+  fail_phase "v0.4.0 suite" "exit $V04_STATUS"
+  STATUS=1
+fi
+
 # Preserve the download-phase server log: the persistence phase restarts the
 # instance, and a crash during the download suite must stay inspectable.
 cp "$QA_DIR/dsh.log" "$QA_DIR/dsh-download-phase.log" 2>/dev/null || true
@@ -221,15 +234,17 @@ if [ "${QA_E2E_TAKEOVER_RERUN:-1}" = "1" ]; then
   if node --input-type=module -e "import { waitForFilesTreeMarker } from '$ROOT/test/e2e/lib/harness.mjs'; await waitForFilesTreeMarker('takeover', { timeoutMs: 15000 })" 9>&- 2>&1 | tee -a "$LOG"; then
     node --test --test-reporter=spec "$ROOT/test/e2e/download.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
     TAKEOVER_RERUN_STATUS=${PIPESTATUS[0]}
+    node --test --test-reporter=spec "$ROOT/test/e2e/v04.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
+    TAKEOVER_V04_STATUS=${PIPESTATUS[0]}
     # The persistence suite restarts the instance; under takeover the restarted instance
-    # must still boot cleanly and serve the route. Run it too so the existing 26 cases are
+    # must still boot cleanly and serve the route. Run it too so the existing suites are
     # all exercised under filesTree=takeover.
     node --test --test-reporter=spec "$ROOT/test/e2e/persistence.e2e.test.mjs" 9>&- 2>&1 | tee -a "$LOG"
     TAKEOVER_PERSIST_STATUS=${PIPESTATUS[0]}
-    if [ "$TAKEOVER_RERUN_STATUS" -eq 0 ] && [ "$TAKEOVER_PERSIST_STATUS" -eq 0 ]; then
-      pass_phase "takeover re-run" "download + persistence suites green under filesTree=takeover"
+    if [ "$TAKEOVER_RERUN_STATUS" -eq 0 ] && [ "$TAKEOVER_V04_STATUS" -eq 0 ] && [ "$TAKEOVER_PERSIST_STATUS" -eq 0 ]; then
+      pass_phase "takeover re-run" "download + v0.4.0 + persistence suites green under filesTree=takeover"
     else
-      fail_phase "takeover re-run" "download exit $TAKEOVER_RERUN_STATUS, persistence exit $TAKEOVER_PERSIST_STATUS"
+      fail_phase "takeover re-run" "download exit $TAKEOVER_RERUN_STATUS, v0.4.0 exit $TAKEOVER_V04_STATUS, persistence exit $TAKEOVER_PERSIST_STATUS"
       STATUS=1
       TAKEOVER_RERUN_STATUS=1
     fi
@@ -293,12 +308,12 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- full log: `%s/e2e.log`; downloaded artifacts: `%s/e2e-artifacts/`\n' "$QA_DIR" "$QA_DIR"
   printf -- '- single-owner lock: `%s` (a concurrent run exits instead of producing a misleading FAIL; the instance keeps no inherited lock fd)\n' "$E2E_LOCK"
   printf -- '- MAX_ENTRIES case this run: %s\n' "$MANY_STATE"
-  printf -- '- totals (safe config: download suite + persistence): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
+  printf -- '- totals (safe config: download + v0.4.0 + persistence suites): pass=%s fail=%s skipped=%s cases=%s\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CASES"
   printf -- '- filesTree marker suite ([12][13][14]): pass=%s fail=%s\n' "$MARKER_PASS" "$MARKER_FAIL"
   if [ "$TAKEOVER_RERUN_STATUS" = "skipped" ]; then
     printf -- '- takeover re-run of the download suite: skipped (QA_E2E_TAKEOVER_RERUN=0)\n\n'
   else
-    printf -- '- takeover re-run of the existing suites (download + persistence under filesTree=takeover): pass=%s fail=%s cases=%s\n\n' "$TAKEOVER_PASS" "$TAKEOVER_FAIL" "$TAKEOVER_CASES"
+    printf -- '- takeover re-run of the existing suites (download + v0.4.0 + persistence under filesTree=takeover): pass=%s fail=%s cases=%s\n\n' "$TAKEOVER_PASS" "$TAKEOVER_FAIL" "$TAKEOVER_CASES"
   fi
   printf '| phase | result | detail |\n|---|---|---|\n'
   for row in "${PHASE_RESULTS[@]}"; do printf '%s\n' "$row"; done
@@ -318,13 +333,19 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf -- '- 启动日志：实例首次启动/重启后 `did not activate` 计数 %s / %s，`Failed to load plugins` %s / %s 次（e2e [10]、[11b] 断言）。\n' \
     "$BOOT_LOG_INITIAL_ACTIVATION_FAILURES" "$BOOT_LOG_RESTART_ACTIVATION_FAILURES" \
     "$BOOT_LOG_INITIAL_PLUGIN_FAILURES" "$BOOT_LOG_RESTART_PLUGIN_FAILURES"
+  printf '\n## v0.4.0 实测（多选 / exclude / 预检头）\n\n'
+  printf -- '- **多选（§2.8）**：重复 `path` 产出一个 ZIP，文件名 `selection.zip`，无 `content-length`；顶层目录优先按名排序、再顶层文件按名排序；`kind=auto` 与 `kind=zip` 等价；`kind=file`+多 path → 400；按规范目标去重（相对/绝对/尾斜杠同一目标只出现一次），目录与其子项的重叠选择不折叠；越界目录 403、缺失 404、符号链接成员 409（`kind: symlink`）、同名碰撞 400，任一失败整单失败不返回部分 ZIP；选中的工作区外文件按预览权限保留，选中目录仍围栏。\n'
+  printf -- '- **exclude（§2.9）**：精确段名匹配，整棵子树不进入归档、不计入上限；`x-workspace-download-excluded` 统计所有深度命中条目数（每个命中计 1，不含子树内部）；被排除的符号链接计入 excluded 而非 skipped-symlinks；`subnode_modules` 不匹配 `node_modules`；显式选中的顶层 path（即使名字等于 exclude）保留；非法值（`.`/`..`/含 `/`、`\\`、NUL、空）→ 400；未传 exclude 行为不变（excluded=0）。\n'
+  printf -- '- **预检头（§2.10）**：HEAD 与 GET 同头（`entries`/`total-bytes`/`skipped-symlinks`/`excluded`），数值与 fixture 模型一致，带默认 exclude 后变小；单文件不带任何 `x-workspace-download-*` 头；413 无统计头；多选统计含顶层条目与顶层文件。\n'
+  printf -- '- **HEAD 零读取**：`unreadable/` 目录里有一个 mode 000 的文件——HEAD 仍 200 且统计正确（entries=2、total-bytes=24），同一路径 GET 读不出内容、归档不完整（curl 传输中断）。\n'
+  printf -- '- **排除后上限豁免**：同一个 `oversize/` 目录无 exclude 时 413、排除三个 1GiB 文件后 200（空归档、excluded=3）；limits 根（含 20001 条目的 `many/`）排除 oversize/huge/unreadable 后仍 413（limit=20000），再排除 `many` 后 200（空归档、excluded=4）。\n'
   printf '\n## filesTree 开关实测（boot marker）\n\n'
   printf -- '- 默认 patch `[]` → 页面 HTML：`globalThis["__DSH_WORKSPACE_DOWNLOAD__"] = {"filesTree":"safe"}`（由宿主 `webserver/index-inject` 注入）。\n'
   printf -- '- takeover（隔离 profile 的 `cordis.patch.yml` 写 `- id: workspace-download / config: { filesTree: takeover }`）→ 页面 HTML：`{"filesTree":"takeover"}`。\n'
   printf -- '- 切换方式：**改 patch 后不需要重启实例**。实测同一进程（PID 不变）下 HMR 重载插件行，刷新页面后 marker 从 safe 变为 takeover；首帧可能仍是旧值，需等 HMR 完成（本套件轮询等待，耗时见下方 evidence）。\n'
   printf -- '- `__DSH_WORKSPACE_DOWNLOAD_STATE__` 是客户端 bundle 执行后设置的**运行时全局**，HTML 里 grep 不到（断言确认 HTML 不含它）；HTML 只能验宿主注入的 boot marker。bundle 文本含 STATE 标记已断言。\n'
   printf -- '- 跑完 patch 恢复为 `[]` 并再次断言页面回到 `{"filesTree":"safe"}`；`qa-e2e.sh` 的 EXIT trap 也会兜底恢复。\n'
-  printf -- '- takeover 只影响客户端注册：takeover 下重跑既有 download + persistence 套件（共 26 条），宿主路由/围栏/鉴权/重启断言保持全绿（见 totals 的 takeover 行）。\n'
+  printf -- '- takeover 只影响客户端注册：takeover 下重跑既有 download + v0.4.0 + persistence 套件，宿主路由/围栏/鉴权/重启断言保持全绿（见 totals 的 takeover 行）。\n'
   printf '\n## Case coverage\n\n'
   printf '| # | case | test file |\n|---|---|---|\n'
   printf '| 1 | anonymous 401, cross-site 403 | `download.e2e.test.mjs` |\n'
@@ -343,11 +364,25 @@ PREFLIGHT_SMOKE_RESULT=$(grep -Eo 'ALL ACTIVATED|FAIL' "$PREFLIGHT_DIR/boot-smok
   printf '| 12 | default config: HTML boot marker `{"filesTree":"safe"}` + bundle STATE + clean boot log | `files-tree-marker.e2e.test.mjs` |\n'
   printf '| 13 | takeover via live patch edit (no restart): marker flips, host route/fence/auth unchanged | `files-tree-marker.e2e.test.mjs` |\n'
   printf '| 14 | explicit safe + restored `[]`: page back to safe marker; patch left as `[]` | `files-tree-marker.e2e.test.mjs` |\n'
+  printf '| 15 | multi-select mixed file+dir+empty: one ZIP, `selection.zip`, unzip -t, entry set/order, stats | `v04.e2e.test.mjs` |\n'
+  printf '| 16 | kind=auto == kind=zip for multi; kind=file + multi -> 400; empty path -> 400 | `v04.e2e.test.mjs` |\n'
+  printf '| 17 | dedupe by canonical target (same path / absolute / trailing slash); overlap not folded | `v04.e2e.test.mjs` |\n'
+  printf '| 18 | multi failures fail whole request: 403 outside / 404 missing / 409 symlink / 400 name collision; HEAD same | `v04.e2e.test.mjs` |\n'
+  printf '| 19 | selected file outside workspace allowed (preview permission); selected dir outside -> 403 | `v04.e2e.test.mjs` |\n'
+  printf '| 20 | exclude on one dir: subtree dropped, exact-name matching, excluded symlink counted as excluded, header counts | `v04.e2e.test.mjs` |\n'
+  printf '| 21 | default excludes on whole workspace shrink entries/bytes; no exclude = unchanged | `v04.e2e.test.mjs` |\n'
+  printf '| 22 | exclude applies to every selected directory in a multi-selection | `v04.e2e.test.mjs` |\n'
+  printf '| 23 | explicitly selected top-level path survives its own exclude name | `v04.e2e.test.mjs` |\n'
+  printf '| 24 | invalid exclude (`.`/`..`/`/`/`\\`/NUL/empty) -> 400; valid exclude on single file ignored, no stats headers | `v04.e2e.test.mjs` |\n'
+  printf '| 25 | pre-scan headers on HEAD+GET (entries/total-bytes/skipped/excluded), shrink under exclude, absent on file/413 | `v04.e2e.test.mjs` |\n'
+  printf '| 26 | HEAD zero-read: unreadable file still yields HEAD statistics; GET cannot complete an archive | `v04.e2e.test.mjs` |\n'
+  printf '| 27 | excluded entries exempt from caps: 413 -> 200 once the oversized children/subtree are excluded; multi 413 limits | `v04.e2e.test.mjs` |\n'
   printf '\n## Evidence (captured from this run)\n\n```text\n'
   grep -F '[evidence]' "$LOG" | sed 's/^ *//' || true
   printf '```\n'
   printf '\n## Fixture and environment notes\n\n'
   printf -- '- **Session fixtures** (verified, see evidence): the on-disk format is v4, one concatenated-zstd header frame per session at `\$DSH_HOME/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`. `scripts/qa-fixtures.mjs` writes that header (`{"type":"session","version":4,...,"cwd":...}`) and proves adoption with `dsh headless --session-id <id>` (an unknown id errors instead). The route resolves these cold sessions through `ctx.sessionPersistence.stat()`, exactly the SPEC §2.2 fallback. Three sessions: `main` (fixture tree), `limits` (sparse/entry caps) and `root` (cwd = repository, the real "download the whole workspace" case).\n'
+  printf -- '- **v0.4.0 fixtures**: `workspace/tree` carries `node_modules` (two depths), `.git` (two depths), `__pycache__`, `subnode_modules/keep.txt` and a symlink named `node_modules`; `workspace/v4` is the multi-select tree (files, nested dirs, empty dir, duplicate basenames, a file named `nested`); `workspace-limits/unreadable/secret.bin` is mode 000 for the HEAD zero-read proof.\n'
   printf -- '- **MAX_ENTRIES (20001 files)**: opt-in via `QA_E2E_MANY=1 ./scripts/qa-e2e.sh`; this filesystem needs minutes to create 20001 files (sandboxed overlay), so the default run skips only that one case and still covers the 413 file-bytes and total-bytes paths.\n'
   printf -- '- **Combo bundle is not cookie-gated**: `/plugins/??<id>/client.js` answers 200 anonymously, identical to DSH built-in plugins; `/api/*` stays cookie-gated (401 anonymous, 403 cross-site).\n'
   printf -- '- Real profile (`~/.dsh`) and the real GUI (`127.0.0.1:46043`) are never touched; every phase uses `DSH_HOME=%s/home` (outside the repo) and port 46050.\n' "$QA_DIR"

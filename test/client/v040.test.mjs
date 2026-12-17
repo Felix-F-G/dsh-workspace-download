@@ -195,3 +195,36 @@ test('confirm download renders nothing outside the confirm state', () => {
   const { ConfirmDownload } = seam()
   assert.equal(ConfirmDownload({ t: (key) => key, state: { status: 'idle' } }), null)
 })
+
+test('a single checked file downloads as itself (kind=auto), not as a one-entry ZIP', async () => {
+  const { installFakeDocument } = await import('./harness.mjs')
+  const fakeDocument = installFakeDocument()
+  restores.push(() => fakeDocument.restore())
+  const fetchImpl = createFetch(() => headResponse(200))
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
+  restores.push(() => {
+    if (previousFetch === undefined) delete globalThis.fetch
+    else globalThis.fetch = previousFetch
+  })
+  const { plugin } = loadBundle()
+  const translate = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  const base = {
+    root: '/workspace/demo',
+    levels: { '/workspace/demo': { kind: 'ready', entries: [], truncated: false } },
+    expanded: ['/workspace/demo'],
+    autoRefresh: true,
+    scrollTop: 0,
+  }
+  const button = findAll(render(plugin.__test.FilesTreeView({
+    snapshot: { ...base, selected: undefined, checked: ['/workspace/demo/notes.md'] },
+    t: translate,
+    sessionId: 'session-1',
+  })), 'Button')[0]
+  await button.props.onClick()
+  assert.equal(fetchImpl.calls.length, 1)
+  const query = new URL(fetchImpl.calls[0].url).searchParams
+  assert.deepEqual(query.getAll('path'), ['/workspace/demo/notes.md'])
+  assert.equal(query.get('kind'), 'auto', 'a single file must not be forced into a ZIP')
+  assert.equal(fakeDocument.clicked()[0].download, 'notes.md')
+})

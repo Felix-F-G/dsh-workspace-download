@@ -434,9 +434,10 @@ test('[8] the boot graph loads the plugin bundle and all three entry points', as
   assert.ok(text.includes('tabs.register'), 'client bundle must call the tab-type registry')
   assert.ok(text.includes('inject('), 'client bundle must declare its injections')
   // The exact wording is product copy and may be refined; the zh/en pair must both
-  // exist and name the whole-workspace download.
-  assert.match(text, /下载工作区/u, 'the files-header entry must offer the whole-workspace download copy')
-  assert.match(text, /Download the workspace/u, 'the English locale must carry the whole-workspace copy')
+  // exist and name the whole-workspace download (v0.4.0 copy: 下载整个工作区（ZIP）/
+  // Download the whole workspace (ZIP)).
+  assert.match(text, /下载整个工作区/u, 'the files-header entry must offer the whole-workspace download copy')
+  assert.match(text, /Download the whole workspace/u, 'the English locale must carry the whole-workspace copy')
   assert.ok(text.includes('aria-busy'), 'download controls must expose aria-busy')
   console.log(`[evidence] boot graph entry: ${JSON.stringify(entry)}`)
   const anonymous = await request(`/${entry.url}`, { cookies: false })

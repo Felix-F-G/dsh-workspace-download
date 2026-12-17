@@ -32,6 +32,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -171,6 +172,35 @@ mkdirSync(path.join(WORKSPACE, 'tree', 'empty-dir'), { recursive: true })
 writeSymlink(path.join(WORKSPACE, 'tree', 'link-to-hello.txt'), 'hello.txt')
 writeSymlink(path.join(WORKSPACE, 'tree', 'escape-link.txt'), '../../outside/secret.txt')
 
+// --- v0.4.0: exclude fixtures (SPEC.md §2.9) -------------------------------
+// `tree` carries the names a real JS workspace has: `node_modules` at two depths,
+// `.git` at two depths, `__pycache__`, a directory that merely *contains* the string
+// (`subnode_modules`, NOT excluded by the exact-name rule), and a symlink whose own name
+// is `node_modules` (exclusion wins over the symlink skip count). The workspace root
+// also has a `node_modules` of its own for the whole-workspace exclude case.
+writeText(path.join(WORKSPACE, 'tree', 'node_modules', 'pkg', 'index.js'), 'export default 1\n')
+writeText(path.join(WORKSPACE, 'tree', 'node_modules', 'pkg', 'readme.md'), 'package readme\n')
+writeText(path.join(WORKSPACE, 'tree', 'nested', 'node_modules', 'inner.js'), 'inner\n')
+writeText(path.join(WORKSPACE, 'tree', '.git', 'HEAD'), 'ref: refs/heads/main\n')
+writeText(path.join(WORKSPACE, 'tree', 'nested', '.git', 'config'), '[core]\n')
+writeText(path.join(WORKSPACE, 'tree', '__pycache__', 'mod.pyc'), 'pyc\n')
+writeText(path.join(WORKSPACE, 'tree', 'subnode_modules', 'keep.txt'), 'keep\n')
+writeText(path.join(WORKSPACE, 'node_modules', 'mine.txt'), 'workspace-level node_modules\n')
+writeSymlink(path.join(WORKSPACE, 'tree', 'subnode_modules', 'node_modules'), '../nested/a.txt')
+
+// --- v0.4.0: multi-select fixtures (SPEC.md §2.8) ---------------------------
+// `v4/` is selected in mixed batches: files at the archive root, directories as
+// `<name>/` subtrees, one empty directory, two files sharing the basename `hello.txt`
+// (top-level name collision), and a file named `nested` (collides with `v4/nested`).
+writeText(path.join(WORKSPACE, 'v4', 'alpha.txt'), 'alpha\n')
+writeText(path.join(WORKSPACE, 'v4', 'beta.txt'), 'beta\n')
+writeText(path.join(WORKSPACE, 'v4', 'nested', 'a.txt'), 'a\n')
+writeText(path.join(WORKSPACE, 'v4', 'nested', 'deep', 'c.txt'), 'c\n')
+mkdirSync(path.join(WORKSPACE, 'v4', 'empty'), { recursive: true })
+writeText(path.join(WORKSPACE, 'v4', 'dupA', 'hello.txt'), 'A\n')
+writeText(path.join(WORKSPACE, 'v4', 'dupB', 'hello.txt'), 'B\n')
+writeText(path.join(WORKSPACE, 'v4', 'other', 'nested'), 'file named nested\n')
+
 // --- outside: never inside a session workspace --------------------------------
 writeText(path.join(OUTSIDE, 'secret.txt'), 'secret\n')
 
@@ -179,6 +209,15 @@ writeSparse(path.join(LIMITS, 'huge-sparse.bin'), 600 * MiB)
 for (const name of ['a-1g.bin', 'b-1g.bin', 'c-1g.bin']) {
   writeSparse(path.join(LIMITS, 'oversize', name), 1 * GiB)
 }
+// HEAD zero-read probe: a file whose mode denies reading. HEAD of its directory must
+// still answer 200 with statistics (metadata only); the GET of the same directory cannot
+// produce a valid archive because the body read is refused. The file is recreated each run
+// because a 000 file cannot be overwritten in place.
+const UNREADABLE = path.join(LIMITS, 'unreadable')
+writeText(path.join(UNREADABLE, 'keep.txt'), 'kept\n')
+rmSync(path.join(UNREADABLE, 'secret.bin'), { force: true })
+writeFileSync(path.join(UNREADABLE, 'secret.bin'), 'top secret content\n')
+chmodSync(path.join(UNREADABLE, 'secret.bin'), 0o000)
 
 // --- MAX_ENTRIES fixture, opt-in via QA_E2E_MANY=1 ----------------------------
 // A flat directory with 20001 files costs minutes here: this sandboxed overlay
@@ -231,8 +270,28 @@ const manifest = {
     symlink: 'tree/link-to-hello.txt',
     outsideFile: '../outside/secret.txt',
     outsideDir: '../outside',
+    unreadable: 'unreadable',
+    v4: 'v4',
+    v4Alpha: 'v4/alpha.txt',
+    v4Beta: 'v4/beta.txt',
+    v4Nested: 'v4/nested',
+    v4Deep: 'v4/nested/deep',
+    v4Empty: 'v4/empty',
+    v4DupA: 'v4/dupA/hello.txt',
+    v4DupB: 'v4/dupB/hello.txt',
+    v4OtherNested: 'v4/other/nested',
+    treeNodeModules: 'tree/node_modules',
+    treeNestedNodeModules: 'tree/nested/node_modules',
+    treeSubNodeModules: 'tree/subnode_modules',
+    treeExcludedLink: 'tree/subnode_modules/node_modules',
+    treeGit: 'tree/.git',
+    treePycache: 'tree/__pycache__',
   },
-  symlinksInTree: 2,
+  symlinksInTree: 3,
+  // v0.4.0 fixtures: names the exclude / statistics-header cases pin.
+  excludeFixture: {
+    defaultExcludes: ['node_modules', '.git', '__pycache__'],
+  },
 }
 writeFileSync(path.join(QA, 'fixtures.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 

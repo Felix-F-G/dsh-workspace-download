@@ -269,7 +269,9 @@ test('the tree header downloads the workspace root, or the selected batch', asyn
   await batchButton.props.onClick()
   assert.equal(fetchImpl.calls.length, 2)
   const queries = fetchImpl.calls.map((call) => new URL(call.url).searchParams)
-  assert.deepEqual(queries.map((query) => query.get('kind')), ['zip', 'zip'])
+  // No selection: the whole workspace is a ZIP. A selection uses 'auto' so one checked
+  // file downloads as itself while one directory or several items become a ZIP.
+  assert.deepEqual(queries.map((query) => query.get('kind')), ['zip', 'auto'])
   assert.deepEqual(queries[0].getAll('path'), ['/workspace/demo'])
   assert.deepEqual(queries[1].getAll('path'), [
     '/workspace/demo/docs',
@@ -384,6 +386,7 @@ test('a batch 2xx preflight hands the same multi-path URL to the browser', async
     '/workspace/demo/archive',
     '/workspace/demo/notes.md',
   ])
+  assert.equal(new URL(call.url).searchParams.get('kind'), 'auto', 'a selection lets the host decide by target type')
   const clicked = fakeDocument.clicked()
   assert.equal(clicked.length, 1)
   assert.equal(clicked[0].href, call.url, 'the anchor opens the very URL the preflight checked')
