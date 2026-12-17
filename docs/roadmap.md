@@ -76,6 +76,6 @@
 
 ## 版本进度
 
-- v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`；v0.6.0：`maxFileBytes`/`maxTotalBytes` 配置、store 压缩、交付物下载、最近下载、列表性能优化；v0.7.0：最近下载菜单重做（官方 Menu + 相对时间 + 整行重试 + 清空 footer + 会话隔离）、缓存 TTL/容量/刷新失败降级、`pending`、交付物按钮空路径修复。
-- 验收记录：v0.3.0 takeover 灰度、v0.4.0、v0.5.0、v0.6.0 均由锋哥在真实 GUI 验收通过（2026-12-17）。
+- v0.2.0：下载路由 + 三入口；v0.3.0：takeover 灰度 + boot marker + 树状态修复；v0.4.0：多选/过滤/排除/预检 + 兼容矩阵；v0.5.0：Range/大小与修改时间/排序/`maxEntries`；v0.6.0：`maxFileBytes`/`maxTotalBytes` 配置、store 压缩、交付物下载、最近下载、列表性能优化；v0.7.0：最近下载菜单重做（官方 Menu + 相对时间 + 整行重试 + 清空 footer + 会话隔离）、缓存 TTL/容量/刷新失败降级、`pending`、交付物按钮空路径修复；v0.8.0：收尾（changed 成功路径 e2e via QA 替身、告警可见、相对时间 ticker、stale 重试按钮、独立复评 + 2 P1/3 P2 修复、ZIP32 夹取）。
+- 验收记录：v0.3.0 takeover 灰度、v0.4.0、v0.5.0、v0.6.0、v0.7.0、v0.8.0 均由锋哥在真实 GUI 验收通过（2026-12-17）。
 - 下一步候选（未承诺）：`MAX_TOTAL_BYTES`/`MAX_FILE_BYTES` 可配置、未压缩模式、交付物联动、最近下载。
