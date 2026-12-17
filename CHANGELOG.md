@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-17
+
+### Added
+
+- **Multi-select batch download**: repeated `path` parameters produce one ZIP
+  (`selection.zip`); one checked file downloads as itself, one checked folder as a ZIP.
+  Duplicate top-level names are refused, duplicate spellings/overlaps follow the host's
+  de-duplication.
+- **Filter** in the download page (case-insensitive substring over the current directory,
+  client-side) and in the file tree.
+- **Exclusion rules**: `node_modules`, `.git`, `__pycache__` excluded by default when
+  packing, toggleable and extendable with custom segment names (localStorage); repeated
+  `exclude` parameters, `x-workspace-download-excluded` count header.
+- **Large-archive pre-check**: HEAD statistics headers (`entries`, `total-bytes`,
+  `excluded`, `skipped-symlinks`) on HEAD and GET; a confirmation step before a GET when
+  the archive exceeds 5000 entries or 1 GiB.
+- **Compatibility matrix** (`scripts/compat-matrix.sh` + `boot-smoke --matrix`): the
+  boot smoke runs against DSH 0.3.0-rc.2 and 0.3.0-rc.3 as well as the running image.
+
+### Fixed
+
+- A single checked file no longer forces `kind=zip` (409 `not-directory`); batch buttons
+  send `kind=auto`.
+- The client duplicate-name pre-check follows the host's POSIX basename rule and no longer
+  refuses mixed absolute/relative selections.
+
 ## [0.3.0] - 2026-12-17
 
 ### Fixed

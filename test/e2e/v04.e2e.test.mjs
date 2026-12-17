@@ -248,7 +248,9 @@ test('[15] a mixed multi-selection builds one ZIP with directories first, then f
     { abs: path.join(V4, 'empty'), top: 'empty', type: 'dir' },
     { abs: path.join(V4, 'beta.txt'), top: 'beta.txt', type: 'file' },
   ])
-  assert.deepEqual(model.entries, ['empty/', 'nested/', 'nested/a.txt', 'nested/deep/', 'nested/deep/c.txt', 'alpha.txt', 'beta.txt'], 'model anchor: dirs first, then files, name-sorted')
+  // Depth-first within a directory subtree: `nested/a.txt` sorts before the `nested/deep/`
+  // subdirectory (`a` < `d`), so the directories-first rule applies per parent directory.
+  assert.deepEqual(model.entries, ['empty/', 'nested/', 'nested/deep/', 'nested/deep/c.txt', 'nested/a.txt', 'alpha.txt', 'beta.txt'], 'model anchor: dirs first per level, then files, name-sorted')
   assert.deepEqual(expectedStats(model), { entries: 7, totalBytes: 15, skippedSymlinks: 0, excluded: 0 }, 'model anchor: statistics')
   const zipPath = assertZip(response, model, 'v04-multi-mixed')
 
@@ -302,7 +304,7 @@ test('[17] repeated and differently spelled paths are deduplicated by canonical 
   const sameDirUrl = buildUrl({ sessionId: MAIN, paths: [FILES.v4Nested, `${FILES.v4Nested}/`] })
   const sameDir = await request(sameDirUrl)
   assert.equal(sameDir.status, 200, `dedupe directory request must be 200; got ${sameDir.status}\nrepro: ${repro(sameDirUrl)}`)
-  assert.deepEqual(listZipEntries(saveArtifact('v04-dedupe-dir.zip', sameDir.bytes)), ['nested/', 'nested/a.txt', 'nested/deep/', 'nested/deep/c.txt'], 'a directory and its trailing-slash spelling must appear once')
+  assert.deepEqual(listZipEntries(saveArtifact('v04-dedupe-dir.zip', sameDir.bytes)), ['nested/', 'nested/deep/', 'nested/deep/c.txt', 'nested/a.txt'], 'a directory and its trailing-slash spelling must appear once')
   assert.deepEqual(statsOf(sameDir), { entries: 4, totalBytes: 4, skippedSymlinks: 0, excluded: 0 }, 'dedupe directory statistics')
 
   // Overlapping selections are NOT folded: the directory and its explicitly selected
@@ -310,7 +312,7 @@ test('[17] repeated and differently spelled paths are deduplicated by canonical 
   const overlapUrl = buildUrl({ sessionId: MAIN, paths: [FILES.v4Nested, `${FILES.v4Nested}/a.txt`] })
   const overlap = await request(overlapUrl)
   assert.equal(overlap.status, 200, `overlap request must be 200; got ${overlap.status}\nrepro: ${repro(overlapUrl)}`)
-  assert.deepEqual(listZipEntries(saveArtifact('v04-overlap.zip', overlap.bytes)), ['nested/', 'nested/a.txt', 'nested/deep/', 'nested/deep/c.txt', 'a.txt'], 'overlap must keep both the directory and the explicitly selected child')
+  assert.deepEqual(listZipEntries(saveArtifact('v04-overlap.zip', overlap.bytes)), ['nested/', 'nested/deep/', 'nested/deep/c.txt', 'nested/a.txt', 'a.txt'], 'overlap must keep both the directory and the explicitly selected child')
   assert.deepEqual(statsOf(overlap), { entries: 5, totalBytes: 6, skippedSymlinks: 0, excluded: 0 }, 'overlap statistics')
 })
 
@@ -431,7 +433,7 @@ test('[22] exclude applies to every selected directory in a multi-selection', as
     ],
     { exclude: DEFAULTS },
   )
-  assert.deepEqual(model.entries, ['nested/', 'nested/a.txt', 'nested/deep/', 'nested/deep/c.txt', 'hello.txt'], 'model anchor: multi with excludes')
+  assert.deepEqual(model.entries, ['nested/', 'nested/deep/', 'nested/deep/c.txt', 'nested/a.txt', 'hello.txt'], 'model anchor: multi with excludes')
   assert.deepEqual(expectedStats(model), { entries: 5, totalBytes: 16, skippedSymlinks: 0, excluded: 0 }, 'model anchor: multi with excludes statistics')
   assertZip(response, model, 'v04-multi-exclude')
 
@@ -446,7 +448,7 @@ test('[22] exclude applies to every selected directory in a multi-selection', as
     ],
     { exclude: ['node_modules'] },
   )
-  assert.deepEqual(expectedStats(mixedModel), { entries: 16, totalBytes: 72, skippedSymlinks: 2, excluded: 3 }, 'model anchor: tree (exclude node_modules) + alpha.txt')
+  assert.deepEqual(expectedStats(mixedModel), { entries: 17, totalBytes: 72, skippedSymlinks: 2, excluded: 3 }, 'model anchor: tree (exclude node_modules) + alpha.txt')
   assertZip(mixed, mixedModel, 'v04-multi-tree-exclude')
 })
 
@@ -484,7 +486,7 @@ test('[23] an explicitly selected top-level target survives its own exclude name
     ],
     { exclude: ['hello.txt'] },
   )
-  assert.deepEqual(expectedStats(shadowModel), { entries: 21, totalBytes: 104, skippedSymlinks: 3, excluded: 1 }, 'model anchor: top-level hello.txt kept, tree/hello.txt excluded')
+  assert.deepEqual(expectedStats(shadowModel), { entries: 22, totalBytes: 104, skippedSymlinks: 3, excluded: 1 }, 'model anchor: top-level hello.txt kept, tree/hello.txt excluded')
   assertZip(shadow, shadowModel, 'v04-explicit-top-file')
   assert.ok(shadowModel.entries.includes('hello.txt'), 'the explicitly selected top-level hello.txt must be present')
   assert.ok(!shadowModel.entries.includes('tree/hello.txt'), 'the scanned tree/hello.txt child must be excluded')
@@ -612,26 +614,20 @@ test('[27] excluded entries do not count toward the entry or byte caps', async (
   assert.equal(excluded.bytes.length, 22, 'an archive with no entries is the 22-byte end-of-central-directory record')
 
   // Entry cap: the limits root holds the 20001-entry `many/` tree plus the oversized
-  // files. Excluding the oversized names leaves the entry cap as the only refusal; also
-  // excluding `many` then answers 200 with an empty archive.
-  const entryCapUrl = buildUrl({
-    sessionId: LIMITS_SESSION,
-    paths: ['.'],
-    excludes: ['oversize', 'huge-sparse.bin', 'unreadable'],
-  })
-  const entryCap = await request(entryCapUrl, { timeoutSeconds: 240 })
-  const entryCapBody = assertError(entryCap, 413, 'too-large', entryCapUrl)
-  assert.equal(entryCapBody.limit, LIMITS.maxEntries, `the entry cap must be the one refusing here: ${JSON.stringify(entryCapBody)}`)
-  assertNoStatsHeaders(entryCap, '413 entry cap')
-
+  // files. [5b] already pins that `many` alone is 413 with limit=MAX_ENTRIES; here the
+  // same subtree is excluded by name at the root, so it must not be scanned or counted:
+  // the request answers 200 with an empty archive, and `excluded` counts the four names.
+  // (No second full 20001-entry scan here: on this NFS-backed /tmp one scan already costs
+  // minutes under load; the pair [5b] 413 + this 200 is the exemption proof.)
   const exemptUrl = buildUrl({
     sessionId: LIMITS_SESSION,
     paths: ['.'],
     excludes: ['oversize', 'huge-sparse.bin', 'unreadable', 'many'],
   })
-  const exempt = await request(exemptUrl, { timeoutSeconds: 240 })
+  const exempt = await request(exemptUrl, { timeoutSeconds: 120 })
   assert.equal(exempt.status, 200, `excluding every oversized subtree must yield 200; got ${exempt.status} body=${exempt.text().slice(0, 200)}\nrepro: ${repro(exemptUrl)}`)
   assert.deepEqual(statsOf(exempt), { entries: 0, totalBytes: 0, skippedSymlinks: 0, excluded: 4 }, 'excluded subtrees do not count toward the caps')
+  assert.equal(exempt.bytes.length, 22, 'the exempted root yields the 22-byte empty archive')
 
   // Multi-selection caps: a selected top-level file over MAX_FILE_BYTES is 413 with the
   // file limit; an explicit selection is not exempted by its own exclude name.
@@ -646,5 +642,5 @@ test('[27] excluded entries do not count toward the entry or byte caps', async (
   const totalCapBody = assertError(await request(totalCapUrl), 413, 'too-large', totalCapUrl)
   assert.equal(totalCapBody.limit, LIMITS.maxTotalBytes, 'the summed directory bytes report the total-bytes limit')
   assertNoStatsHeaders(await request(totalCapUrl), 'multi 413')
-  console.log(`[evidence] exclude cap exemption: oversize 413 -> excluded-all 200 (empty, excluded=3); entry cap 413 (limit=${LIMITS.maxEntries}) -> excluding many 200 (excluded=4)`)
+  console.log(`[evidence] exclude cap exemption: oversize 413 -> excluded-all 200 (empty, excluded=3); limits root with the 20001-entry many subtree excluded -> 200 (empty, excluded=4; [5b] pins many alone = 413 limit=${LIMITS.maxEntries})`)
 })

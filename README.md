@@ -9,10 +9,18 @@ Download workspace files and folders from the DeepSeek Harness Web sidebar. Sing
 | Where | What |
 |---|---|
 | Document preview toolbar | **下载** — downloads the file currently open in the preview |
-| Right sidebar → **下载** page | Breadcrumb + directory list with a per-row download: files download as-is, folders as ZIP — this is how you download any folder |
+| Right sidebar → **下载** page | Breadcrumb + directory list with a per-row download: files download as-is, folders as ZIP — this is how you download any folder. Includes a filter box, multi-select with a batch download, and exclusion rules |
+| Anywhere (tree or page) | Tick several files/folders → **下载选中** packs them into one ZIP (`selection.zip`); one checked file downloads as itself |
 | Workspace file tree (opt-in) | With `filesTree: takeover`, the tree itself gains a per-row download and a header button that downloads the selected folder |
 
 The **下载** page opens from the sidebar guide (the `+` control on the right sidebar's tab strip).
+
+### v0.4.0 conveniences
+
+- **Multi-select batch download**: check files and/or folders (tree rows and download-page rows) and download them as one ZIP. Duplicate top-level names are refused with a readable message; overlaps and duplicate spellings follow the host's de-duplication.
+- **Filter**: type in the filter box to narrow the current directory (case-insensitive, client-side, no request).
+- **Exclusion rules**: `node_modules`, `.git`, `__pycache__` are excluded by default when packing (toggle them or add your own segment names; stored in `localStorage`).
+- **Large-archive confirmation**: when a folder would produce more than 5000 entries or more than 1 GiB, the download asks for confirmation first (based on the HEAD pre-scan statistics headers).
 
 ### Two modes
 

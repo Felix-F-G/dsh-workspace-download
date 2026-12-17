@@ -346,8 +346,9 @@ test('[5] a file over MAX_FILE_BYTES answers 413 too-large', async () => {
 
 testWithOptions('[5b] a directory over MAX_ENTRIES answers 413 too-large', { skip: !skipReason && !fx.limitsFixture.manyReady ? 'MAX_ENTRIES fixture not built (opt-in: QA_E2E_MANY=1 ./scripts/qa-e2e.sh; one-time multi-minute build on this FS)' : false }, async () => {
   const params = { sessionId: LIMITS_SESSION, path: path.join(LIMITS_WORKSPACE, 'many'), kind: 'zip' }
-  // 20001 entries pre-scan: ~90-120s on this filesystem (stat-bound, sandboxed).
-  const body = assertError(await request(downloadUrl(params), { timeoutSeconds: 240 }), 413, 'too-large', params)
+  // 20001 entries pre-scan: stat-bound on the NFS-backed /tmp. Measured 5s when quiet and
+  // 128s+ under host load (load average 130 on this shared box), so allow a long budget.
+  const body = assertError(await request(downloadUrl(params), { timeoutSeconds: 480 }), 413, 'too-large', params)
   assert.ok('limit' in body, `413 body must carry "limit": ${JSON.stringify(body)}`)
 })
 

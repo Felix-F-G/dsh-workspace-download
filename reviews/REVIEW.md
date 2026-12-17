@@ -1313,11 +1313,13 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 | 客户端过滤/排除/确认 | ✅ 行为正确（确认才 GET、取消不发、localStorage 降级、错误文案） |
 | 重复名客户端预检 | ⚠️ 存在两类误拒（见 P2-1），原文案是「best-effort 提示，宿主权威」，不算阻断 |
 | **新注册面** | ✅ **无新增**（`children` 声明 0、tab 类型仍是既有 2 个、locale 仍是 1 个命名空间）；boot-smoke 仍有效 |
-| **P0 / P1** | **1 条 P1**（见 §12.2），**无 P0** |
+| **P0 / P1** | **1 条 P1**（P1-1，**已在 `5e32a74` 修复并复评通过**，见 §12.10），**无 P0** |
 
 ### 12.2 P1（需修）
 
 #### P1-1 树/下载页勾选**恰好 1 个文件**时，批量按钮发 `kind=zip` + 单 `path` → 宿主 409
+
+> **状态：已修复（`5e32a74`）并复评通过**，见 §12.10。以下保留原始问题描述。
 
 - **位置**：`client/client.js:1939`（下载页 `downloadSelected`：`paths: checked, kind: 'zip'`）与 `client/client.js:2732`（树头部 `checkedCount > 0` 分支：`paths: checked, kind: 'zip'`）。
 - **复现**：
@@ -1422,7 +1424,7 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 
 | 编号 | 内容 | 建议 |
 |---|---|---|
-| P2-14 | `duplicateSelectionName` 两类误拒（同目标不同拼写、POSIX 反斜杠名） | 按 §12.6 表：对齐宿主 `canonicalBasename`（不按 `\` 拆），并考虑只作提示/交由宿主判定 |
+| P2-14 | `duplicateSelectionName` 两类误拒（同目标不同拼写、POSIX 反斜杠名） | ✅ **已修（`5e32a74`）并复评通过**（§12.10）：POSIX 不按 `\` 拆 basename；混用绝对/相对时不预拒，交给宿主去重 |
 | P2-15 | 单文件勾选的 `kind=zip` 问题（即 P1-1 的同一处） | 同 P1-1 修法（`kind: 'auto'`） |
 | 观测 | 树/下载页勾选 1 个**目录**时 `paths:[dir], kind=zip` → 200（正确）；勾 1 个**文件**才 409（已列 P1-1） | 修 P1-1 时一并覆盖单目录/单文件/多选三种 |
 
@@ -1430,3 +1432,45 @@ curl -s -o /dev/null -w '%{http_code}\n' <实例地址>/api/workspace.download  
 
 - **P1-1 修复后**：复验「勾 1 个文件 → `kind=auto` → 200」，「勾 1 个目录 → 200」，「勾 ≥2 项 → 200 selection.zip」；并加客户端用例。
 - 其余 P2 不阻断；§12.3–12.6 的探针结论不因 P1-1 修复而改变。
+
+### 12.10 P1-1 / P2-14 复评（`5e32a74`，2026-12-17）
+
+> 复评对象：`5e32a74`（批量按钮改 `kind: 'auto'`、`ToolbarDownloadButton` 透传 `auto`、`filenameFor` 多目标固定 `selection.zip`、`duplicateSelectionName` 按 POSIX basename 规则）。
+> 方式：只读 + 独立探针（真实宿主 handler + 真实 UI 元素树 + 假 fetch/文档）。
+> 门禁：client **95/95**、host **108/108**、boot-smoke **ALL ACTIVATED**（4/4）。
+
+**结论：P1-1 与 P2-14 均已修复，复评通过。可以收尾。**
+
+#### P1-1 复验：三组勾选 + `kind=auto` + 下载名
+
+| 勾选 | HEAD URL | 真实宿主响应 | anchor 下载名（带真实 disposition） |
+|---|---|---|---|
+| **1 个文件**（`notes.md`） | `?path=<notes.md>&kind=auto` | **200** `application/octet-stream`，`filename="notes.md"` | **`notes.md`** ✅ |
+| **1 个目录**（`docs`） | `?path=<docs>&kind=auto` | **200** `application/zip`，`filename="docs.zip"` | **`docs.zip`** ✅ |
+| **≥2 项**（`notes.md` + `docs`） | `?path=<notes.md>&path=<docs>&kind=auto` | **200** `application/zip`，`filename="selection.zip"` | **`selection.zip`** ✅ |
+
+- **两处批量按钮都改了**：下载页 `downloadSelected` 与树头部 `checkedCount > 0` 分支均为 `kind: 'auto'`（树头部实测同样 `kind=auto`、1 文件 `a.txt` / 1 目录 `dir` / 2 项 `selection.zip`）。
+- `ToolbarDownloadButton` 透传：`props.kind === 'file' ? 'file' : props.kind === 'auto' ? 'auto' : 'zip'` ✅。
+- `filenameFor`：多目标固定 `selection.zip`（无论 `kind` 是 `auto` 还是 `zip`）；单目标跟随 `kind`（`auto`/`file` → 目标本身，`zip` → `<name>.zip`）；有 `content-disposition` 时优先用头（真实宿主总会给）。
+- 无 `content-disposition` 时的回退名：1 文件 `auto` → `a.txt`；1 目录 `auto` → `dir`（真实宿主总会给 `dir.zip`，回退路径不会出现在真实响应）；2 项 → `selection.zip` ✅。
+- **回归测试**（`test/client/v040.test.mjs`）：新增「勾 1 个文件 → `kind=auto`、单 path、下载名 `notes.md`」。**红测试实测**：把新 `test/client/*` 与**旧 bundle**（`88819bf`）放到 `/tmp/redtest` 跑 `node --test v040.test.mjs` → `✖ a single checked file downloads as itself (kind=auto), not as a one-entry ZIP`（11 pass / **1 fail**）；当前 bundle → 12/12 通过。是真回归测试。
+
+#### P2-14 复验：`duplicateSelectionName`
+
+| 输入 | 结果 | 判定 |
+|---|---|---|
+| `/ws/a.txt` + `a.txt`（同目标不同拼写） | `undefined`（不预拒） | ✅ 交给宿主去重（宿主 → 200 单条目） |
+| `/ws/a\b.txt` + `/ws/c\b.txt`（POSIX 反斜杠名） | `undefined` | ✅ 不按 `\` 拆（宿主 → `a_b.txt`/`c_b.txt` 无冲突） |
+| `/ws/x/a.txt` + `/ws/y/a.txt`（真冲突） | `a.txt` | ✅ 仍预拒（宿主也会 400） |
+| `C:\a\x.txt` + `D:\b\x.txt`（Windows 盘符） | `x.txt` | ✅ 保留 Windows 规则 |
+| `/ws/dir` + `/ws/dir/a.txt`（目录+子项） | `undefined` | ✅ 不误拒 |
+| `/ws/a.txt` + `/ws/a.txt`（同一路径两次） | `undefined` | ✅ |
+
+**说明**：混用绝对/相对且**确实**不同目标同名（如 `/ws/x/a.txt` + `y/a.txt`）时客户端不再预拒 → 交给宿主 HEAD 返回 400 `invalid-params`，用户看到「请求参数不合法」而不是「同名条目」——比预拒的提示略不精确，但不再误拒合法选择，且宿主仍是权威。可接受。
+
+#### 其它
+
+- 新增 e2e `v04.e2e.test.mjs`（650 行）覆盖 §2.8–2.10（多选/exclude/HEAD 统计/预检），e2e 报告见 QA。
+- 未发现因本次修复引入的新问题；`boot-smoke` 与既有测试全绿。
+
+**收尾建议**：可以进 0.4.0 的版本号/文档/推送；唯一可选的后续小项是「混用拼写 + 真冲突时提示语不够精确」（P3 级，不阻断）。
