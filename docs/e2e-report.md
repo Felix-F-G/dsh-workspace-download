@@ -1,4 +1,4 @@
-# e2e 报告 — dsh-workspace-download（v0.7.0：最近下载菜单 / 缓存 TTL / stale 降级 + 启动门禁 + filesTree boot marker）
+# e2e 报告 — dsh-workspace-download（v0.8.0：changed 交付物成功路径（QA 替身） / 配置告警可见 / 最近菜单与 stale 打磨 + 启动门禁 + filesTree boot marker）
 
 > 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**、
 > `filesTree` 开关的 boot marker 实测与 v0.4.0/v0.5.0 宿主特性实测。任何人不装浏览器、不碰真实 profile，
@@ -10,7 +10,8 @@
 
 ## 一句话结论
 
-**preflight 3 条门禁全过；e2e（安全态）56/56 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**（v0.7.0 只改浏览器半：最近下载菜单、缓存 TTL/容量、stale 降级、`pending`，宿主契约未变，e2e 用例数与 v0.6.0 相同）。
+**preflight 3 条门禁全过；e2e（安全态）57/57 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**。
+v0.8.0 新增 1 条（`[45]`：`kind=deliverable&source=changed` 成功路径，经 QA-only `workspaceChanges` 替身；`[39]`–`[44]` 仍全绿）；
 v0.6.0 新增 6 条（`[39]`–`[44]`：`compression=store` 的 Stored ZIP、非法 compression 400、`kind=deliverable` 的 presented 下载/Range/HEAD、坐标 400/404/409、changed 无 summary 404、`maxFileBytes`/`maxTotalBytes` 配置与非法值回退）全部通过；
 v0.5.0 的 11 条、v0.4.0 的 13 条与既有用例保持全绿（含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化）。
 `filesTree`、`maxEntries`、`maxFileBytes`/`maxTotalBytes` 改 patch 后**不需要重启实例**（同一 PID 下 HMR 生效，约 1–3s 后页面/列表变化），跑完 patch 自动恢复 `[]`。
@@ -107,6 +108,15 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 3. 边界观察：`maxEntries=11` 时 v5 列表截断（12 个直接子项）但 ZIP 200（10 个归档条目）——列表上限按直接子项、ZIP 上限按归档条目，同一配置两种口径，与 SPEC §2.13 一致。
 4. 新增 v5 夹具后，整工作区扫描的符号链接数 3 → 6、默认排除后的统计变为 35 条目/99 B/excluded=7（已更新既有 `[3]`/`[21]` 锚点；v5 自身无默认排除名）。
 
+## v0.8.0 实测（changed 交付物成功路径 / 配置告警可见 / 菜单与 stale 打磨，2026-12-17）
+
+| # | 覆盖点 | 关键断言 |
+|---|---|---|
+| 45 | `kind=deliverable&source=changed`（QA 替身） | 默认 patch 下真实 `workspaceChanges` 没有该会话摘要 → 404；改隔离 profile patch：`- id: workspace-changes` `disabled: true` + `- insert: [{id: qa-workspace-changes, name: dsh-qa-workspace-changes-stub}]`（`scripts/qa-workspace-changes-stub/` 提供 `summary(sessionId, seq)` 固定摘要，`cwd=/tmp/dsh-wd-qa/workspace`，`files[0..3]` = report.txt / 中文 交付物.txt / deliverables / missing.txt）→ HMR（PID 不变）后 `source=changed&seq=2`：index 0 → 200 + 字节与源一致 + `content-disposition` report.txt + `accept-ranges: bytes`；index 1 → 200 + UTF-8 `filename*`；index 2 → 409 `not-regular-file`；index 3 → 404 `not-found`；`Range: bytes=0-5` → 206 + `content-range: bytes 0-5/12`；HEAD 同头无 body；恢复 `[]` 后回到 404；日志零激活失败 |
+
+**说明**：真实 `workspaceChanges.summary` 只在实时会话的 `session/event`（`turn/start`、`tool/result`、`turn/end`）上计算并保存在内存，隔离实例不跑 agent turn，所以用**测试替身**提供同形状的 `summary`（只用于 changed 成功路径；`presented` 仍走真实 `sessionQuery`）。替身是 QA-only 代码，不随插件发布。
+另：v0.8.0 把配置回退告警镜像到 `console.warn`（host 单测断言），e2e 侧的「非法值回退」用例仍断言回退行为 + 启动日志零激活失败。
+
 ## v0.6.0 实测（store 压缩 / 字节上限配置 / 交付物下载，2026-12-17）
 
 用例文件 `test/e2e/v06.e2e.test.mjs`，6 条（`[39]`–`[44]`）。`kind=deliverable` 的成功路径靠夹具事件：
@@ -151,7 +161,7 @@ main 会话的 v4 日志在 header 帧后追加一个 `deliverables/presented` �
   说明开关只影响客户端注册，不影响宿主路由/围栏/鉴权/重启；boot-smoke 的 4 行矩阵本就含两种 filesTree 模式。
 - 所有 marker 断言同时检查 boot 日志 `did not activate` 为 0、无 `Failed to load plugins`。
 
-## e2e 用例清单（56 条：下载 23 + v0.4.0 13 + v0.5.0 11 + v0.6.0 6 + 重启持久化 3；另 3 条 filesTree marker）
+## e2e 用例清单（57 条：下载 23 + v0.4.0 13 + v0.5.0 11 + v0.6.0 6 + v0.8.0 1 + 重启持久化 3；另 3 条 filesTree marker）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -187,6 +197,7 @@ main 会话的 v4 日志在 header 帧后追加一个 `deliverables/presented` �
 | 15–27 | **v0.4.0 多选 / exclude / 预检头** | 见 v0.4.0 一节表格（13 条） |
 | 28–38 | **v0.5.0 Range / kind=list / maxEntries** | 见 v0.5.0 一节表格（11 条） |
 | 39–44 | **v0.6.0 store 压缩 / 字节上限配置 / deliverable** | 见 v0.6.0 一节表格（6 条） |
+| 45 | **v0.8.0 changed 成功路径（QA 替身）** | 见 v0.8.0 一节 |
 
 ## 就绪与稳定性（本轮修的两处）
 
