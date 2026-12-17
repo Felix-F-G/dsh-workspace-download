@@ -1,0 +1,197 @@
+/**
+ * v0.4.0 client contract tests: the filter row, the exclusion rules and the
+ * large-archive confirmation (SPEC 2.9 / 2.10).
+ */
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+import {
+  createFetch,
+  createTranslator,
+  findAll,
+  findByProp,
+  headResponse,
+  loadBundle,
+  render,
+} from './harness.mjs'
+
+const restores = []
+afterEach(() => {
+  for (const restore of restores.splice(0).reverse()) restore()
+})
+
+function seam() {
+  const { plugin } = loadBundle()
+  return plugin.__test
+}
+
+test('filter: case-insensitive substring over the entry name', () => {
+  const { normalizeFilter, matchesFilter, filterEntries } = seam()
+  assert.equal(normalizeFilter('  DocS '), 'DocS')
+  assert.equal(normalizeFilter(undefined), '')
+  assert.equal(matchesFilter('README.md', 'read'), true)
+  assert.equal(matchesFilter('README.md', 'zip'), false)
+  assert.equal(matchesFilter('README.md', ''), true)
+  const entries = [{ name: 'docs' }, { name: 'README.md' }, { name: 'package.json' }]
+  assert.deepEqual(filterEntries(entries, 'read').map((entry) => entry.name), ['README.md'])
+  assert.deepEqual(filterEntries(entries, ''), entries)
+  assert.deepEqual(filterEntries(entries, 'nope'), [])
+})
+
+test('exclude: defaults are the three common noise directories', () => {
+  const { defaultExcludeConfig, DEFAULT_EXCLUDE_SEGMENTS } = seam()
+  assert.deepEqual([...DEFAULT_EXCLUDE_SEGMENTS], ['node_modules', '.git', '__pycache__'])
+  const config = defaultExcludeConfig()
+  assert.deepEqual(config.excluded, ['node_modules', '.git', '__pycache__'])
+  assert.deepEqual(config.custom, [])
+})
+
+test('exclude: only single segment names are accepted', () => {
+  const { isExcludeSegment, normalizeExcludeList } = seam()
+  assert.equal(isExcludeSegment('node_modules'), true)
+  assert.equal(isExcludeSegment('.git'), true)
+  for (const bad of ['', 'a/b', 'a\\b', '.', '..', 'a\u0000b', 42, null]) {
+    assert.equal(isExcludeSegment(bad), false, `rejects ${JSON.stringify(bad)}`)
+  }
+  assert.deepEqual(normalizeExcludeList(['.git', '.git', 'bad/name', 'node_modules']), ['.git', 'node_modules'])
+  assert.deepEqual(normalizeExcludeList(undefined), [])
+})
+
+test('exclude: config normalisation keeps custom names out of the defaults', () => {
+  const { normalizeExcludeConfig, defaultExcludeConfig } = seam()
+  assert.deepEqual(normalizeExcludeConfig(undefined), defaultExcludeConfig())
+  assert.deepEqual(normalizeExcludeConfig({ excluded: ['node_modules'], custom: ['dist', 'node_modules', 'bad/x'] }), {
+    excluded: ['node_modules'],
+    custom: ['dist'],
+  })
+})
+
+test('exclude: the URL carries repeated exclude segments after the paths', () => {
+  const { downloadUrl } = seam()
+  const url = downloadUrl({
+    sessionId: 'session-1',
+    paths: ['/workspace/a', '/workspace/b'],
+    kind: 'zip',
+    exclude: ['node_modules', '.git'],
+  })
+  const parsed = new URL(`http://x/${url}`)
+  assert.deepEqual(parsed.searchParams.getAll('path'), ['/workspace/a', '/workspace/b'])
+  assert.deepEqual(parsed.searchParams.getAll('exclude'), ['node_modules', '.git'])
+  assert.equal(parsed.searchParams.get('kind'), 'zip')
+})
+
+test('precheck: confirmation is requested above the entry or byte thresholds only', () => {
+  const { needsPrecheckConfirmation, PRECHECK_ENTRY_THRESHOLD, PRECHECK_BYTES_THRESHOLD } = seam()
+  assert.equal(needsPrecheckConfirmation({ entries: PRECHECK_ENTRY_THRESHOLD, totalBytes: 0 }), false)
+  assert.equal(needsPrecheckConfirmation({ entries: PRECHECK_ENTRY_THRESHOLD + 1, totalBytes: 0 }), true)
+  assert.equal(needsPrecheckConfirmation({ entries: 0, totalBytes: PRECHECK_BYTES_THRESHOLD }), false)
+  assert.equal(needsPrecheckConfirmation({ entries: 0, totalBytes: PRECHECK_BYTES_THRESHOLD + 1 }), true)
+  // No statistics headers (older host): download directly.
+  assert.equal(needsPrecheckConfirmation({ entries: undefined, totalBytes: undefined }), false)
+  assert.equal(needsPrecheckConfirmation(undefined), false)
+})
+
+test('preflight reads the statistics headers and passes exclude to the request', async () => {
+  const { requestDownload } = seam()
+  const fetchImpl = createFetch(() => headResponse(200, {
+    'x-workspace-download-entries': '12',
+    'x-workspace-download-total-bytes': '2048',
+    'x-workspace-download-excluded': '3',
+    'content-disposition': 'attachment; filename="selection.zip"',
+  }))
+  const result = await requestDownload({
+    sessionId: 'session-1',
+    paths: ['/workspace/a', '/workspace/b'],
+    kind: 'zip',
+    exclude: ['node_modules'],
+    fetchImpl,
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.entries, 12)
+  assert.equal(result.totalBytes, 2048)
+  assert.equal(result.excluded, 3)
+  assert.equal(fetchImpl.calls.length, 1)
+  const url = new URL(fetchImpl.calls[0].url, 'http://x/')
+  assert.deepEqual(url.searchParams.getAll('exclude'), ['node_modules'])
+  assert.deepEqual(url.searchParams.getAll('path'), ['/workspace/a', '/workspace/b'])
+  assert.equal(fetchImpl.calls[0].init.method, 'HEAD')
+})
+
+test('filter row renders the query and clears on Escape', () => {
+  const { FilterRow } = seam()
+  const t = (key) => key
+  const changes = []
+  const tree = render(FilterRow({
+    t,
+    kind: 'pane',
+    value: 'read',
+    onChange: (value) => changes.push(value),
+  }))
+  const input = findByProp(tree, 'data-workspace-download', 'filter-input')[0]
+  assert.equal(input.props.value, 'read')
+  input.props.onKeyDown({ key: 'Escape' })
+  assert.deepEqual(changes, [''])
+  assert.ok(findByProp(tree, 'data-workspace-download', 'filter-clear').length === 1)
+})
+
+test('exclude panel renders the defaults and custom entries with toggles', () => {
+  const { ExcludePanel } = seam()
+  const t = (key) => key
+  const tree = ExcludePanel({
+    t,
+    exclude: {
+      items: [
+        { name: 'node_modules', enabled: true },
+        { name: '.git', enabled: true },
+        { name: '__pycache__', enabled: false },
+        { name: 'dist', enabled: false },
+      ],
+    },
+    draft: '',
+    onToggle: () => {},
+    onRemove: () => {},
+    onDraftChange: () => {},
+    onAdd: () => {},
+  })
+  const boxes = []
+  const visit = (node) => {
+    if (node === null || node === undefined || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const child of node) visit(child); return }
+    if (node.type === 'input' && node.props?.type === 'checkbox') boxes.push(node)
+    visit(node.props?.children)
+    visit(node.props?.footer)
+  }
+  visit(tree)
+  assert.equal(boxes.length, 4)
+  assert.equal(boxes.filter((node) => node.props.checked).length, 2)
+})
+
+test('confirm download renders the message and the two actions', () => {
+  const { ConfirmDownload } = seam()
+  const t = (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`)
+  const calls = []
+  const tree = render(ConfirmDownload({
+    t,
+    state: { status: 'confirm', entries: 6000, totalBytes: 2048, url: 'api/x', filename: 'selection.zip' },
+    onConfirm: () => calls.push('confirm'),
+    onCancel: () => calls.push('cancel'),
+  }))
+  // The Modal wrapper is a primitive; read the message and the footer buttons off the
+  // element tree the component returned (the fake renderer does not descend into a
+  // primitive's `footer` prop).
+  const message = findByProp(tree, 'data-workspace-download', 'precheck-message')[0]
+  assert.match(message.props.children, /precheck\.message/)
+  const buttons = tree.props.footer.props.children
+  const labels = buttons.map((node) => node.props.children)
+  assert.ok(labels.includes('precheck.confirm'))
+  assert.ok(labels.includes('precheck.cancel'))
+  for (const button of buttons) {
+    if (button.props.children === 'precheck.confirm') button.props.onClick()
+    if (button.props.children === 'precheck.cancel') button.props.onClick()
+  }
+  assert.deepEqual(calls, ['cancel', 'confirm'])
+})
+
+test('confirm download renders nothing outside the confirm state', () => {
+  const { ConfirmDownload } = seam()
+  assert.equal(ConfirmDownload({ t: (key) => key, state: { status: 'idle' } }), null)
+})
