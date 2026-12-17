@@ -401,7 +401,7 @@ test('[21] default excludes shrink the whole-workspace archive the same way', as
   const response = await request(url)
   assert.equal(response.status, 200, `whole workspace with defaults must be 200; got ${response.status}\nrepro: ${repro(url)}`)
   const model = walkArchive(WORKSPACE, { exclude: DEFAULTS })
-  assert.deepEqual(expectedStats(model), { entries: 24, totalBytes: 71, skippedSymlinks: 2, excluded: 7 }, 'model anchor: workspace with default excludes')
+  assert.deepEqual(expectedStats(model), { entries: 35, totalBytes: 99, skippedSymlinks: 5, excluded: 7 }, 'model anchor: workspace with default excludes')
   assertZip(response, model, 'v04-workspace-default-excludes')
   assert.ok(!model.entries.some((entry) => entry === 'node_modules/' || entry === 'tree/node_modules/' || entry === 'tree/.git/' || entry === 'tree/__pycache__/'), 'default-excluded names must be gone at every depth')
 

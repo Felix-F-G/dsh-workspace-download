@@ -295,14 +295,15 @@ E2E_SECTION=$(awk '/^== phase 6\/7: download suite/{flag=1} /^== phase 6d\/7:/{f
 PASS_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 FAIL_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
 SKIP_COUNT=$(printf '%s' "$E2E_SECTION" | grep -Eo 'ℹ skipped [0-9]+' | awk '{s+=$3} END {print s+0}')
-CASES=$(printf '%s' "$E2E_SECTION" | grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' | tr -d ' ')
+# Deduplicate: a failed case is listed twice (inline ✖ and again under "failing tests:").
+CASES=$(printf '%s' "$E2E_SECTION" | grep -Eo '^(✔|✖) \[[0-9]+[a-z]?\]' | sort -u | wc -l | tr -d ' ')
 MARKER_SECTION=$(awk '/^== phase 6d\/7:/{flag=1} /^== phase 6e\/7:/{flag=0} /^== phase 7\/7:/{flag=0} flag' "$LOG")
 MARKER_PASS=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 MARKER_FAIL=$(printf '%s' "$MARKER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
 TAKEOVER_SECTION=$(awk '/^== phase 6e\/7:/{flag=1} /^== phase 7\/7:/{flag=0} flag' "$LOG")
 TAKEOVER_PASS=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ pass [0-9]+' | awk '{s+=$3} END {print s+0}')
 TAKEOVER_FAIL=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo 'ℹ fail [0-9]+' | awk '{s+=$3} END {print s+0}')
-TAKEOVER_CASES=$(printf '%s' "$TAKEOVER_SECTION" | grep -cE '^(✔|✖) \[[0-9]+[a-z]?\]' | tr -d ' ')
+TAKEOVER_CASES=$(printf '%s' "$TAKEOVER_SECTION" | grep -Eo '^(✔|✖) \[[0-9]+[a-z]?\]' | sort -u | wc -l | tr -d ' ')
 strip_summary() { grep -Eo 'ℹ (tests|pass|fail|skipped) [0-9]+' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//'; }
 PREFLIGHT_HOST_SUMMARY=$(strip_summary "$PREFLIGHT_DIR/host.out")
 PREFLIGHT_CLIENT_SUMMARY=$(strip_summary "$PREFLIGHT_DIR/client.out")

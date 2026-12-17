@@ -314,6 +314,8 @@ const manifest = {
     v5KnownMtimeMs: 1700000000000,
   },
   symlinksInTree: 3,
+  // Whole-workspace scans cover tree (3 symlinks) + v5 (3 symlinks).
+  symlinksInWorkspace: 6,
   // v0.4.0 fixtures: names the exclude / statistics-header cases pin.
   excludeFixture: {
     defaultExcludes: ['node_modules', '.git', '__pycache__'],

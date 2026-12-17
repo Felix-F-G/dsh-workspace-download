@@ -43,7 +43,7 @@ const skipReason = process.env[INSTANCE_ENV]
   : 'e2e needs a running isolated instance: run ./scripts/qa-e2e.sh (sets QA_BASE_URL)'
 
 const INSTANCE = Boolean(process.env[INSTANCE_ENV])
-const fx = INSTANCE ? fixtures() : { root: ROOT, workspace: {}, main: {}, limits: {}, files: {}, symlinksInTree: 0, limitsFixture: {} }
+const fx = INSTANCE ? fixtures() : { root: ROOT, workspace: {}, main: {}, limits: {}, files: {}, symlinksInTree: 0, symlinksInWorkspace: 0, limitsFixture: {} }
 const MAIN = fx.main.sessionId
 const LIMITS_SESSION = fx.limits.sessionId
 /** Session whose cwd is the repository itself (the real GUI workspace root). */
@@ -228,7 +228,7 @@ test('[3] ZIP of the whole workspace passes unzip -t with the exact entry set', 
   const expected = expectedEntries(WORKSPACE)
   assert.deepEqual(new Set(entries), expected, `entry set mismatch\nactual=${JSON.stringify(entries)}\nexpected=${JSON.stringify([...expected])}\nrepro: unzip -Z1 ${zipPath}`)
   assertEntryOrder(entries)
-  assert.equal(response.header('x-workspace-download-skipped-symlinks'), String(fx.symlinksInTree), 'symlink skip count header must report both skipped links')
+  assert.equal(response.header('x-workspace-download-skipped-symlinks'), String(fx.symlinksInWorkspace ?? fx.symlinksInTree), 'symlink skip count header must report every skipped link in the workspace (tree + v5)')
   console.log(`[evidence] zip whole workspace: unzip -t ok, entries=${entries.length}, skipped-symlinks=${response.header('x-workspace-download-skipped-symlinks')}, filename*=UTF-8''${parseDisposition(response.header('content-disposition')).extended}`)
 
   const extractDir = path.join(ARTIFACTS, 'workspace-extract')

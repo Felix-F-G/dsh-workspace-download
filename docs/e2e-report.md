@@ -1,25 +1,25 @@
-# e2e 报告 — dsh-workspace-download（v0.4.0：多选 / exclude / 预检头 + 启动门禁 + filesTree boot marker）
+# e2e 报告 — dsh-workspace-download（v0.5.0：Range / kind=list / maxEntries + 启动门禁 + filesTree boot marker）
 
 > 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**、
-> `filesTree` 开关的 boot marker 实测与 v0.4.0 宿主特性实测。任何人不装浏览器、不碰真实 profile，
+> `filesTree` 开关的 boot marker 实测与 v0.4.0/v0.5.0 宿主特性实测。任何人不装浏览器、不碰真实 profile，
 > 按下面命令即可复现。
 >
 > 环境：Pod（Linux）+ Node 24 + DSH `0.2.1-rc.3`；无浏览器，浏览器侧由 `test/client/`
 > 契约测试 + `test/client/boot-smoke.mjs` 真实运行时冒烟覆盖，本报告覆盖「门禁 → 宿主路由 →
-> 组合 → 重启持久化 → 客户端 bundle 可加载 → filesTree 开关 → 多选/exclude/预检头」。
+> 组合 → 重启持久化 → 客户端 bundle 可加载 → filesTree 开关 → 多选/exclude/预检头 → Range/list/maxEntries」。
 
 ## 一句话结论
 
-**preflight 3 条门禁全过；e2e（安全态）39/39 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**（提交 `ad0bb60`）。
-其中 v0.4.0 新增 13 条（`[15]`–`[27]`：多选、exclude、预检统计头、HEAD 零读取、排除后上限豁免）全部通过；
-含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化。
-`filesTree` 改 patch 后**不需要重启实例**（同一 PID 下 HMR 生效，约 2–3s 后页面 marker 变化），跑完 patch 自动恢复 `[]`。
+**preflight 3 条门禁全过；e2e（安全态）50/50 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**。
+v0.5.0 新增 11 条（`[28]`–`[38]`：Range 206/416/忽略/HEAD、`kind=list` 明细、`maxEntries` 配置与非法值回退）全部通过；
+v0.4.0 的 13 条与既有用例保持全绿（含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化）。
+`filesTree` 与 `maxEntries` 改 patch 后**不需要重启实例**（同一 PID 下 HMR 生效，约 1–3s 后页面/列表变化），跑完 patch 自动恢复 `[]`。
 
 ## 怎么复现
 
 ```bash
 cd DSH-Plugin
-QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 26 + v0.4.0 13 用例 → 重启 → marker 3 → takeover 重跑 39 → 停止
+QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 下载 23 + v0.4.0 13 + v0.5.0 11 → 重启 → marker 3 → takeover 重跑 39 → 停止
 QA_E2E_TAKEOVER_RERUN=0 ./scripts/qa-e2e.sh  # 跳过 takeover 重跑（默认开启）
 cat "$QA_DIR/e2e-report.md"            # 本次运行的机器报告（默认 /tmp/dsh-wd-qa/e2e-report.md）
 cat docs/e2e-report.latest.md          # 同一份机器报告在仓库内的镜像（每次运行覆盖）
@@ -83,6 +83,30 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 2. 本 Pod 的 `/tmp` 是 NFS，主机负载 130 时 20001 条目预扫描从 5 s 慢到 128 s+（server CPU 空闲，纯 NFS 元数据延迟）。因此 `[5b]` 的超时放宽到 480 s；`[27]` 不重复做第二次全量扫描，用 `[5b]` 413 + 排除后 200 成对证明豁免。
 3. `[23]` 的一个观察：`exclude=hello.txt` 时顶层显式选中的 `hello.txt` 与扫描到的 `tree/hello.txt` 不构成同名碰撞（顶层名 `hello.txt` vs `tree/hello.txt` 不同），符合 SPEC。
 
+## v0.5.0 实测（Range / kind=list / maxEntries，2026-12-17）
+
+用例文件 `test/e2e/v05.e2e.test.mjs`，11 条（`[28]`–`[38]`）。
+
+| # | 覆盖点 | 关键断言 |
+|---|---|---|
+| 28 | Range 206 各形式 | `bytes=0-3`、`2-`、`-3`、`0-999`（end 钳制）、`BYTES=0-3`（单位大小写）、`-100`（suffix ≥ total = 整文件）、`5-5`：206 + `content-range: bytes s-e/total` + `content-length` + `accept-ranges: bytes` + 与源文件字节一致；普通 200 也带 `accept-ranges: bytes`；`kind=file`/绝对路径/`kind=auto`/嵌套文件同一分支 |
+| 29 | 416 | `start>=total`、`end<start`、`bytes=-0`、空文件上任何合法 Range → 416 + `content-range: bytes */total` + `accept-ranges: bytes` + JSON `range-not-satisfiable`；HEAD 同头无 body |
+| 30 | 忽略 Range | 语法非法（`bytes=abc`、`items=0-3`、`bytes=`、`bytes=--`）与多段（`bytes=0-3,5-6`、`bytes=5-2,8-9`）→ 200 完整文件；目录 ZIP 与多选 ZIP 带 Range → 200 完整归档（`unzip -t` 通过） |
+| 31 | HEAD + Range | 206/416/200 头与 GET 一致、无 body；ZIP HEAD + Range → 200 无 `content-range` |
+| 32 | 约束不变 | 600 MiB 稀疏文件带 `bytes=0-0` 仍 413（`limit=512MiB`）；匿名 Range 401；工作区外单文件按预览权限 206（`bytes 0-2/7`） |
+| 33 | kind=list 明细 | JSON `{path, entries, truncated}`；`path` = 规范绝对路径；名称 code-point 序（`B.txt` < `Z.txt` < `a.txt` < `中文.txt`）；`size` 仅 `type=file`（符号链接按目标类型：指向文件→file+目标大小、指向目录→directory、断链→other 且无 mtimeMs）；`known.txt` 的 `mtimeMs` 精确 = 1700000000000；`link-to-file`/`link-to-dir` 的 mtimeMs 等于目标；`no-store`+`nosniff`+`content-length`，无任何 `x-workspace-download-*`；`tree` 列表 10 条、`escape-link.txt` 报 file(7) |
+| 34 | list 围栏/错误/HEAD | 越界目录（相对/`..`/绝对）403 `outside-workspace`、不存在 404、文件与符号链接 409 `not-directory`、两 path（含重复）400 `invalid-params`；HEAD 同判定无 body；HEAD 200 与 GET 同 `content-type`/`content-length` |
+| 35 | list 忽略 exclude/Range | 带 exclude 与不带返回完全相同的 JSON（`node_modules` 照常列出）；带 Range（含不可满足值）仍 200 完整 JSON |
+| 36 | maxEntries=5（HMR，不重启） | 列表截断为前 5 个 code-point 名称且 `truncated: true`；tree 列表截断 5、1 子项目录不截断；v5/tree/multi ZIP → 413 `limit: 5`；HEAD ZIP 413 无统计头；被 exclude 的 6 条不计数（剩 3 条 → 200，excluded=6, skipped=3）；单文件下载不受影响；`maxEntries=1` → `limit: 1`；`maxEntries=11` → 12 子项列表截断为 11 但 10 条目的 v5 ZIP 仍 200（列表按直接子项、ZIP 按归档条目） |
+| 37 | maxEntries + filesTree 并存 | 同一条 config 写 `filesTree: takeover` + `maxEntries: 5` → boot marker `{"filesTree":"takeover"}` 且列表截断 5，同一次 HMR 生效；恢复 `[]` 后 marker 回 safe、列表回 12 条 |
+| 38 | 非法 maxEntries | `0`、`70000`、`"abc"`、`null`、`-1`、`3.5`：每个都先切到 5（截断）再切非法值，列表回到 12 条不截断、v5/tree ZIP 200（默认上限生效）、PID 不变、日志零激活失败；恢复 `[]` |
+
+**发现/备注**：
+1. 无功能缺陷（Range 的钳制/忽略/416 语义、list 的类型/排序/mtime、maxEntries 的 HMR 生效与非法值回退都与 SPEC 一致）。
+2. **日志 warn 可见性**：非法 `maxEntries`（以及非法 `filesTree`）时插件调用 `ctx.logger.warn`（单测 `test/host/index.test.mjs` 已断言），但 web 组合默认**不把插件 logger.warn 输出到 stderr / `dsh.log`**（`dsh-app-boot` 的 exporter 只在启动失败时导出 warn/error）。实测 `maxEntries: 0` 与 `filesTree: bogus` 重启后日志均无该告警，而回退行为正确。若要日志可见，需要宿主/组合侧加 exporter 或改用 console.warn——本套件因此断言「回退行为 + 启动日志零激活失败」，不把 warn 行当 e2e 断言。请 lead 决定是否提给 host-dev。
+3. 边界观察：`maxEntries=11` 时 v5 列表截断（12 个直接子项）但 ZIP 200（10 个归档条目）——列表上限按直接子项、ZIP 上限按归档条目，同一配置两种口径，与 SPEC §2.13 一致。
+4. 新增 v5 夹具后，整工作区扫描的符号链接数 3 → 6、默认排除后的统计变为 35 条目/99 B/excluded=7（已更新既有 `[3]`/`[21]` 锚点；v5 自身无默认排除名）。
+
 ## filesTree 开关实测（boot marker，2026-12-16）
 
 `filesTree` 之前是空操作（客户端 boot 图不携带 config）；现在宿主经 `webserver/index-inject`
@@ -105,7 +129,7 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
   说明开关只影响客户端注册，不影响宿主路由/围栏/鉴权/重启；boot-smoke 的 4 行矩阵本就含两种 filesTree 模式。
 - 所有 marker 断言同时检查 boot 日志 `did not activate` 为 0、无 `Failed to load plugins`。
 
-## e2e 用例清单（39 条：下载 23 + v0.4.0 13 + 重启持久化 3；另 3 条 filesTree marker）
+## e2e 用例清单（50 条：下载 23 + v0.4.0 13 + v0.5.0 11 + 重启持久化 3；另 3 条 filesTree marker）
 
 | # | 用例 | 断言要点 |
 |---|---|---|
@@ -138,7 +162,8 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 | 12 | 默认配置 boot marker | HTML 含 `{"filesTree":"safe"}`、HTML 不含 STATE 全局、bundle 含 STATE 标记、启动日志干净 |
 | 13 | takeover 实时切换 | 写 takeover patch **不重启**，同一 PID 下 marker 变 `{"filesTree":"takeover"}`；bundle 仍 200；宿主路由 200 / 围栏 403 / 匿名 401 不变；日志干净 |
 | 14 | 恢复默认 | 显式 safe → `{"filesTree":"safe"}`；恢复 `[]` → safe；patch 文件确为 `[]` |
-| 15–27 | **v0.4.0 多选 / exclude / 预检头** | 见上一节表格（13 条） |
+| 15–27 | **v0.4.0 多选 / exclude / 预检头** | 见 v0.4.0 一节表格（13 条） |
+| 28–38 | **v0.5.0 Range / kind=list / maxEntries** | 见 v0.5.0 一节表格（11 条） |
 
 ## 就绪与稳定性（本轮修的两处）
 
@@ -154,7 +179,8 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 1. **工作区**（`$QA_DIR/`）：`workspace/`（会话 `main`：中文名、嵌套、空目录、3 个符号链接；v0.4.0 起 `tree/` 加
    `node_modules`×2、`.git`×2、`__pycache__`、`subnode_modules/keep.txt`、名为 `node_modules` 的符号链接；`v4/` 多选树）、
    `workspace-limits/`（会话 `limits`：600 MiB 稀疏、3×1 GiB 稀疏目录、20001 条目目录、`unreadable/` 含 mode 000 文件）、
-   `outside/`（围栏用例）。
+   `outside/`（围栏用例）；v0.5.0 起 `workspace/v5/` 是 Range/list 夹具（code-point 命名、空文件、指向文件/目录的符号链接、
+   断链、mtime 钉在 1700000000000 的 `known.txt`、`dir-a/`+`dir-b/`）。
 2. **session fixture**：会话存储是 `<DSH_HOME>/sessions/<projectKey>/<encoded-id>/session.v4.jsonl.zstd`，文件为多帧 zstd
    拼接，第一帧即 header 行（`{"type":"session","version":4,"id":…,"cwd":…}`）。`scripts/qa-fixtures.mjs`
    用 `zlib.zstdCompressSync(header+"\n", { params: { ZSTD_c_checksumFlag: 1 } })` 写一帧，并用
@@ -177,3 +203,5 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 2. **combo bundle 匿名可 200**：与 DSH 内置插件一致（静态资源），`/api/*` 仍严格 cookie 门禁。
 3. **MAX_ENTRIES 用例默认跳过**：需 `QA_E2E_MANY=1` 才执行（夹具建一次数分钟）。
 4. **QA 数据根在工作区外**：`/tmp/dsh-wd-qa`，避免夹具污染真实工作区下载；不要把它改回仓库内。
+5. **插件 logger.warn 不落到 dsh.log**（见 v0.5.0 一节）：非法配置的回退行为已 e2e 验证，warn 调用由宿主单测覆盖；若要在日志中看到告警需宿主侧改导出通道。
+6. **NFS `/tmp` 上的 20001 条目扫描**：安静时 5s、主机高负载时 128s+；`[5b]` 超时已放宽到 480s。
