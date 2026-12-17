@@ -153,16 +153,27 @@ export const CONTEXT_ALLOWED_PROPERTIES = new Set(['get', 'inject', 'effect', 'l
  * `ctx.get` and the mixins the plugin legitimately uses are readable. This is the
  * regression fence for the QA finding that property access silently worked in the
  * earlier, permissive doubles.
- * @param options - `fs`, `sessions`, `sessionPersistence`, `workspaceRoot`, and `logger`.
+ * @param options - `fs`, `sessions`, `sessionPersistence`, `workspaceRoot`, `logger`,
+ *   `sessionQuery`, `workspaceChanges`, and `workspaceFiles` (v0.6.0 services).
  * @returns a context proxy plus a `services` map for assertions.
  */
-export function createFakeContext({ fs, sessions, sessionPersistence, workspaceRoot, logger } = {}) {
+export function createFakeContext({
+  fs,
+  sessions,
+  sessionPersistence,
+  workspaceRoot,
+  logger,
+  sessionQuery,
+  workspaceChanges,
+} = {}) {
   const services = {}
   if (fs !== undefined) services.fs = fs
   if (sessions !== undefined) services.sessions = sessions
   if (sessionPersistence !== undefined) services.sessionPersistence = sessionPersistence
   if (workspaceRoot !== undefined) services.sandboxPolicy = { workspaceRoot }
   if (logger !== undefined) services.logger = logger
+  if (sessionQuery !== undefined) services.sessionQuery = sessionQuery
+  if (workspaceChanges !== undefined) services.workspaceChanges = workspaceChanges
   const target = {
     /** Cordis service reader without an inject requirement. */
     get: (name) => services[name],

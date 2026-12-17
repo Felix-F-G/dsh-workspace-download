@@ -16,6 +16,8 @@ import { test } from 'node:test'
 import {
   apply,
   BOOT_MARKER_GLOBAL,
+  configuredByteLimit,
+  configuredLimits,
   configuredMaxEntries,
   DOWNLOAD_PATH,
   FILES_TREE_MODES,
@@ -24,7 +26,13 @@ import {
   isAcceptedFilesTreeValue,
   name,
 } from '../../lib/index.js'
-import { MAX_CONFIGURED_ENTRIES, MAX_ENTRIES } from '../../lib/download-route.js'
+import {
+  MAX_CONFIGURED_BYTES,
+  MAX_CONFIGURED_ENTRIES,
+  MAX_ENTRIES,
+  MAX_FILE_BYTES,
+  MAX_TOTAL_BYTES,
+} from '../../lib/download-route.js'
 import { serviceOf } from '../../lib/services.js'
 import { createFakeContext, createLocalFs } from './support/local-fs.mjs'
 
@@ -426,4 +434,92 @@ test('apply still registers the boot marker alongside a maxEntries config', () =
   const { ctx, warnings } = fakeHost({ fs: createLocalFs() })
   assert.doesNotThrow(() => apply(ctx, { filesTree: 'takeover', maxEntries: 7 }))
   assert.equal(warnings.length, 0)
+})
+
+// --- v0.6.0 §2.14: maxFileBytes / maxTotalBytes configuration ----------------
+
+test('configuredByteLimit validates 1..2^53-1 and falls back with a warning', () => {
+  const { ctx, warnings } = fakeHost()
+  assert.equal(configuredByteLimit(ctx, undefined, 'maxFileBytes', MAX_FILE_BYTES), MAX_FILE_BYTES)
+  assert.equal(configuredByteLimit(ctx, {}, 'maxTotalBytes', MAX_TOTAL_BYTES), MAX_TOTAL_BYTES)
+  assert.equal(warnings.length, 0)
+  assert.equal(configuredByteLimit(ctx, { maxFileBytes: 1 }, 'maxFileBytes', MAX_FILE_BYTES), 1)
+  assert.equal(configuredByteLimit(ctx, { maxFileBytes: 1024 }, 'maxFileBytes', MAX_FILE_BYTES), 1024)
+  assert.equal(configuredByteLimit(ctx, { maxTotalBytes: MAX_CONFIGURED_BYTES }, 'maxTotalBytes', MAX_TOTAL_BYTES), MAX_CONFIGURED_BYTES)
+  assert.equal(warnings.length, 0, 'valid values never warn')
+  for (const invalid of [0, -1, 1.5, '1024', Number.NaN, null, MAX_CONFIGURED_BYTES + 1]) {
+    const before = warnings.length
+    assert.equal(configuredByteLimit(ctx, { maxFileBytes: invalid }, 'maxFileBytes', MAX_FILE_BYTES), MAX_FILE_BYTES, JSON.stringify(invalid))
+    assert.equal(warnings.length, before + 1, JSON.stringify(invalid))
+    assert.match(warnings.at(-1), /maxFileBytes config value must be an integer between 1 and 9007199254740991/u)
+  }
+})
+
+test('configuredLimits resolves all three caps independently', () => {
+  const { ctx, warnings } = fakeHost()
+  assert.deepEqual(configuredLimits(ctx, undefined), {
+    maxEntries: MAX_ENTRIES,
+    maxFileBytes: MAX_FILE_BYTES,
+    maxTotalBytes: MAX_TOTAL_BYTES,
+  })
+  assert.equal(warnings.length, 0)
+  assert.deepEqual(configuredLimits(ctx, { maxEntries: 5, maxFileBytes: 100, maxTotalBytes: 200 }), {
+    maxEntries: 5,
+    maxFileBytes: 100,
+    maxTotalBytes: 200,
+  })
+  assert.equal(warnings.length, 0)
+  // An invalid byte cap falls back on its own without disturbing the others.
+  assert.deepEqual(configuredLimits(ctx, { maxEntries: 7, maxFileBytes: 0, maxTotalBytes: 300 }), {
+    maxEntries: 7,
+    maxFileBytes: MAX_FILE_BYTES,
+    maxTotalBytes: 300,
+  })
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /maxFileBytes/u)
+})
+
+test('apply passes maxFileBytes and maxTotalBytes to the route handler', async () => {
+  const workspace = await mkdtempWorkspace()
+  await writeFile(join(workspace, 'five.txt'), '12345')
+  await writeFile(join(workspace, 'one.txt'), '1')
+  await writeFile(join(workspace, 'two.txt'), '22')
+  /** Build a strict host around the workspace. */
+  function host() {
+    return fakeHost({
+      fs: createLocalFs({ cwd: workspace }),
+      sessions: { get: () => ({ header: { cwd: workspace } }) },
+      workspaceRoot: workspace,
+    })
+  }
+  /** Issue a GET through the registered route. */
+  async function get(hosted, params) {
+    const url = new URL(`http://127.0.0.1${DOWNLOAD_PATH}`)
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value)
+    return hosted.registrations[0].fetch(new Request(url))
+  }
+  // maxFileBytes = 4 refuses the five-byte file with limit 4.
+  const fileCapped = host()
+  apply(fileCapped.ctx, { maxFileBytes: 4 })
+  assert.equal(fileCapped.warnings.length, 0)
+  const refused = await get(fileCapped, { sessionId: 's', path: 'five.txt' })
+  assert.equal(refused.status, 413)
+  assert.equal((await refused.json()).limit, 4)
+  assert.equal((await get(fileCapped, { sessionId: 's', path: 'one.txt' })).status, 200)
+  // maxTotalBytes = 2 refuses the three-byte directory archive with limit 2.
+  const totalCapped = host()
+  apply(totalCapped.ctx, { maxTotalBytes: 2 })
+  assert.equal(totalCapped.warnings.length, 0)
+  const dirRefused = await get(totalCapped, { sessionId: 's', path: '.', kind: 'zip' })
+  assert.equal(dirRefused.status, 413)
+  assert.equal((await dirRefused.json()).limit, 2)
+  // Invalid values warn and keep the defaults: the five-byte file and three-byte
+  // directory both fit the default caps.
+  const invalid = host()
+  apply(invalid.ctx, { maxFileBytes: 0, maxTotalBytes: '2' })
+  assert.equal(invalid.warnings.length, 2)
+  assert.match(invalid.warnings[0], /maxFileBytes/u)
+  assert.match(invalid.warnings[1], /maxTotalBytes/u)
+  assert.equal((await get(invalid, { sessionId: 's', path: 'five.txt' })).status, 200)
+  assert.equal((await get(invalid, { sessionId: 's', path: '.', kind: 'zip' })).status, 200)
 })

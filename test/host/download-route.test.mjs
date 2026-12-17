@@ -20,16 +20,19 @@ import {
   createDownloadHandler,
   DOWNLOAD_KINDS,
   DOWNLOAD_PATH,
+  MAX_CONFIGURED_BYTES,
   MAX_CONFIGURED_ENTRIES,
   MAX_ENTRIES,
   MAX_FILE_BYTES,
   MAX_TOTAL_BYTES,
+  normalizeByteLimit,
   normalizeMaxEntries,
   parseDownloadParams,
   parseRangeHeader,
   safeErrorMessage,
   SKIPPED_SYMLINKS_HEADER,
 } from '../../lib/download-route.js'
+import { crc32 } from '../../lib/zip.js'
 import { parseZip } from './support/zip-parse.mjs'
 import { createFakeContext, createLocalFs } from './support/local-fs.mjs'
 
@@ -316,7 +319,7 @@ test('parameter validation rejects missing, empty, NUL, and unknown kind', () =>
     assert.throws(() => parseDownloadParams(requestFor(params).url), /invalid-params|is required|must not be empty|control|kind/u)
   }
   const valid = parseDownloadParams(requestFor({ sessionId: 's', path: 'p' }).url)
-  assert.deepEqual(valid, { sessionId: 's', paths: ['p'], kind: 'auto', excludes: [] })
+  assert.deepEqual(valid, { sessionId: 's', paths: ['p'], kind: 'auto', excludes: [], compression: 'deflate' })
 })
 
 test('the target matrix matches SPEC.md §2.3', async () => {
@@ -1123,9 +1126,9 @@ test('multi-selection parameter validation: empty member and kind=file with repe
     /kind=file accepts exactly one path/u,
   )
   const parsed = parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', 'z.bin'], kind: 'zip' }).url)
-  assert.deepEqual(parsed, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'zip', excludes: [] })
+  assert.deepEqual(parsed, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'zip', excludes: [], compression: 'deflate' })
   const auto = parseDownloadParams(requestFor({ sessionId: 's', path: ['a.txt', 'z.bin'] }).url)
-  assert.deepEqual(auto, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'auto', excludes: [] })
+  assert.deepEqual(auto, { sessionId: 's', paths: ['a.txt', 'z.bin'], kind: 'auto', excludes: [], compression: 'deflate' })
 })
 
 // --- v0.4.0 §2.9: exclude ------------------------------------------------
@@ -1917,4 +1920,576 @@ test('normalizeMaxEntries accepts only integers in 1..65535', () => {
   assert.equal(normalizeMaxEntries(MAX_CONFIGURED_ENTRIES), MAX_CONFIGURED_ENTRIES)
   assert.equal(MAX_CONFIGURED_ENTRIES, 65535)
   assert.equal(MAX_ENTRIES, 20000)
+})
+
+// --- v0.6.0 §2.14: maxFileBytes / maxTotalBytes configuration ----------------
+
+test('normalizeByteLimit accepts only integers in 1..2^53-1', () => {
+  assert.equal(normalizeByteLimit(undefined), undefined)
+  assert.equal(normalizeByteLimit(0), undefined)
+  assert.equal(normalizeByteLimit(-1), undefined)
+  assert.equal(normalizeByteLimit(1.5), undefined)
+  assert.equal(normalizeByteLimit('5'), undefined)
+  assert.equal(normalizeByteLimit(Number.NaN), undefined)
+  assert.equal(normalizeByteLimit(MAX_CONFIGURED_BYTES + 1), undefined)
+  assert.equal(normalizeByteLimit(1), 1)
+  assert.equal(normalizeByteLimit(MAX_CONFIGURED_BYTES), MAX_CONFIGURED_BYTES)
+  assert.equal(MAX_CONFIGURED_BYTES, Number.MAX_SAFE_INTEGER)
+})
+
+test('maxFileBytes bounds single-file downloads and Range requests by the full size', async () => {
+  const { workspace, ctx } = await fixture({ fresh: true })
+  await writeFile(join(workspace, 'five.txt'), '12345')
+  const handler = createDownloadHandler(ctx, { maxFileBytes: 4 })
+  const refused = await handler(requestFor({ sessionId: 'session-1', path: 'five.txt' }))
+  assert.equal(refused.status, 413)
+  assert.equal((await errorBodyOf(refused)).limit, 4)
+  // A Range request still checks the FULL file size.
+  const ranged = await handler(
+    requestFor({ sessionId: 'session-1', path: 'five.txt' }, 'GET', undefined, { range: 'bytes=0-1' }),
+  )
+  assert.equal(ranged.status, 413)
+  assert.equal((await errorBodyOf(ranged)).limit, 4)
+  // A file at the cap is served, and the default (512 MiB) is untouched by a 4-byte cap.
+  const atCap = createDownloadHandler(ctx, { maxFileBytes: 5 })
+  const allowed = await atCap(requestFor({ sessionId: 'session-1', path: 'five.txt' }))
+  assert.equal(allowed.status, 200)
+  assert.equal(await allowed.text(), '12345')
+})
+
+test('maxTotalBytes bounds single-directory and multi-selection pre-scans', async () => {
+  const mib = 1024 * 1024
+  const fs = virtualFs({
+    type: 'directory',
+    children: {
+      dir: {
+        type: 'directory',
+        children: {
+          'a.bin': { type: 'file', size: 3 * mib },
+          'b.bin': { type: 'file', size: 3 * mib },
+        },
+      },
+      'c.bin': { type: 'file', size: 2 * mib },
+    },
+  })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  // Default 2 GiB admits the 8 MiB total; a 5 MiB cap refuses the directory alone…
+  const capped = createDownloadHandler(ctx, { maxTotalBytes: 5 * mib })
+  const single = await capped(requestFor({ sessionId: 's', path: '/virtual/dir', kind: 'zip' }))
+  assert.equal(single.status, 413)
+  assert.equal((await errorBodyOf(single)).limit, 5 * mib)
+  // …and the selection sums the top-level file too (3 + 3 + 2 = 8 MiB > 5 MiB).
+  const selection = await capped(
+    requestFor({ sessionId: 's', path: ['/virtual/dir', '/virtual/c.bin'], kind: 'zip' }),
+  )
+  assert.equal(selection.status, 413)
+  assert.equal((await errorBodyOf(selection)).limit, 5 * mib)
+  // A cap that covers the whole selection admits it.
+  const roomy = createDownloadHandler(ctx, { maxTotalBytes: 8 * mib })
+  const ok = await roomy(
+    requestFor({ sessionId: 's', path: ['/virtual/dir', '/virtual/c.bin'], kind: 'zip' }, 'HEAD'),
+  )
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers.get('x-workspace-download-total-bytes'), String(8 * mib))
+})
+
+test('the three configured caps are independent', async () => {
+  const fs = virtualFs({
+    type: 'directory',
+    children: {
+      'a.bin': { type: 'file', size: 3, content: 'abc' },
+      'b.bin': { type: 'file', size: 3, content: 'def' },
+    },
+  })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  // A tiny maxTotalBytes must not change the per-file cap, and a tiny maxFileBytes
+  // must not change the total cap.
+  const totalOnly = createDownloadHandler(ctx, { maxTotalBytes: 4 })
+  const totalRefused = await totalOnly(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }))
+  assert.equal(totalRefused.status, 413)
+  assert.equal((await errorBodyOf(totalRefused)).limit, 4)
+  const fileOnly = createDownloadHandler(ctx, { maxFileBytes: 2 })
+  const fileRefused = await fileOnly(requestFor({ sessionId: 's', path: '/virtual/a.bin' }))
+  assert.equal(fileRefused.status, 413)
+  assert.equal((await errorBodyOf(fileRefused)).limit, 2)
+  // The same 3-byte file inside a directory archive is not subject to maxFileBytes.
+  const dirArchive = await fileOnly(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }, 'HEAD'))
+  assert.equal(dirArchive.status, 200)
+  // A small maxEntries does not move the byte caps, and vice versa.
+  const entriesOnly = createDownloadHandler(ctx, { maxEntries: 1 })
+  assert.equal((await entriesOnly(requestFor({ sessionId: 's', path: '/virtual', kind: 'zip' }))).status, 413)
+  const byteCapped = createDownloadHandler(ctx, { maxEntries: 100, maxFileBytes: 2, maxTotalBytes: 100 })
+  const capRefused = await byteCapped(requestFor({ sessionId: 's', path: '/virtual/a.bin' }))
+  assert.equal(capRefused.status, 413)
+  assert.equal((await errorBodyOf(capRefused)).limit, 2)
+})
+
+// --- v0.6.0 §2.15: compression=store ---------------------------------------
+
+test('compression=store writes method-0 entries that unzip accepts', async () => {
+  const { workspace, handler } = await fixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: workspace, kind: 'zip', compression: 'store' }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'application/zip')
+  const bytes = await bodyOf(response)
+  const archive = parseZip(bytes)
+  const files = archive.entries.filter((entry) => !entry.name.endsWith('/'))
+  assert.ok(files.length > 0)
+  for (const entry of archive.entries) {
+    assert.equal(entry.method, 0, `${entry.name} is stored (method 0)`)
+    assert.equal(entry.localMethod, 0, `${entry.name} local header is stored`)
+    assert.equal(entry.compressedSize, entry.uncompressedSize, `${entry.name} stores its exact size`)
+    assert.equal(entry.crc, crc32(entry.content), `${entry.name} CRC matches its data`)
+  }
+  const byName = new Map(archive.entries.map((entry) => [entry.name, entry]))
+  assert.equal(byName.get('a.txt').content.toString('utf8'), 'alpha\n')
+  assert.equal(byName.get('z.bin').content.length, 4096)
+  assert.equal(byName.get('docs/中文名.txt').content.toString('utf8'), '中文内容\n')
+  if (hasUnzip()) {
+    const path = join(workspace, '..', 'store.zip')
+    await writeFile(path, bytes)
+    const result = spawnSync('unzip', ['-t', path], { encoding: 'utf8' })
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  }
+})
+
+test('compression=store applies to a multi-selection too', async () => {
+  const { handler } = await fixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', path: ['docs', 'a.txt'], kind: 'zip', compression: 'store' }),
+  )
+  const archive = await archiveOf(response)
+  assert.deepEqual(archive.entries.map((entry) => entry.name), ['docs/', 'docs/inner.txt', 'docs/中文名.txt', 'a.txt'])
+  for (const entry of archive.entries) {
+    assert.equal(entry.method, 0)
+    assert.equal(entry.compressedSize, entry.uncompressedSize)
+  }
+  assert.equal(archive.entries.find((entry) => entry.name === 'a.txt').content.toString('utf8'), 'alpha\n')
+})
+
+test('compression defaults to deflate and an invalid value is 400 for every kind', async () => {
+  const { handler } = await fixture()
+  const deflated = await handler(requestFor({ sessionId: 'session-1', path: 'docs', kind: 'zip' }))
+  const archive = parseZip(await bodyOf(deflated))
+  for (const entry of archive.entries.filter((candidate) => !candidate.name.endsWith('/'))) {
+    assert.equal(entry.method, 8, 'the default compression is deflate')
+  }
+  const explicit = await handler(
+    requestFor({ sessionId: 'session-1', path: 'docs', kind: 'zip', compression: 'deflate' }),
+  )
+  assert.equal(parseZip(await bodyOf(explicit)).entries.find((entry) => entry.name === 'inner.txt').method, 8)
+  for (const params of [
+    { sessionId: 'session-1', path: 'docs', kind: 'zip', compression: 'gzip' },
+    { sessionId: 'session-1', path: 'docs', kind: 'list', compression: 'gzip' },
+    { sessionId: 'session-1', path: 'a.txt', kind: 'file', compression: 'gzip' },
+  ]) {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await handler(requestFor(params, method))
+      assert.equal(response.status, 400, `${method} ${JSON.stringify(params)}`)
+      if (method === 'GET') assert.equal((await errorBodyOf(response)).error, 'invalid-params')
+    }
+  }
+})
+
+test('compression is ignored for kind=list, kind=file and HEAD keeps the same headers', async () => {
+  const { handler } = await fixture()
+  const list = await handler(
+    requestFor({ sessionId: 'session-1', path: 'docs', kind: 'list', compression: 'store' }),
+  )
+  assert.equal(list.status, 200)
+  assert.equal((await errorBodyOf(list)).entries.length, 2)
+  const file = await handler(
+    requestFor({ sessionId: 'session-1', path: 'a.txt', kind: 'file', compression: 'store' }),
+  )
+  assert.equal(file.status, 200)
+  assert.equal(file.headers.get('content-type'), 'application/octet-stream')
+  assert.equal(await file.text(), 'alpha\n')
+  const head = await handler(
+    requestFor({ sessionId: 'session-1', path: 'docs', kind: 'zip', compression: 'store' }, 'HEAD'),
+  )
+  assert.equal(head.status, 200)
+  assert.equal(head.body, null)
+  assert.equal(head.headers.get('content-type'), 'application/zip')
+  assert.equal(head.headers.get('x-workspace-download-entries'), '2', 'docs/ root is not an entry; two files')
+})
+
+// --- v0.6.0 §2.16: kind=deliverable ---------------------------------------
+
+/** Build the deliverable fixture: a workspace, an event table, and change summaries. */
+async function deliverableFixture() {
+  const base = await mkdtemp(join(tmpdir(), 'deliverable-'))
+  const workspace = join(base, 'ws')
+  const otherRoot = join(base, 'other-root')
+  const outside = join(base, 'outside')
+  await mkdir(join(workspace, 'out', 'sub'), { recursive: true })
+  await mkdir(otherRoot, { recursive: true })
+  await mkdir(outside, { recursive: true })
+  await writeFile(join(workspace, 'out', 'report.md'), 'report\n')
+  await writeFile(join(workspace, 'out', '中文.txt'), '中文内容\n')
+  await writeFile(join(workspace, 'out', 'sub', 'child.txt'), 'child\n')
+  await writeFile(join(workspace, 'b.txt'), 'from-session-cwd\n')
+  await writeFile(join(otherRoot, 'b.txt'), 'from-summary-cwd\n')
+  await writeFile(join(outside, 'secret.txt'), 'top secret\n')
+  await symlink(join(workspace, 'out', 'report.md'), join(workspace, 'out', 'link.md'))
+  const events = new Map([
+    [
+      'session-1:5',
+      {
+        target: {
+          seq: 5,
+          type: 'deliverables/presented',
+          data: {
+            turn: 1,
+            callId: 'call-1',
+            files: [
+              { path: 'out/report.md', description: 'report' },
+              { path: 'out/中文.txt' },
+              { path: 'out/sub' },
+              { path: 'out/link.md' },
+              { path: 'out/missing.txt' },
+            ],
+          },
+        },
+        session: { id: 'session-1', cwd: workspace },
+      },
+    ],
+    ['session-1:6', { target: { seq: 6, type: 'turn/start', data: { turn: 2 } }, session: { id: 'session-1', cwd: workspace } }],
+    [
+      'session-1:7',
+      {
+        target: { seq: 7, type: 'deliverables/presented', data: { turn: 1, callId: 'c', files: 'nope' } },
+        session: { id: 'session-1', cwd: workspace },
+      },
+    ],
+  ])
+  const readCalls = []
+  const sessionQuery = {
+    async readEvent(request, signal) {
+      readCalls.push(request)
+      signal?.throwIfAborted()
+      const event = events.get(`${request.sessionId}:${request.seq}`)
+      if (event === undefined) {
+        const error = new Error(`session "${request.sessionId}" has no event at seq ${request.seq}`)
+        error.code = 'SESSION_QUERY_EVENT_NOT_FOUND'
+        throw error
+      }
+      return event
+    },
+  }
+  const summaries = new Map([
+    [
+      'session-1:9',
+      {
+        turn: 3,
+        cwd: workspace,
+        files: [
+          { path: 'out/report.md', display: 'out/report.md', added: 1, deleted: 0 },
+          { path: 'out/sub', display: 'out/sub', added: 0, deleted: 0 },
+          { path: join(outside, 'secret.txt'), display: '../outside/secret.txt', added: 1, deleted: 0 },
+        ],
+        total: 3,
+        added: 2,
+        deleted: 0,
+      },
+    ],
+    [
+      'session-1:10',
+      {
+        turn: 4,
+        cwd: otherRoot,
+        files: [{ path: 'b.txt', display: 'b.txt', added: 1, deleted: 0 }],
+        total: 1,
+        added: 1,
+        deleted: 0,
+      },
+    ],
+  ])
+  const summaryCalls = []
+  const workspaceChanges = {
+    summary(sessionId, seq) {
+      summaryCalls.push({ sessionId, seq })
+      return summaries.get(`${sessionId}:${seq}`)
+    },
+  }
+  const fs = createLocalFs({ cwd: workspace })
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: (id) => (id === 'session-1' ? { header: { id, cwd: workspace } } : undefined) },
+    workspaceRoot: workspace,
+    sessionQuery,
+    workspaceChanges,
+  })
+  return {
+    workspace,
+    otherRoot,
+    outside,
+    fs,
+    ctx,
+    readCalls,
+    summaryCalls,
+    handler: createDownloadHandler(ctx),
+  }
+}
+
+test('kind=deliverable source=presented downloads the declared file', async () => {
+  const { workspace, readCalls, handler } = await deliverableFixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', seq: '5', index: '0', source: 'presented', kind: 'deliverable' }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+  assert.equal(response.headers.get('content-length'), '7')
+  assert.equal(response.headers.get('accept-ranges'), 'bytes')
+  assert.match(response.headers.get('content-disposition'), /^attachment; filename="report\.md"; filename\*=UTF-8''report\.md$/u)
+  assert.equal(await response.text(), 'report\n')
+  assert.deepEqual(readCalls, [{ sessionId: 'session-1', seq: 5, before: 0, after: 0 }], 'readEvent asks for the event only')
+  // A Chinese name and the resolved root (event session cwd) both work.
+  const chinese = await handler(
+    requestFor({ sessionId: 'session-1', seq: '5', index: '1', source: 'presented', kind: 'deliverable' }),
+  )
+  assert.equal(chinese.status, 200)
+  assert.match(chinese.headers.get('content-disposition'), /filename\*=UTF-8''%E4%B8%AD%E6%96%87\.txt$/u)
+  assert.equal(await chinese.text(), '中文内容\n')
+  assert.equal(workspace.length > 0, true)
+})
+
+test('kind=deliverable source=changed uses the summary cwd as the workspace root', async () => {
+  const { workspace, otherRoot, outside, summaryCalls, handler } = await deliverableFixture()
+  const response = await handler(
+    requestFor({ sessionId: 'session-1', seq: '9', index: '0', source: 'changed', kind: 'deliverable' }),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-disposition').includes('report.md'), true)
+  assert.equal(await response.text(), 'report\n')
+  assert.deepEqual(summaryCalls, [{ sessionId: 'session-1', seq: 9 }])
+  // The root is summary.cwd, not the session cwd: `b.txt` resolves under otherRoot.
+  const rooted = await handler(
+    requestFor({ sessionId: 'session-1', seq: '10', index: '0', source: 'changed', kind: 'deliverable' }),
+  )
+  assert.equal(rooted.status, 200)
+  assert.equal(await rooted.text(), 'from-summary-cwd\n')
+  assert.equal(otherRoot.length > 0 && workspace.length > 0, true)
+  // An absolute changed path outside the workspace keeps preview permission.
+  const outsideFile = await handler(
+    requestFor({ sessionId: 'session-1', seq: '9', index: '2', source: 'changed', kind: 'deliverable' }),
+  )
+  assert.equal(outsideFile.status, 200)
+  assert.equal(await outsideFile.text(), 'top secret\n')
+  assert.equal(outside.length > 0, true)
+})
+
+test('kind=deliverable refusals: 400 coordinates, 404 missing event/index/file, 409 non-regular', async () => {
+  const { handler } = await deliverableFixture()
+  const invalid = [
+    { sessionId: 'session-1', seq: '5', index: '0', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '5', index: '0', source: 'nope', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '5', index: '0', source: '', kind: 'deliverable' },
+    { sessionId: 'session-1', index: '0', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '5', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: 'abc', index: '0', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '5', index: '-1', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '5', index: '1.5', source: 'presented', kind: 'deliverable' },
+  ]
+  for (const params of invalid) {
+    const response = await handler(requestFor(params))
+    assert.equal(response.status, 400, JSON.stringify(params))
+    assert.equal((await errorBodyOf(response)).error, 'invalid-params')
+  }
+  const missing = [
+    { sessionId: 'session-1', seq: '99', index: '0', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '5', index: '9', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '5', index: '4', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '6', index: '0', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '7', index: '0', source: 'presented', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '99', index: '0', source: 'changed', kind: 'deliverable' },
+    { sessionId: 'session-1', seq: '9', index: '9', source: 'changed', kind: 'deliverable' },
+  ]
+  for (const params of missing) {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await handler(requestFor(params, method))
+      assert.equal(response.status, 404, `${method} ${JSON.stringify(params)}`)
+      if (method === 'GET') assert.equal((await errorBodyOf(response)).error, 'not-found')
+      else assert.equal(response.body, null)
+    }
+  }
+  // A directory or a symlink as the declared file is 409 not-regular-file.
+  for (const index of ['2', '3']) {
+    const response = await handler(
+      requestFor({ sessionId: 'session-1', seq: '5', index, source: 'presented', kind: 'deliverable' }),
+    )
+    assert.equal(response.status, 409, `index ${index}`)
+    const body = await errorBodyOf(response)
+    assert.equal(body.error, 'not-regular-file')
+    assert.equal(body.kind, index === '2' ? 'directory' : 'symlink')
+  }
+})
+
+test('kind=deliverable supports Range and HEAD with the same headers', async () => {
+  const { handler } = await deliverableFixture()
+  const params = { sessionId: 'session-1', seq: '5', index: '0', source: 'presented', kind: 'deliverable' }
+  const get = await handler(requestFor(params, 'GET', undefined, { range: 'bytes=0-2' }))
+  assert.equal(get.status, 206)
+  assert.equal(get.headers.get('content-range'), 'bytes 0-2/7')
+  assert.equal(get.headers.get('content-length'), '3')
+  assert.equal(await get.text(), 'rep')
+  const head = await handler(requestFor(params, 'HEAD'))
+  assert.equal(head.status, 200)
+  assert.equal(head.body, null)
+  const full = await handler(requestFor(params))
+  assert.equal(await full.text(), 'report\n')
+  for (const header of ['content-type', 'content-length', 'content-disposition', 'accept-ranges', 'cache-control', 'x-content-type-options']) {
+    assert.equal(head.headers.get(header), full.headers.get(header), header)
+  }
+})
+
+test('kind=deliverable answers 500 read-failed when its service is not mounted', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'deliverable-missing-'))
+  await writeFile(join(workspace, 'a.txt'), 'alpha\n')
+  const base = {
+    fs: createLocalFs({ cwd: workspace }),
+    sessions: { get: () => ({ header: { cwd: workspace } }) },
+    workspaceRoot: workspace,
+  }
+  const presented = await createDownloadHandler(createFakeContext(base))(
+    requestFor({ sessionId: 's', seq: '5', index: '0', source: 'presented', kind: 'deliverable' }),
+  )
+  assert.equal(presented.status, 500)
+  assert.equal((await errorBodyOf(presented)).error, 'read-failed')
+  const changed = await createDownloadHandler(createFakeContext(base))(
+    requestFor({ sessionId: 's', seq: '9', index: '0', source: 'changed', kind: 'deliverable' }),
+  )
+  assert.equal(changed.status, 500)
+  assert.equal((await errorBodyOf(changed)).error, 'read-failed')
+})
+
+test('kind=deliverable does not require path and ignores one if sent', async () => {
+  const { handler } = await deliverableFixture()
+  const params = { sessionId: 'session-1', seq: '5', index: '0', source: 'presented', kind: 'deliverable' }
+  const withoutPath = parseDownloadParams(requestFor(params).url)
+  assert.equal(withoutPath.kind, 'deliverable')
+  assert.deepEqual(withoutPath.paths, [])
+  assert.equal(withoutPath.source, 'presented')
+  assert.equal(withoutPath.seq, 5)
+  assert.equal(withoutPath.index, 0)
+  const withPath = await handler(requestFor({ ...params, path: 'whatever' }))
+  assert.equal(withPath.status, 200)
+  assert.equal(await withPath.text(), 'report\n')
+  const unknownSession = await handler(
+    requestFor({ ...params, sessionId: 'missing-session' }),
+  )
+  assert.equal(unknownSession.status, 404)
+  assert.equal((await errorBodyOf(unknownSession)).error, 'session-not-found')
+})
+
+// --- v0.6.0 performance: kind=list metadata concurrency ---------------------
+
+test('kind=list reads metadata with bounded concurrency and keeps the sorted order', async () => {
+  // 20 children listed out of order; each stat resolves after a short delay in a
+  // deliberately different order, so an order-preserving map is what keeps the result
+  // sorted. `processPath` returns a virtual path, so the host stat fails and the
+  // backend stat (with its delay) is the one measured.
+  const names = Array.from({ length: 20 }, (_, index) => `f${String(19 - index).padStart(2, '0')}`)
+  const children = names.map((name) => ({
+    name,
+    type: 'file',
+    target: { targetKey: `/virtual/d/${name}`, displayPath: name },
+    size: 1,
+  }))
+  let inFlight = 0
+  let maxInFlight = 0
+  let statCalls = 0
+  const fs = {
+    async resolve(path) {
+      return { targetKey: path, displayPath: path }
+    },
+    processPath(target) {
+      return String(target.targetKey)
+    },
+    contains() {
+      return true
+    },
+    async lstat() {
+      return { version: 'v', type: 'directory' }
+    },
+    async listDir() {
+      return children
+    },
+    async stat(target) {
+      inFlight += 1
+      statCalls += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      const delay = 2 + (Number(String(target.targetKey).slice(-2)) % 5)
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      inFlight -= 1
+      return { version: 'v', type: 'file', size: 1, mtimeMs: 1_700_000_000_000 }
+    },
+  }
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const response = await createDownloadHandler(ctx)(requestFor({ sessionId: 's', path: 'd', kind: 'list' }))
+  assert.equal(response.status, 200)
+  const body = await errorBodyOf(response)
+  assert.deepEqual(body.entries.map((entry) => entry.name), [...names].sort(), 'the result keeps code-point name order')
+  assert.equal(body.entries.every((entry) => entry.mtimeMs === 1_700_000_000_000), true)
+  assert.equal(statCalls, 20, 'one backend stat per entry (the host stat failed on the virtual path)')
+  assert.ok(maxInFlight <= 8, `metadata reads stay bounded (saw ${maxInFlight} in flight)`)
+  assert.ok(maxInFlight > 1, `metadata reads actually run concurrently (saw ${maxInFlight} in flight)`)
+})
+
+test('kind=list isolates a per-entry metadata failure from the rest of the listing', async () => {
+  const children = [
+    { name: 'a.txt', type: 'file', target: { targetKey: '/virtual/d/a.txt' }, size: 5 },
+    { name: 'bad.txt', type: 'file', target: { targetKey: '/virtual/d/bad.txt' } },
+    { name: 'c.txt', type: 'file', target: { targetKey: '/virtual/d/c.txt' }, size: 7 },
+  ]
+  const fs = {
+    async resolve(path) {
+      return { targetKey: path, displayPath: path }
+    },
+    processPath(target) {
+      return String(target.targetKey)
+    },
+    contains() {
+      return true
+    },
+    async lstat() {
+      return { version: 'v', type: 'directory' }
+    },
+    async listDir() {
+      return children
+    },
+    async stat(target) {
+      if (String(target.targetKey).endsWith('bad.txt')) throw new Error('metadata exploded')
+      return { version: 'v', type: 'file', size: 5, mtimeMs: 1234 }
+    },
+  }
+  const ctx = createFakeContext({
+    fs,
+    sessions: { get: () => ({ header: { cwd: '/virtual' } }) },
+    workspaceRoot: '/virtual',
+  })
+  const response = await createDownloadHandler(ctx)(requestFor({ sessionId: 's', path: 'd', kind: 'list' }))
+  assert.equal(response.status, 200, 'one unreadable entry never fails the listing')
+  const body = await errorBodyOf(response)
+  assert.deepEqual(
+    body.entries.map((entry) => entry.name),
+    ['a.txt', 'bad.txt', 'c.txt'],
+    'every entry is still listed, in order',
+  )
+  assert.deepEqual(body.entries[0], { name: 'a.txt', type: 'file', size: 5, mtimeMs: 1234 })
+  assert.deepEqual(body.entries[1], { name: 'bad.txt', type: 'file' }, 'the failed entry keeps only what listDir knew')
+  assert.deepEqual(body.entries[2], { name: 'c.txt', type: 'file', size: 7, mtimeMs: 1234 })
 })

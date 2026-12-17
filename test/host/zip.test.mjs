@@ -356,3 +356,36 @@ test('a lazy entry source is refused at the entry that would overflow', async ()
   assert.equal(localHeaders, 3)
   assert.equal(partial.readUInt32LE(partial.length - 4) !== 0x06054b50, true)
 })
+
+test('compression store writes method-0 entries with exact sizes and CRCs', async () => {
+  const entries = [
+    directoryEntry('docs'),
+    fileEntry('docs/中文.txt', ['中文内容\n']),
+    fileEntry('docs/empty.txt', []),
+    fileEntry('big.bin', Array.from({ length: 64 }, () => Buffer.alloc(4096, 0x62))),
+  ]
+  const bytes = await collect(createZipStream(entries, { compression: 'store', date: new Date(2024, 0, 2, 3, 4, 6) }).stream)
+  const archive = parseZip(bytes)
+  assert.deepEqual(
+    archive.entries.map((entry) => entry.name),
+    ['docs/', 'docs/中文.txt', 'docs/empty.txt', 'big.bin'],
+  )
+  for (const entry of archive.entries) {
+    assert.equal(entry.method, ZIP_METHOD_STORE, `${entry.name} is stored`)
+    assert.equal(entry.localMethod, ZIP_METHOD_STORE, `${entry.name} local header is stored`)
+    assert.equal(entry.compressedSize, entry.uncompressedSize, `${entry.name} stores its exact size`)
+    assert.equal(entry.crc, crc32(entry.content), `${entry.name} CRC matches its data`)
+  }
+  assert.equal(archive.entries.find((entry) => entry.name === 'docs/中文.txt').content.toString('utf8'), '中文内容\n')
+  assert.equal(archive.entries.find((entry) => entry.name === 'big.bin').content.length, 64 * 4096)
+  assert.equal(archive.endOffset + 22, bytes.length)
+  if (hasUnzip()) {
+    const path = join(await mkdtemp(join(tmpdir(), 'zip-store-')), 'store.zip')
+    await writeFile(path, bytes)
+    const result = spawnSync('unzip', ['-t', path], { encoding: 'utf8' })
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  }
+  // The default stays deflate (method 8) for files.
+  const deflated = parseZip(await collect(createZipStream([fileEntry('a.txt', ['alpha'])], { date: new Date(2024, 0, 1) }).stream))
+  assert.equal(deflated.entries[0].method, ZIP_METHOD_DEFLATE)
+})
