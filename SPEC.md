@@ -1,4 +1,4 @@
-# SPEC — dsh-workspace-download v1.0
+# SPEC — dsh-workspace-download v0.9.0
 
 > 冻结的接口契约。host-dev 与 client-dev 都以本文件为准；改契约必须先改这里并在任务板留痕。
 
@@ -10,7 +10,7 @@
 2. 下载文件夹（流式 ZIP，任意文件夹，不只是工作区根）。
 3. 三个入口：文件树头部、预览工具栏、独立「下载」页。
 
-非目标（v1.0 明确不做，后续版本逐步放开）：断点续传、写操作。v0.4.0 起支持批量多选（§2.8）、目录排除（§2.9）、大目录预检（§2.10）。
+非目标：**写操作**（上传/删除/移动）不做。断点续传（§2.11）、批量多选（§2.8）、目录排除（§2.9）、大目录预检（§2.10）等已按版本逐步放开。
 
 ## 2. 宿主路由契约
 
@@ -77,14 +77,14 @@ stored = (await ctx.get('sessionPersistence')?.stat(sessionId))?.header?.cwd
 
 文件名清洗：取目标 basename；去掉 `/`、`\`、控制字符；空则用 `download`；`filename*` 用 RFC 5987 编码（`encodeURIComponent` 后再处理 `'()` 等）。
 
-### 2.5 上限（v1.0 常量，不做配置项）
+### 2.5 上限（默认值；v0.5.0+ 可配置，见 §2.13/§2.14）
 
-| 常量 | 值 | 超限行为 |
-|---|---|---|
-| `MAX_FILE_BYTES` | 512 MiB | `413 too-large`（下载前判断 stat.bytes） |
-| `MAX_ENTRIES` | 20000 | `413 too-large`（预扫描后判断） |
-| `MAX_TOTAL_BYTES` | 2 GiB | `413 too-large`（预扫描后判断） |
-| `READ_CHUNK_BYTES` | 1 MiB | 流式读取窗口 |
+| 常量 | 默认值 | 可配置 | 超限行为 |
+|---|---|---|---|
+| `MAX_FILE_BYTES` | 512 MiB | `config.maxFileBytes`（§2.14） | `413 too-large`（下载前判断 stat.bytes） |
+| `MAX_ENTRIES` | 20000 | `config.maxEntries`（§2.13） | `413 too-large`（预扫描后判断） |
+| `MAX_TOTAL_BYTES` | 2 GiB | `config.maxTotalBytes`（§2.14） | `413 too-large`（预扫描后判断） |
+| `READ_CHUNK_BYTES` | 1 MiB | 否 | 流式读取窗口 |
 
 目录 ZIP 流程：**先预扫描**（`listDir` 递归收集 `{relPath, size, kind}`，受 `MAX_ENTRIES` 约束）→ 计算总量 → 超限直接 `413`（此时尚未发送响应体）→ 通过则流式写出。
 

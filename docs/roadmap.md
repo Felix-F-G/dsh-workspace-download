@@ -22,7 +22,7 @@
 
 ### 4. ✅ 超大目录预扫描体验（v0.4.0 完成）
 - HEAD/GET 返回 `x-workspace-download-entries` / `total-bytes` / `excluded` / `skipped-symlinks`；客户端超 5000 条目或 1 GiB 先弹确认再下载。
-- 仍待：`MAX_ENTRIES` 可配置（未做）。
+- `MAX_ENTRIES` 可配置：v0.5.0 完成（`config.maxEntries`）；字节上限 v0.6.0 完成（`config.maxFileBytes`/`config.maxTotalBytes`）；预检阈值 v0.9.0 完成（`config.precheckEntries`/`config.precheckBytes`）。
 
 ## 二、提升日常使用价值
 
