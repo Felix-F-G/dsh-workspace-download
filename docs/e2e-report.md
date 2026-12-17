@@ -21,7 +21,7 @@ v0.5.0 的 11 条、v0.4.0 的 13 条与既有用例保持全绿（含 `MAX_ENTR
 
 ```bash
 cd DSH-Plugin
-QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 下载 23 + v0.4.0 13 + v0.5.0 11 + v0.6.0 6 → 重启 → marker 3 → takeover 重跑 39 → 停止
+QA_E2E_MANY=1 ./scripts/qa-e2e.sh     # preflight → fixtures → 启动 → 换 cookie → 下载 23 + v0.4.0 13 + v0.5.0 11 + v0.6.0 7 + v0.9.0 1 → 重启 → marker 3 → takeover 重跑 39 → 停止
 QA_E2E_TAKEOVER_RERUN=0 ./scripts/qa-e2e.sh  # 跳过 takeover 重跑（默认开启）
 cat "$QA_DIR/e2e-report.md"            # 本次运行的机器报告（默认 /tmp/dsh-wd-qa/e2e-report.md）
 cat docs/e2e-report.latest.md          # 同一份机器报告在仓库内的镜像（每次运行覆盖）
@@ -40,8 +40,8 @@ cat docs/e2e-report.latest.md          # 同一份机器报告在仓库内的镜
 
 | gate | 命令 | 结果 |
 |---|---|---|
-| host units | `node --test 'test/host/**/*.test.mjs'` | PASS（66/66） |
-| client units | `node --test 'test/client/**/*.test.mjs'` | PASS（57/57） |
+| host units | `node --test 'test/host/**/*.test.mjs'` | PASS（153/153） |
+| client units | `node --test 'test/client/**/*.test.mjs'` | PASS（133/133） |
 | real-runtime boot smoke | `node test/client/boot-smoke.mjs` | PASS（`ALL ACTIVATED`） |
 
 boot-smoke 真实运行时矩阵（真实槽位运行时 + 真实官方 sidebar-files bundle，2 加载顺序 × 2 filesTree 模式）：
