@@ -1,4 +1,4 @@
-# e2e 报告 — dsh-workspace-download（v0.6.0：store 压缩 / 字节上限配置 / 交付物下载 + 启动门禁 + filesTree boot marker）
+# e2e 报告 — dsh-workspace-download（v0.7.0：最近下载菜单 / 缓存 TTL / stale 降级 + 启动门禁 + filesTree boot marker）
 
 > 在仓库的**隔离实例**上做端到端验证的归档，另含浏览器启动前的**真实运行时回归门禁**、
 > `filesTree` 开关的 boot marker 实测与 v0.4.0/v0.5.0 宿主特性实测。任何人不装浏览器、不碰真实 profile，
@@ -10,7 +10,7 @@
 
 ## 一句话结论
 
-**preflight 3 条门禁全过；e2e（安全态）56/56 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**。
+**preflight 3 条门禁全过；e2e（安全态）56/56 + filesTree marker 3/3 + takeover 下重跑既有 39/39 全绿**（v0.7.0 只改浏览器半：最近下载菜单、缓存 TTL/容量、stale 降级、`pending`，宿主契约未变，e2e 用例数与 v0.6.0 相同）。
 v0.6.0 新增 6 条（`[39]`–`[44]`：`compression=store` 的 Stored ZIP、非法 compression 400、`kind=deliverable` 的 presented 下载/Range/HEAD、坐标 400/404/409、changed 无 summary 404、`maxFileBytes`/`maxTotalBytes` 配置与非法值回退）全部通过；
 v0.5.0 的 11 条、v0.4.0 的 13 条与既有用例保持全绿（含 `MAX_ENTRIES` 上限、整工作区根 ZIP、v1.1 文件树接管 bundle、启动日志零激活失败、实例重启持久化）。
 `filesTree`、`maxEntries`、`maxFileBytes`/`maxTotalBytes` 改 patch 后**不需要重启实例**（同一 PID 下 HMR 生效，约 1–3s 后页面/列表变化），跑完 patch 自动恢复 `[]`。
