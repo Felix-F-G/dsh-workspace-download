@@ -14,7 +14,7 @@
 |---|---|
 | 整数 1..65535（默认 20000） | ZIP 预扫描（单目录/多选）与 `kind=list` 的条目上限；超限 413 的 `limit` 为生效值 |
 | 缺省 | 20000 |
-| 非法（0、负数、65536、非整数、字符串、null） | 回退默认 20000（插件调用 `logger.warn`；web 组合默认不把插件 warn 写到 `dsh.log`，行为回退已验证） |
+| 非法（0、负数、65536、非整数、字符串、null） | 回退默认 20000；告警走插件 `logger.warn`，并镜像到 `console.warn`（`[workspace-download] …`，进入宿主 stderr / `dsh.log`） |
 
 `MAX_FILE_BYTES`（512 MiB）与 `MAX_TOTAL_BYTES`（2 GiB）为默认值。
 
