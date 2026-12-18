@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: unit gates + compatibility matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Host unit tests
+        run: node --test 'test/host/**/*.test.mjs'
+
+      - name: Client contract tests
+        run: node --test 'test/client/**/*.test.mjs'
+
+      # The browser-boot composition gate (the 2026-12-16 outage regression): the real
+      # slot runtime extracted from a published host shell + the real shipped
+      # sidebar-files bundle + our bundle, 2 load orders x 2 filesTree modes.
+      # Version 0.2.1-rc.3 is the /opt image this plugin was verified on; 0.3.0-rc.2/rc.3
+      # are the newer hosts in the local matrix; 0.3.0-rc.4 is npm's `next` tag.
+      - name: Browser-boot compatibility matrix
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          MATRIX_DIR: ${{ runner.temp }}/matrix
+          MATRIX_VERSIONS: "0.2.1-rc.3 0.3.0-rc.2 0.3.0-rc.3 0.3.0-rc.4"
+        run: ./scripts/compat-matrix.sh
+
+      - name: Publish-readiness preflight
+        run: node scripts/check-publish-ready.mjs

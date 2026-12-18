@@ -72,7 +72,7 @@ git remote set-url gitee "https://gitee.com/<用户名>/dsh-workspace-download.g
 
 GitHub 仓库（已建，public，默认分支 `master`）：`https://github.com/Felix-F-G/dsh-workspace-download`（slug `Felix-F-G/dsh-workspace-download`；awesome-dsh-plugin 条目文件 `data/plugins/Felix-F-G__dsh-workspace-download.yml`）。Gitee 远端路径仍是 `dsh-file-download`。
 
-**已推送（2026-12-18，经 `api.github.com`）**：`master` = `d920b51`，**完整 93 个提交历史**（原始 message/author/date；先推过单次快照 `0b8cc57`，随后 `--history` 用真实历史链 force 替换）。脚本 `scripts/github-push-api.mjs`（`--history` 重放 first-parent 链、`--meta` 设 description/homepage/topics；对代理 502 与限速做 12 次指数退避重试 + 120ms 节奏）。仓库已设 topics：`dsh-plugin`、`deepseek-harness`、`dsh`、`download`、`zip`、`workspace`。
+**已推送（2026-12-18，经 `api.github.com`）**：`master` = `7089bed`——完整 93 个提交历史（`d920b51`，原始 message/author/date）之后追加了两次快照提交（CI 工作流 + 推送脚本修复，**不含 `.github/workflows/*`**）。脚本 `scripts/github-push-api.mjs`（`--history` 重放 first-parent 链、`--meta` 设 description/homepage/topics；对代理 502 与限速做 12 次指数退避重试 + 120ms 节奏）。仓库已设 topics：`dsh-plugin`、`deepseek-harness`、`dsh`、`download`、`zip`、`workspace`。
 
 ## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态，版本已升 1.0.0）
 
@@ -143,6 +143,7 @@ description:
 4. `node scripts/check-publish-ready.mjs`（发布清单自检）。
 
 说明：
+- **GitHub 上的 `.github/workflows/` 目前没有**：经 `api.github.com` 用 fine-grained token 推 tree 时，只要树里包含 `.github/workflows/*`，GitHub 就以 403 `Resource not accessible by personal access token` 拒绝（该 token 没有 **Workflows: Read and write** 权限）。所以 `scripts/github-push-api.mjs --skip-workflows` 推了不含 workflow 的快照（`7089bed`）；`ci.yml` 在 Gitee 与本地仓库里。启用 CI 二选一：① 在 GitHub 上把 `ci.yml` 放到 `.github/workflows/ci.yml`（网页 Add file）或在你的本机 `git push`；② 给 token 加 Workflows 权限后重推（`--skip-workflows` 去掉）。
 - CI 里 `NPM_CONFIG_REGISTRY=https://registry.npmjs.org/`（仓库 `.npmrc` 指向 npmmirror，GitHub runner 上直接用 npmjs）；
 - `boot-smoke --matrix` 先找 shell bundle 里的运行时（≤0.2.x 内联），再找 `dsh-client-ui-slots`（0.3+ 拆包）；`0.2.1-rc.3` 的 `slots` 包是非压缩的另一形态，所以顺序是 shell → slots；
 - e2e（`scripts/qa-e2e.sh`）需要本机安装 DSH 并起隔离实例（约 8 分钟，依赖 `/opt/clawmanager-dsh` 布局），**不进 CI**；本地验收时跑；
