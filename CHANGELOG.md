@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-18
+
+### Fixed
+
+- The client bundle registered under the old module id after the npm rename, so the DSH
+  client-modules loader failed the whole page with `could not load "dsh-workspace-transfer":
+  loaded without registering "dsh-workspace-transfer"`. The bundle now registers under the npm
+  package name (`window.__ModuleLoader__.load({ id: 'dsh-workspace-transfer' })`); internal
+  identifiers (tab id, slot keys, CSS tag, storage keys) keep the `dsh-workspace-download` prefix.
+- `scripts/check-publish-ready.mjs` and `test/host/package.test.mjs` now assert
+  `__ModuleLoader__ id === package.json name` and `cordis.patch.yml name === package.json name`.
+- `scripts/install-local.sh` refuses to finish when the profile `node_modules` carries a stale
+  `dsh-workspace-download`/`dsh-workspace-transfer` link, or the manifest lost the dependency
+  or bundle entry.
+
 ## [1.0.0] - 2026-12-18
 
 First public release: the v0.2.0–v0.9.0 features are the 1.0.0 feature set. Published to npm as
