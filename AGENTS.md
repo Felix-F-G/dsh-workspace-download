@@ -22,7 +22,7 @@ DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约
 1. **启动全有全无**：宿主与客户端 `apply` 都不许抛异常；缺依赖只降级并 warn。
 2. **浏览器端一条注册期异常 = 用户无法进入 DSH**（见 `docs/lessons.md` 的事故记录）：
    - **禁止声明别人已经声明的槽位**。`slots.register({ children })` 是"声明"，重复声明会让对方包激活失败；想用官方席位只能 `renderSlot`（渲染），不能 `children`（声明）。
-   - 任何新的注册面（tab 类型、locale 命名空间、slot key）都必须先过两道门禁：
+   - 任何新的注册面（tab 类型、locale 命名空间、slot key、bundle 注册 id）都必须先过两道门禁：
      `node --test 'test/client/**/*.test.mjs'`（含 `compat.test.mjs`），以及
      `node test/client/boot-smoke.mjs`（**真实**槽位运行时 + **真实**官方 bundle，2 顺序 × 2 模式，必须 `ALL ACTIVATED`）。
      - 注意：只测一种加载顺序会漏——事故版本正是 `shipped-first` 通过、`ours-first` 挂掉。
@@ -34,6 +34,12 @@ DSH Web 插件：为右侧栏「工作区文件」补下载能力。接口契约
 6. **错误不得泄漏**：无堆栈、无宿主敏感路径以外的信息；错误体按 `SPEC.md` 2.6。
 7. **零构建**：`client/client.js` 手写 loader 格式，不引 TS/JSX 工具链；依赖只允许 shell 预置模块（`react`、`react/jsx-runtime`、`@deepseek-ai/dsh-client-ui-primitives` 等）。
 8. **不碰真实 profile**：所有启动验证走隔离实例（`DSH_HOME=$QA_DIR/home`，端口 46050）。真实 profile 的安装/卸载只由 lead 在验收阶段执行。
+9. **与 Host 名字耦合的约定改一处不够**（2026-12-18 事故，见 `docs/lessons.md`）：改 **package 名 / row id / bundle 注册 id / slot key** 时必须一次改齐并逐条验证：
+   - `package.json name`、`cordis.patch.yml` 插入行的 `name`、**`client/client.js` 的 `window.__ModuleLoader__.load({ id })`**（DSH 按 profile 依赖名建 boot graph，注册 id 不等于包名 = 整页 `Failed to load plugins`）；
+   - 发布自检 `node scripts/check-publish-ready.mjs` 与 `test/host/package.test.mjs` 已锁死「load id === pkg.name」；改包名时同步它们的期望值；
+   - 改完真实/QA profile 后查 `ls -la <profile>/node_modules | grep dsh-workspace` **只应有一个链接**（`install-local.sh` 已加残留链接与 manifest 缺失守卫）；再查 `dsh --profile <p> --dump-config` 有插件行，最后**刷新页面看用户可见入口**；
+   - **宿主 401 只代表进程活着，不代表插件在组合里**：验收以 `--dump-config` 的插件行 + 用户可见入口为准。
+   - 迁移前备份（`.backups/<stamp>-<reason>`），迁移后若 IT 为恢复 DSH 删了依赖，重新 `./scripts/install-local.sh install`。
 
 ## 命令
 
