@@ -70,7 +70,7 @@ git remote set-url gitee "https://gitee.com/<用户名>/dsh-workspace-download.g
 
 **仓库必须是 public**（2026-12-18 核对 awesome-dsh-plugin 的 `scripts/check-submission.mjs`）：提交检查用**未认证**的 GitHub API 读 `repos/<owner>/<repo>`（404 → `repository not found`）与 `git/trees/HEAD` 取 `package.json` 的 `dsh.bundle`，私有仓库会直接红叉；目录的 stars / release 下载量统计、用户从 GitHub 安装也都依赖公开访问。npm 包本身公开，其 `repository` 必须指向这个公开 GitHub 仓库。
 
-仓库名与 Gitee 对齐：`https://github.com/Felix-F-G/dsh-file-download`（slug `Felix-F-G/dsh-file-download`；awesome-dsh-plugin 条目文件 `data/plugins/Felix-F-G__dsh-file-download.yml`）。
+GitHub 仓库（已建，public，默认分支 `master`）：`https://github.com/Felix-F-G/dsh-workspace-download`（slug `Felix-F-G/dsh-workspace-download`；awesome-dsh-plugin 条目文件 `data/plugins/Felix-F-G__dsh-workspace-download.yml`）。Gitee 远端路径仍是 `dsh-file-download`。
 
 ## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态）
 
@@ -112,11 +112,11 @@ DSH_HOME=/tmp/dsh-npm-check dsh plugin --profile web add dsh-workspace-download@
 - npm 包的 `repository` 必须指回该 GitHub 仓库（已配）；
 - 描述准确、单行、句号结尾、不夸大；`en` 必填、`zh` 可选；分类选最贴切的。
 
-**PR（只加一个文件）**：fork `awesome-dsh-plugin/awesome-dsh-plugin`，加 `data/plugins/Felix-F-G__dsh-file-download.yml`：
+**PR（只加一个文件）**：fork `awesome-dsh-plugin/awesome-dsh-plugin`，加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`：
 
 ```yaml
-url: https://github.com/Felix-F-G/dsh-file-download
-name: Felix-F-G/dsh-file-download
+url: https://github.com/Felix-F-G/dsh-workspace-download
+name: Felix-F-G/dsh-workspace-download
 category: ui
 description:
   en: 'Downloads workspace files and folders from the DSH Web sidebar: streamed single-file downloads, resumable Range requests, streamed ZIP archives with exclusions, sorting and size/modified columns.'
@@ -139,7 +139,7 @@ description:
 dsh plugin --profile web add dsh-workspace-download
 
 # 从 GitHub 装（pnpm 走 git）
-dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-file-download.git
+dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-workspace-download.git
 
 # 从 Gitee 装
 dsh plugin --profile web add git+https://gitee.com/felix-f-g/dsh-file-download.git

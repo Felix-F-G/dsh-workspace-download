@@ -48,7 +48,7 @@
 
 ## 安装
 
-> 仓库名是 `dsh-file-download`，包名是 `dsh-workspace-download`，两者都对——**装包、克隆仓**。
+> npm 包名与 GitHub 仓库名是 **dsh-workspace-download**；Gitee 远端路径是 `dsh-file-download`。
 > 要求 DSH `>=0.2.1-rc.3 <0.4.0-0`（`engines.dsh`）；已在 0.2.1-rc.3 与 0.3.0-rc.2/rc.3 上验证。
 
 ```sh
@@ -59,7 +59,7 @@ dsh plugin --profile web add dsh-workspace-download
 dsh plugin --profile web add link:/绝对路径/dsh-workspace-download
 
 # GitHub / Gitee 仓库
-dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-file-download.git
+dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-workspace-download.git
 dsh plugin --profile web add git+https://gitee.com/felix-f-g/dsh-file-download.git
 ```
 

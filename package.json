@@ -30,11 +30,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Felix-F-G/dsh-file-download.git"
+    "url": "git+https://github.com/Felix-F-G/dsh-workspace-download.git"
   },
-  "homepage": "https://github.com/Felix-F-G/dsh-file-download#readme",
+  "homepage": "https://github.com/Felix-F-G/dsh-workspace-download#readme",
   "bugs": {
-    "url": "https://github.com/Felix-F-G/dsh-file-download/issues"
+    "url": "https://github.com/Felix-F-G/dsh-workspace-download/issues"
   },
   "engines": {
     "dsh": ">=0.2.1-rc.3 <0.4.0-0"

@@ -28,9 +28,9 @@ test('package.json is publishable to npm (not private, public access, npmjs regi
 
 test('package.json links the npm package to its GitHub repository (awesome-dsh-plugin rule)', () => {
   assert.equal(pkg.repository?.type, 'git')
-  assert.equal(pkg.repository?.url, 'git+https://github.com/Felix-F-G/dsh-file-download.git')
-  assert.equal(pkg.homepage, 'https://github.com/Felix-F-G/dsh-file-download#readme')
-  assert.equal(pkg.bugs?.url, 'https://github.com/Felix-F-G/dsh-file-download/issues')
+  assert.equal(pkg.repository?.url, 'git+https://github.com/Felix-F-G/dsh-workspace-download.git')
+  assert.equal(pkg.homepage, 'https://github.com/Felix-F-G/dsh-workspace-download#readme')
+  assert.equal(pkg.bugs?.url, 'https://github.com/Felix-F-G/dsh-workspace-download/issues')
 })
 
 test('engines.dsh covers the verified DSH versions and stops before the untested 0.4 line', () => {
