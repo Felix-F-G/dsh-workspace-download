@@ -30,7 +30,11 @@
  * and views directly instead of re-evaluating the bundle.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-workspace-download',
+  // The module-loader id MUST be the npm package name: the Host builds the boot graph
+  // from the profile's dependency name and fails the whole page when a bundle registers
+  // a different id ("loaded without registering \"<package>\""). Internal identifiers
+  // (tab type, slots, CSS tag, storage keys) keep the `dsh-workspace-download` prefix.
+  id: 'dsh-workspace-transfer',
   factory: (require) => {
     const module = { exports: {} }
     const exports = module.exports

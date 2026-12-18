@@ -1,6 +1,6 @@
 # e2e report — dsh-workspace-download
 
-- generated: 2026-12-18T03:14:26Z
+- generated: 2026-12-18T07:33:12Z
 - DSH_HOME: `/tmp/dsh-wd-qa/home`
 - base URL: `http://127.0.0.1:46050` (isolated instance, real profile untouched)
 - node: `v24.21.0`
@@ -140,12 +140,12 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] session fixture adopted by dsh headless --session-id session-qa-limits-0001 (cwd=/tmp/dsh-wd-qa/workspace-limits)
 [evidence] session fixture adopted by dsh headless --session-id session-qa-root-0001 (cwd=<repo>)
 [evidence] zip whole workspace: unzip -t ok, entries=52, skipped-symlinks=6, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=1588, bytes=4669239, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=1604, bytes=4781358, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-transfer","url":"plugins/??dsh-workspace-transfer/client.js&rev=3f884652ab26","rev":"3f884652ab26"}
+[evidence] boot graph entry: {"id":"dsh-workspace-transfer","url":"plugins/??dsh-workspace-transfer/client.js&rev=6e1ceaeec1bf","rev":"6e1ceaeec1bf"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-transfer/client.js&rev=3f884652ab26 200, 217802 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-transfer/client.js&rev=6e1ceaeec1bf 200, 218153 bytes, files-kind marker present
 [evidence] multi-selection: 7 entries, 15 bytes, unzip -t ok, selection.zip
 [evidence] exclude: tree plain 21 entries/104B -> exclude=node_modules 15/66B (excluded=3) -> defaults 9/34B (excluded=6, skipped=2)
 [evidence] exclude on workspace root: default excludes -> entries=38, bytes=127, excluded=7; plain -> entries=52, excluded=0
@@ -180,16 +180,16 @@ PASS  order=ours-first    filesTree=takeover  kinds[workspaceDownload=dsh-worksp
 [evidence] kind=deliverable changed (QA workspaceChanges stub, cwd=workspace/deliverables != session cwd): 200 report/UTF-8, dir 409, missing 404, Range 206, HEAD parity; [] restored
 [evidence] precheckEntries/precheckBytes/compression: marker carries configured 100/2048/store; invalid values fall back to 5000/1073741824/deflate with log warnings; [] restored
 [evidence] post-restart boot log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] filesTree=safe: HTML marker {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (waited 423ms), bundle 217802 bytes with STATE marker, boot log clean
-[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} after 14182ms live HMR edit (pid 107805 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
-[evidence] patch restored: explicit safe -> {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (2368ms), default [] -> {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (84ms), boot log clean
+[evidence] filesTree=safe: HTML marker {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (waited 364ms), bundle 218153 bytes with STATE marker, boot log clean
+[evidence] filesTree=takeover: HTML marker {"filesTree":"takeover","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} after 2633ms live HMR edit (pid 3314 unchanged, no restart), bundle still served with STATE marker, host route/fence/auth unchanged
+[evidence] patch restored: explicit safe -> {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (2587ms), default [] -> {"filesTree":"safe","precheckEntries":5000,"precheckBytes":1073741824,"compression":"deflate"} (57ms), boot log clean
 [evidence] zip whole workspace: unzip -t ok, entries=52, skipped-symlinks=6, filename*=UTF-8''workspace.zip
-[evidence] whole workspace root ZIP: 200, entries=1588, bytes=4669239, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
+[evidence] whole workspace root ZIP: 200, entries=1604, bytes=4781358, skipped-symlinks=3, filename*=UTF-8''DSH-Plugin.zip
 [evidence] 413 sparse file: body={"error":"too-large","message":"\"/tmp/dsh-wd-qa/workspace-limits/huge-sparse.bin\" exceeds the 536870912 byte download limit","limit":536870912}
 [evidence] startup log: did-not-activate=0, failed-to-load-plugins=0, lines=2
-[evidence] boot graph entry: {"id":"dsh-workspace-transfer","url":"plugins/??dsh-workspace-transfer/client.js&rev=3f884652ab26","rev":"3f884652ab26"}
+[evidence] boot graph entry: {"id":"dsh-workspace-transfer","url":"plugins/??dsh-workspace-transfer/client.js&rev=6e1ceaeec1bf","rev":"6e1ceaeec1bf"}
 [evidence] combo bundle anonymous GET: HTTP 200 (static asset, same as DSH built-in plugins; /api/* stays cookie-gated)
-[evidence] v1.1 takeover: combo plugins/??dsh-workspace-transfer/client.js&rev=3f884652ab26 200, 217802 bytes, files-kind marker present
+[evidence] v1.1 takeover: combo plugins/??dsh-workspace-transfer/client.js&rev=6e1ceaeec1bf 200, 218153 bytes, files-kind marker present
 [evidence] multi-selection: 7 entries, 15 bytes, unzip -t ok, selection.zip
 [evidence] exclude: tree plain 21 entries/104B -> exclude=node_modules 15/66B (excluded=3) -> defaults 9/34B (excluded=6, skipped=2)
 [evidence] exclude on workspace root: default excludes -> entries=38, bytes=127, excluded=7; plain -> entries=52, excluded=0

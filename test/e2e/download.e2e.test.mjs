@@ -415,7 +415,7 @@ test('[8] the boot graph loads the plugin bundle and all three entry points', as
   const boot = await bootGraph()
   const { entry, status, text } = await pluginBundle(boot)
   // The boot graph entry is keyed by the npm package name (dsh-workspace-transfer);
-  // the bundle's own module id inside client.js stays dsh-workspace-download.
+  // the bundle's module-loader id is the npm package name (dsh-workspace-transfer).
   assert.match(entry.url, /^plugins\/\?\?dsh-workspace-transfer\/client\.js&rev=[0-9a-f]+$/u, `unexpected combo URL: ${entry.url}`)
   assert.equal(status, 200, `client bundle must be 200; got ${status} (${entry.url})`)
   for (const marker of ['workspaceDownload', 'dsh-workspace-download/files', 'sidebar.right.tab.document.actions', 'sidebar.right.pane.tab']) {
@@ -461,7 +461,7 @@ test('[8b] the v1.1 takeover bundle is served and registers the files extension'
   assert.ok(text.includes('dsh-workspace-download/files'), 'bundle must register the "files" view kind under the plugin namespace')
   assert.ok(text.includes('dsh-workspace-download/ui'), 'bundle must keep the standalone download page kind')
   assert.ok(text.includes('__ModuleLoader__.load'), 'bundle must keep the DSH client-bundle entry shape')
-  assert.match(text, /id: *'dsh-workspace-download'|"id": *"dsh-workspace-download"/u, 'bundle must register under the plugin id')
+  assert.match(text, /id: *'dsh-workspace-transfer'|"id": *"dsh-workspace-transfer"/u, 'bundle must register under the npm package id')
 
   // The takeover must keep the two contract-level behaviours the review fixed:
   // sub-service gating and bilingual copy.

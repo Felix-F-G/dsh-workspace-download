@@ -48,7 +48,7 @@ test('the shipped file tree is left alone unless the takeover is opted into', ()
 
 test('the bundle exports the object-form Cordis plugin', () => {
   const { registration, plugin, required } = loadBundle()
-  assert.equal(registration.id, 'dsh-workspace-download')
+  assert.equal(registration.id, 'dsh-workspace-transfer')
   assert.equal(typeof registration.factory, 'function')
   assert.equal(plugin.name, 'workspace-download')
   assert.equal(typeof plugin.apply, 'function')
