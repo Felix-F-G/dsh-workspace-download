@@ -27,7 +27,7 @@ STORE=${DSH_STORE_DIR:-${PROFILE_STORE:-$ROOT/.pnpm-store}}
 # workspace root is where a real "download the whole workspace" walks, but the QA
 # data root is wiped by every e2e run, so it must not hold the only rollback copy.
 BACKUP_ROOT="$ROOT/.backups"
-PKG=dsh-workspace-download
+PKG=dsh-workspace-transfer
 
 case "${1:-install}" in
   install)
@@ -68,7 +68,7 @@ case "${1:-install}" in
       const fs = require("node:fs");
       const p = process.argv[1];
       const m = JSON.parse(fs.readFileSync(p, "utf8"));
-      console.log("dependency:", m.dependencies?.["dsh-workspace-download"] ?? "(absent)");
+      console.log("dependency:", m.dependencies?.["dsh-workspace-transfer"] ?? "(absent)");
       console.log("bundles:", (m.dsh?.profile?.bundles ?? []).join(", "));
     ' "$PROFILE_DIR/package.json"
     DSH_HOME="$DSH_HOME" dsh --profile "$PROFILE" --dump-config | grep -A2 "id: workspace-download" || echo "composed row: (absent)"

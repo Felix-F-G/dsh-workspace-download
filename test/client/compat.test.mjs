@@ -21,7 +21,9 @@ import { test } from 'node:test'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const OURS = path.join(ROOT, 'client', 'client.js')
-const SHIPPED = '/opt/clawmanager-dsh/node_modules/@deepseek-ai'
+// The shipped `@deepseek-ai/*` packages the bundle composes with. Locally that is the
+// Pod's DSH installation; CI installs the same package(s) from npm and points here.
+const SHIPPED = process.env.DSH_SHIPPED_DIR ?? '/opt/clawmanager-dsh/node_modules/@deepseek-ai'
 /**
  * The shipped bundle whose SLOT DECLARATION this plugin must not repeat.
  *

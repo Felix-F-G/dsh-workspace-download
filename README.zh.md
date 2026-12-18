@@ -50,12 +50,12 @@
 
 ## 安装
 
-> npm 包名与 GitHub 仓库名是 **dsh-workspace-download**；Gitee 远端路径是 `dsh-file-download`。
+> GitHub 仓库名是 **dsh-workspace-download**；npm 包名是 **dsh-workspace-transfer**（npm 拒绝含 "download" 的包名）；Gitee 远端路径是 `dsh-file-download`。
 > 要求 DSH `>=0.2.1-rc.3 <0.4.0-0`（`engines.dsh`）；已在 0.2.1-rc.3 与 0.3.0-rc.2/rc.3 上验证。
 
 ```sh
-# 从 npm 装（发布名 dsh-workspace-download）
-dsh plugin --profile web add dsh-workspace-download
+# 从 npm 装（发布名 dsh-workspace-transfer）
+dsh plugin --profile web add dsh-workspace-transfer
 
 # 本地目录
 dsh plugin --profile web add link:/绝对路径/dsh-workspace-download
@@ -68,7 +68,7 @@ dsh plugin --profile web add git+https://gitee.com/felix-f-g/dsh-file-download.g
 装完刷新 Web 页面即可。正常 Web profile 下宿主行通过 HMR 加载，不需要重启。卸载：
 
 ```sh
-dsh plugin --profile web remove dsh-workspace-download
+dsh plugin --profile web remove dsh-workspace-transfer
 ```
 
 包刻意不带构建步骤：`client/client.js` 是手写的 DSH 客户端 bundle，安装过程不会执行任何构建脚本。

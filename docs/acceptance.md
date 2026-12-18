@@ -44,7 +44,7 @@
 - [ ] 点文件行仍在右侧预览打开。
 - [ ] 改回 `safe` 并刷新 → 官方树恢复原样。
 
-> ⚠️ takeover 分支会替换官方文件浏览。一旦页面起不来，**在浏览器里无法自救**，需要从 profile 卸载插件（`dsh plugin --profile web remove dsh-workspace-download`）或由我远程处理。
+> ⚠️ takeover 分支会替换官方文件浏览。一旦页面起不来，**在浏览器里无法自救**，需要从 profile 卸载插件（`dsh plugin --profile web remove dsh-workspace-transfer`）或由我远程处理。
 
 ## 4. 错误路径（可选，验证体验）
 

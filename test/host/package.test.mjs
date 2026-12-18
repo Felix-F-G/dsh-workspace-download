@@ -14,7 +14,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
 test('package.json is publishable to npm (not private, public access, npmjs registry)', () => {
-  assert.equal(pkg.name, 'dsh-workspace-download')
+  assert.equal(pkg.name, 'dsh-workspace-transfer')
   assert.equal(pkg.private, undefined, 'a published package must not be private')
   assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u)
   assert.equal(pkg.license, 'MIT')

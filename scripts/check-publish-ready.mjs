@@ -25,7 +25,7 @@ const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
 // --- publish metadata ---------------------------------------------------------
 if (pkg.private === true) fail('package.json still has "private": true')
-if (pkg.name !== 'dsh-workspace-download') fail(`unexpected package name: ${pkg.name}`)
+if (pkg.name !== 'dsh-workspace-transfer') fail(`unexpected package name: ${pkg.name}`)
 if (typeof pkg.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(pkg.version)) fail(`version is not semver: ${pkg.version}`)
 if (pkg.license !== 'MIT') fail(`license must be MIT, got ${pkg.license}`)
 if (typeof pkg.description !== 'string' || pkg.description.trim() === '') fail('description is required')

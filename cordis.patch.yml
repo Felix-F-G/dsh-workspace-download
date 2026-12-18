@@ -3,4 +3,4 @@
 # package's `./client` export into a loadable Web bundle.
 - insert:
     - id: workspace-download
-      name: 'dsh-workspace-download'
+      name: 'dsh-workspace-transfer'

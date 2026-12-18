@@ -49,13 +49,13 @@ See [docs/configuration.md](docs/configuration.md) for why the default is safe a
 
 ## Install
 
-> The npm package and the GitHub repository are named **dsh-workspace-download**;
+> The GitHub repository is named **dsh-workspace-download**; the npm package is **dsh-workspace-transfer** (npm rejects names containing "download");
 > the Gitee remote path is `dsh-file-download`.
 > Requires DSH `>=0.2.1-rc.3 <0.4.0-0` (`engines.dsh`); verified on 0.2.1-rc.3 and 0.3.0-rc.2/rc.3.
 
 ```sh
-# from npm (published as dsh-workspace-download)
-dsh plugin --profile web add dsh-workspace-download
+# from npm (published as dsh-workspace-transfer)
+dsh plugin --profile web add dsh-workspace-transfer
 
 # from a local checkout
 dsh plugin --profile web add link:/absolute/path/to/dsh-workspace-download
@@ -68,7 +68,7 @@ dsh plugin --profile web add git+https://gitee.com/felix-f-g/dsh-file-download.g
 Then refresh the Web page. The host row loads through HMR; no restart is needed on a normal Web profile. Removing it:
 
 ```sh
-dsh plugin --profile web remove dsh-workspace-download
+dsh plugin --profile web remove dsh-workspace-transfer
 ```
 
 The package ships without a build step on purpose: `client/client.js` is a hand-written DSH client bundle, so installation never runs a build script.

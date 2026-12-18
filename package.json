@@ -1,5 +1,5 @@
 {
-  "name": "dsh-workspace-download",
+  "name": "dsh-workspace-transfer",
   "version": "1.0.0",
   "description": "Download workspace files and folders from the DeepSeek Harness Web sidebar: single-file streaming downloads and streamed ZIP archives for directories.",
   "type": "module",

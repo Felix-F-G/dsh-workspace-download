@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish dsh-workspace-download to npm (v1.0.0, docs/publish.md §4).
+# Publish dsh-workspace-transfer to npm (v1.0.0, docs/publish.md §4).
 #
 # The token is read from NPM_TOKEN, written to a private temporary npmrc, and removed
 # when the script exits. It is never written into the repository or the repo's .npmrc.

@@ -29,7 +29,18 @@ jobs:
       - name: Host unit tests
         run: node --test 'test/host/**/*.test.mjs'
 
+      # compat.test.mjs loads the real shipped sidebar-files bundle; install it from npm
+      # instead of relying on the Pod's /opt/clawmanager-dsh layout. 0.2.1-rc.3 is the host
+      # version the contract test was written against (the 0.3.x bundles are exercised by
+      # the browser-boot compatibility matrix below).
+      - name: Install the shipped sidebar-files bundle
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+        run: npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/dsh-shipped" @deepseek-ai/dsh-client-ui-sidebar-files@0.2.1-rc.3
+
       - name: Client contract tests
+        env:
+          DSH_SHIPPED_DIR: ${{ runner.temp }}/dsh-shipped/node_modules/@deepseek-ai
         run: node --test 'test/client/**/*.test.mjs'
 
       # The browser-boot composition gate (the 2026-12-16 outage regression): the real

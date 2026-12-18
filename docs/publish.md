@@ -76,6 +76,8 @@ GitHub 仓库（已建，public，默认分支 `master`）：`https://github.com
 
 ## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态，版本已升 1.0.0）
 
+> **npm 包名 = `dsh-workspace-transfer`**（不是 `dsh-workspace-download`）。npm registry 拒绝含 "download" 的包名（`400 That word is not allowed`；awesome-dsh-plugin #16643 的 `dsh-download-dock → dsh-transfer-dock` 即此原因）。GitHub 仓库名保持 `dsh-workspace-download`；awesome-dsh-plugin 通过 npm 包的 `repository` 字段（指向该仓库）自动关联，条目 `url`/`name` 仍是仓库地址。
+
 `package.json` 已做（`scripts/check-publish-ready.mjs` 本地自检）：
 - 去掉 `private`；`publishConfig: { access: "public", registry: "https://registry.npmjs.org/" }`（仓库 `.npmrc` 指向 npmmirror 用于安装，发布必须显式走 npmjs）；
 - `repository` / `homepage` / `bugs` 指向 GitHub 仓库；
@@ -94,11 +96,11 @@ NPM_TOKEN=<token> ./scripts/publish-npm.sh --otp 123456             # 若账号�
 **必须验产物，不是看发布提示**（新包名的坑，见 awesome-dsh-plugin contributing）：
 - `npm publish` 打印 `+ name@version` 不代表能装：新包名可能只留 `0.0.0-stage` 占位，或 tarball 几分钟内 `Not found`；
 - `scripts/check-npm-artifact.mjs`（`publish-npm.sh` 发布后自动调用）检查 `registry.npmjs.org/<name>` 的 `dist-tags.latest === version` **且** `dist.tarball` 可下载、解包后有 `lib/index.js`/`client/client.js`/`cordis.patch.yml`/`README.md`/`LICENSE` 与 `dsh.bundle.patch`/`engines.dsh`；
-- npmmirror 可能滞后：`curl -X PUT https://registry.npmmirror.com/dsh-workspace-download/sync` 后等几分钟；
+- npmmirror 可能滞后：`curl -X PUT https://registry.npmmirror.com/dsh-workspace-transfer/sync` 后等几分钟；
 - 干净隔离 profile 试装（`dsh plugin add` 不装 24h 内的新版本，必须写版本号）：
 
 ```sh
-DSH_HOME=/tmp/dsh-npm-check dsh plugin --profile web add dsh-workspace-download@<版本>
+DSH_HOME=/tmp/dsh-npm-check dsh plugin --profile web add dsh-workspace-transfer@<版本>
 ```
 
 - 发布后：在 GitHub 仓库加 `dsh-plugin` topic；README 安装说明改为 npm 安装。
@@ -111,7 +113,7 @@ DSH_HOME=/tmp/dsh-npm-check dsh plugin --profile web add dsh-workspace-download@
 - GitHub 仓库 **public**、创建 ≥ 1 天（CI 自动检查）、真实可用代码、活跃维护；
 - 仓库 `package.json` 声明 `dsh.bundle`（已有）+ 根目录 `cordis.patch.yml`（已有）；
 - 仓库加 `dsh-plugin` topic；
-- npm 包的 `repository` 必须指回该 GitHub 仓库（已配）；
+- npm 包的 `repository` 必须指回该 GitHub 仓库（已配；npm 包名是 `dsh-workspace-transfer`，与仓库名不同，靠 `repository` 关联）；
 - 描述准确、单行、句号结尾、不夸大；`en` 必填、`zh` 可选；分类选最贴切的。
 
 **PR（只加一个文件）**：fork `awesome-dsh-plugin/awesome-dsh-plugin`，加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`（本地副本：`docs/awesome-dsh-plugin/Felix-F-G__dsh-workspace-download.yml`）：
@@ -153,7 +155,7 @@ description:
 
 ```sh
 # 从 npm 装（推荐，预构建安装，无需构建授权）
-dsh plugin --profile web add dsh-workspace-download
+dsh plugin --profile web add dsh-workspace-transfer
 
 # 从 GitHub 装（pnpm 走 git）
 dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-workspace-download.git

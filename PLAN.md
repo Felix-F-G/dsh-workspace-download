@@ -8,7 +8,7 @@
 
 ```
 DSH-Plugin/                    # 仓库根（本目录即插件包）
-├── package.json               # 包清单（name: dsh-workspace-download, private, dsh.bundle/client）
+├── package.json               # 包清单（name: dsh-workspace-transfer；仓库 dsh-workspace-download；dsh.bundle/client）
 ├── cordis.patch.yml           # bundle patch：插入 workspace-download 行
 ├── lib/                       # 宿主半（1499 行）：路由、围栏、流式 ZIP、上限
 ├── client/                    # 浏览器半（2391 行，单文件无构建 client bundle）
