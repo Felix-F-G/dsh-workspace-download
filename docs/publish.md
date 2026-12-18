@@ -72,7 +72,7 @@ git remote set-url gitee "https://gitee.com/<用户名>/dsh-workspace-download.g
 
 GitHub 仓库（已建，public，默认分支 `master`）：`https://github.com/Felix-F-G/dsh-workspace-download`（slug `Felix-F-G/dsh-workspace-download`；awesome-dsh-plugin 条目文件 `data/plugins/Felix-F-G__dsh-workspace-download.yml`）。Gitee 远端路径仍是 `dsh-file-download`。
 
-## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态）
+## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态，版本已升 1.0.0）
 
 `package.json` 已做（`scripts/check-publish-ready.mjs` 本地自检）：
 - 去掉 `private`；`publishConfig: { access: "public", registry: "https://registry.npmjs.org/" }`（仓库 `.npmrc` 指向 npmmirror 用于安装，发布必须显式走 npmjs）；

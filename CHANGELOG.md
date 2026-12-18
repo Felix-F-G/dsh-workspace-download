@@ -4,7 +4,10 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-18
+
+First public release: the v0.2.0–v0.9.0 features are the 1.0.0 feature set. Publishing to npm
+(`dsh-workspace-download`), the GitHub mirror and the awesome-dsh-plugin listing accompany it.
 
 ### Added
 
