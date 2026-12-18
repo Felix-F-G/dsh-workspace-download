@@ -57,7 +57,7 @@ test('[11] after a restart the plugin is still composed and the route still serv
   assert.equal(page.status, 200, `GET / after restart must be 200; got ${page.status}`)
   const boot = parseBootGraph(page.text())
   const { entry, status, text } = await pluginBundle(boot)
-  assert.match(entry.url, /^plugins\/\?\?dsh-workspace-download\/client\.js&rev=[0-9a-f]+$/u, `plugin entry missing after restart: ${JSON.stringify(entry)}`)
+  assert.match(entry.url, /^plugins\/\?\?dsh-workspace-transfer\/client\.js&rev=[0-9a-f]+$/u, `plugin entry missing after restart: ${JSON.stringify(entry)}`)
   assert.equal(status, 200, `client bundle after restart must be 200; got ${status}`)
   assert.ok(text.includes('workspaceDownload'), 'client bundle must keep the download tab after restart')
 

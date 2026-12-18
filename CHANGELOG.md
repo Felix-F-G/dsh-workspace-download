@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 First public release: the v0.2.0–v0.9.0 features are the 1.0.0 feature set. Published to npm as
 **`dsh-workspace-transfer`** (npm rejects names containing "download" — the GitHub repository
-stays `Felix-F-G/dsh-workspace-download`), with the GitHub mirror and the awesome-dsh-plugin listing.
+stays `Felix-F-G/dsh-workspace-download`), with the GitHub mirror, GitHub Actions CI and the
+awesome-dsh-plugin listing.
 
 ### Added
 

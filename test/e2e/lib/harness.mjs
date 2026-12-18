@@ -270,7 +270,7 @@ export async function waitForFilesTreeMarker(expected, { timeoutMs = 10000, poll
  * @param id - plugin id.
  * @returns entry plus bundle text.
  */
-export async function pluginBundle(boot, id = 'dsh-workspace-download') {
+export async function pluginBundle(boot, id = 'dsh-workspace-transfer') {
   const entry = (boot.entries ?? []).find((candidate) => candidate.id === id)
   if (!entry) throw new Error(`boot graph has no entry for ${id}`)
   const response = await request(`/${entry.url.replace(/^\/+/u, '')}`)

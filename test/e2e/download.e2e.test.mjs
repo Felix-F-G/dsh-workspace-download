@@ -414,7 +414,9 @@ test('[10] the startup log reports zero plugin activation failures', () => {
 test('[8] the boot graph loads the plugin bundle and all three entry points', async () => {
   const boot = await bootGraph()
   const { entry, status, text } = await pluginBundle(boot)
-  assert.match(entry.url, /^plugins\/\?\?dsh-workspace-download\/client\.js&rev=[0-9a-f]+$/u, `unexpected combo URL: ${entry.url}`)
+  // The boot graph entry is keyed by the npm package name (dsh-workspace-transfer);
+  // the bundle's own module id inside client.js stays dsh-workspace-download.
+  assert.match(entry.url, /^plugins\/\?\?dsh-workspace-transfer\/client\.js&rev=[0-9a-f]+$/u, `unexpected combo URL: ${entry.url}`)
   assert.equal(status, 200, `client bundle must be 200; got ${status} (${entry.url})`)
   for (const marker of ['workspaceDownload', 'dsh-workspace-download/files', 'sidebar.right.tab.document.actions', 'sidebar.right.pane.tab']) {
     assert.ok(text.includes(marker), `client bundle must reference "${marker}"`)

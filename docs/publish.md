@@ -72,7 +72,10 @@ git remote set-url gitee "https://gitee.com/<用户名>/dsh-workspace-download.g
 
 GitHub 仓库（已建，public，默认分支 `master`）：`https://github.com/Felix-F-G/dsh-workspace-download`（slug `Felix-F-G/dsh-workspace-download`；awesome-dsh-plugin 条目文件 `data/plugins/Felix-F-G__dsh-workspace-download.yml`）。Gitee 远端路径仍是 `dsh-file-download`。
 
-**已推送（2026-12-18，经 `api.github.com`）**：`master` = `7089bed`——完整 93 个提交历史（`d920b51`，原始 message/author/date）之后追加了两次快照提交（CI 工作流 + 推送脚本修复，**不含 `.github/workflows/*`**）。脚本 `scripts/github-push-api.mjs`（`--history` 重放 first-parent 链、`--meta` 设 description/homepage/topics；对代理 502 与限速做 12 次指数退避重试 + 120ms 节奏）。仓库已设 topics：`dsh-plugin`、`deepseek-harness`、`dsh`、`download`、`zip`、`workspace`。
+**已推送（2026-12-18，经 `api.github.com`）**：`master` = `a34f3cf`——完整 93 个提交历史（`d920b51`）之后追加了若干快照提交（CI 工作流 `7a0055b`、npm 包重命名 `a34f3cf` 等）。**`.github/workflows/ci.yml` 已在 GitHub 上**（给 fine-grained token 补了 **Workflows: Read and write** 后推送成功）；CI run `50211921179` 全绿（host 157 / client 138 / 4 版本矩阵 / 发布自检）。
+**npm 已发布（2026-12-18）**：`dsh-workspace-transfer@1.0.0`——注意新包名首发会先出现 `0.0.0-stage` 占位（`dist-tags.latest` 指向它），再发一次同版本才挂上 `1.0.0`；`scripts/check-npm-artifact.mjs` 已验 `latest=1.0.0` + tarball（87.5 KB、11 文件）。干净隔离 profile（`DSH_HOME=/tmp/dsh-npm-check`）试装 `dsh plugin --profile web add dsh-workspace-transfer@1.0.0` 成功，`--dump-config` 出现 `- id: workspace-download / name: dsh-workspace-transfer`。
+**真实 profile 已重装（2026-12-18）**：旧依赖 `dsh-workspace-download` 已移除、`dsh-workspace-transfer: link:<repo>` 已装（备份在 `.backups/20261218-025420-npm-rename`）；`--dump-config` 组合行 `name: dsh-workspace-transfer`。QA profile 同步更新（`/tmp/dsh-wd-qa/home`）。
+**重命名后回归**：e2e 全量 **58/58** + marker 3/3 + takeover 39/39（boot graph 条目按 npm 包名 `dsh-workspace-transfer`，bundle 内部模块 id 仍是 `dsh-workspace-download`——e2e 的 `pluginBundle` 默认 id 与 combo URL 正则已同步）；CI 全绿。脚本 `scripts/github-push-api.mjs`（`--history` 重放 first-parent 链、`--meta` 设 description/homepage/topics；对代理 502 与限速做 12 次指数退避重试 + 120ms 节奏）。仓库已设 topics：`dsh-plugin`、`deepseek-harness`、`dsh`、`download`、`zip`、`workspace`。
 
 ## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态，版本已升 1.0.0）
 
@@ -132,7 +135,8 @@ description:
 - 可选 `icon:`（GitHub 托管的方形 png/jpg/webp，~96px）；可选 `tarball:`（不需要——npm 可装，无构建脚本）；
 - 本地自查（可选）：在 awesome-dsh-plugin 仓库里 `npm ci && node scripts/generate-readme.mjs`（跑 CI 同一套条目校验）；
 - PR 最多 3 条；开 PR 后等 CI + 维护者 review；合并后站点自动重建、`dsh-plugin-catalog` 更新，`~/.dsh/dsh-market/refresh-catalog.sh` 或 `dshmarket` 刷新后可见；
-- 开 PR 需要 GitHub 操作（本 Pod 的 `github.com` 不通：你在网页上 fork/开 PR，或给 token 走 `api.github.com`）。
+- 开 PR 需要 GitHub 操作（本 Pod 的 `github.com` 不通）：现有 fine-grained token 只选了 `Felix-F-G/dsh-workspace-download` 一个仓库，**无法 fork `awesome-dsh-plugin/awesome-dsh-plugin`**（`POST /forks` → 403）。二选一：① 你在网页 fork → 加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`（内容见 `docs/awesome-dsh-plugin/`）→ 开 PR；② 给一个 classic token（scope `public_repo`）或 fine-grained 选 All repositories + Contents: RW，我用 API fork + 建分支 + 开 PR。
+- **仓库年龄**：GitHub 仓库 2026-12-18T00:33:50Z 创建，**2026-12-19 08:33（北京时间）** 满 1 天。提前开 PR 会先红 `repository is X days old (needs 1)`——gate 会自动重跑并在满 1 天后转绿（gate 原文：`this check re-runs by itself ... No need to resubmit, push, or close and reopen`）；不着急就等满 1 天再开。
 
 **顺序建议**：先建 GitHub 仓库（≥ 1 天）→ 发 npm（`repository` 已指向 GitHub）→ 验产物 → 提 awesome-dsh-plugin PR。
 
