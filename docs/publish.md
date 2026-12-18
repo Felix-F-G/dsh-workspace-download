@@ -141,7 +141,11 @@ description:
 - 可选 `icon:`（GitHub 托管的方形 png/jpg/webp，~96px）；可选 `tarball:`（不需要——npm 可装，无构建脚本）；
 - 本地自查（可选）：在 awesome-dsh-plugin 仓库里 `npm ci && node scripts/generate-readme.mjs`（跑 CI 同一套条目校验）；
 - PR 最多 3 条；开 PR 后等 CI + 维护者 review；合并后站点自动重建、`dsh-plugin-catalog` 更新，`~/.dsh/dsh-market/refresh-catalog.sh` 或 `dshmarket` 刷新后可见；
-- 开 PR 需要 GitHub 操作（本 Pod 的 `github.com` 不通）：现有 fine-grained token 只选了 `Felix-F-G/dsh-workspace-download` 一个仓库，**无法 fork `awesome-dsh-plugin/awesome-dsh-plugin`**（`POST /forks` → 403）。二选一：① 你在网页 fork → 加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`（内容见 `docs/awesome-dsh-plugin/`）→ 开 PR；② 给一个 classic token（scope `public_repo`）或 fine-grained 选 All repositories + Contents: RW，我用 API fork + 建分支 + 开 PR。
+- **已 fork 并提交分支（2026-12-18）**：`Felix-F-G/awesome-dsh-plugin` 的 `add-dsh-workspace-download` 分支上已加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`（commit `7f5cb72`，基于上游 `main` `664ad7aa`）。**开 PR 一步需要你点一下**（token 有 Contents: RW 可 fork/建分支/提交，但没有 Pull requests: RW，`POST /pulls` → 403）：
+  https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/compare/main...Felix-F-G:awesome-dsh-plugin:add-dsh-workspace-download?expand=1
+  （或 fork 页面 → Compare & pull request）。
+- **仓库年龄**：GitHub 仓库 2026-12-18T00:33:50Z 创建，**2026-12-19 08:33（北京时间）** 满 1 天。现在开 PR 会先红 `repository is X days old (needs 1)`——gate 会自动重跑并在满 1 天后转绿（gate 原文：`this check re-runs by itself ... No need to resubmit, push, or close and reopen`）；不着急就等满 1 天再开。
+- **白名单注意**：PR 标题不要写「tsx / tests / scripts」等字样；当前标题与正文只用插件描述，linter 按原样检查。
 - **仓库年龄**：GitHub 仓库 2026-12-18T00:33:50Z 创建，**2026-12-19 08:33（北京时间）** 满 1 天。提前开 PR 会先红 `repository is X days old (needs 1)`——gate 会自动重跑并在满 1 天后转绿（gate 原文：`this check re-runs by itself ... No need to resubmit, push, or close and reopen`）；不着急就等满 1 天再开。
 
 **顺序建议**：先建 GitHub 仓库（≥ 1 天）→ 发 npm（`repository` 已指向 GitHub）→ 验产物 → 提 awesome-dsh-plugin PR。
