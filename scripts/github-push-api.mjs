@@ -13,9 +13,12 @@
  *   GITHUB_BRANCH  branch to update (default: the repo's default branch, resolved via API)
  *   GITHUB_MESSAGE optional commit message override (default: HEAD's subject/body)
  *
- * Usage: node scripts/github-push-api.mjs [--dry-run] [--meta]
+ * Usage: node scripts/github-push-api.mjs [--dry-run] [--meta] [--history]
  *   --meta also sets the repository description/homepage and the `dsh-plugin` topic
  *   (needs Administration: read and write on a fine-grained token, or the classic `repo` scope).
+ *   --history replays the whole local commit history (every commit on the first-parent
+ *   chain, with its original message/author/date) instead of a single HEAD snapshot;
+ *   blobs and trees are reused when their content already exists remotely.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
@@ -26,6 +29,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const API = 'https://api.github.com'
 const DRY = process.argv.includes('--dry-run')
 const META = process.argv.includes('--meta')
+const HISTORY = process.argv.includes('--history')
 const TOKEN = process.env.GITHUB_TOKEN
 const REPO = process.env.GITHUB_REPO ?? 'Felix-F-G/dsh-workspace-download'
 const messageOverride = process.env.GITHUB_MESSAGE
@@ -48,24 +52,48 @@ function git(...args) {
  * @returns status, headers and parsed body.
  */
 async function api(method, urlPath, body) {
-  const response = await fetch(`${API}${urlPath}`, {
-    method,
-    headers: {
-      accept: 'application/vnd.github+json',
-      authorization: `Bearer ${TOKEN}`,
-      'x-github-api-version': '2022-11-28',
-      'user-agent': 'dsh-workspace-download-publish',
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  let parsed
-  try {
-    parsed = await response.json()
-  } catch {
-    parsed = undefined
+  // The Pod's egress proxy intermittently answers 502 on the CONNECT tunnel; retry
+  // transport failures and 5xx with backoff, never 4xx (a real API refusal).
+  const attempts = 6
+  let lastError
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetch(`${API}${urlPath}`, {
+        method,
+        headers: {
+          accept: 'application/vnd.github+json',
+          authorization: `Bearer ${TOKEN}`,
+          'x-github-api-version': '2022-11-28',
+          'user-agent': 'dsh-workspace-download-publish',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      let parsed
+      try {
+        parsed = await response.json()
+      } catch {
+        parsed = undefined
+      }
+      // Retry transport-level 5xx and GitHub's rate-limit refusals (429, or a 403 whose
+      // body says rate limit / secondary rate limit); never retry other 4xx.
+      const rateLimited = response.status === 429
+        || (response.status === 403 && /rate limit|abuse|secondary/i.test(JSON.stringify(parsed ?? '')))
+      if ((response.status >= 500 || rateLimited) && attempt + 1 < attempts) {
+        lastError = `HTTP ${response.status}`
+        await new Promise((resolve) => setTimeout(resolve, rateLimited ? 15000 : 1000 * (attempt + 1)))
+        continue
+      }
+      return { status: response.status, body: parsed }
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+      if (attempt + 1 < attempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)))
+        continue
+      }
+    }
   }
-  return { status: response.status, body: parsed }
+  throw new Error(`GitHub API ${method} ${urlPath} failed after ${attempts} attempts: ${lastError}`)
 }
 
 const head = git('rev-parse', 'HEAD')
@@ -80,16 +108,32 @@ for (const record of listed.split('\0')) {
   const tab = record.indexOf('\t')
   const meta = record.slice(0, tab).split(' ')
   const filePath = record.slice(tab + 1)
+  // `.git` is a directory; a submodule entry (commit) is not part of this plugin.
+  if (meta[1] !== 'blob') continue
   entries.push({ mode: meta[0], type: meta[1], sha: meta[2], path: filePath })
 }
 const modeBit = (entry) => (entry.mode === '100755' ? '100755' : '100644')
 console.log(`HEAD has ${entries.length} files (${entries.filter((entry) => entry.mode === '100755').length} executable)`)
 
 const message = messageOverride ?? git('log', '-1', '--format=%B', 'HEAD')
-if (DRY) {
+if (DRY && !HISTORY) {
   console.log(`dry run: would push ${entries.length} files to ${REPO}`)
   for (const entry of entries.slice(0, 8)) console.log(`  ${entry.mode} ${entry.path}`)
   console.log('  ...')
+  process.exit(0)
+}
+
+if (HISTORY && DRY) {
+  const commitList = git('rev-list', '--first-parent', '--reverse', 'HEAD').split('\n').filter(Boolean)
+  const blobShas = new Set()
+  for (const sha of commitList) {
+    for (const record of git('ls-tree', '-r', '-z', sha).split('\0')) {
+      if (record === '') continue
+      const parts = record.slice(0, record.indexOf('\t')).split(' ')
+      if (parts[1] === 'blob') blobShas.add(parts[2])
+    }
+  }
+  console.log(`history dry run: ${commitList.length} commits, ${blobShas.size} unique blobs -> ${REPO}`)
   process.exit(0)
 }
 
@@ -112,6 +156,115 @@ if (refInfo.status === 200) {
 } else {
   console.error(`github-push-api: cannot read ref heads/${branch}: HTTP ${refInfo.status} ${JSON.stringify(refInfo.body).slice(0, 200)}`)
   process.exit(1)
+}
+
+// --- history mode: replay every commit on the first-parent chain -------------------------
+if (HISTORY) {
+  const commitList = git('rev-list', '--first-parent', '--reverse', 'HEAD').split('\n').filter(Boolean)
+  // Every blob any commit in the chain references, once.
+  const blobBySha = new Map()
+  for (const sha of commitList) {
+    for (const record of git('ls-tree', '-r', '-z', sha).split('\0')) {
+      if (record === '') continue
+      const tab = record.indexOf('\t')
+      const parts = record.slice(0, tab).split(' ')
+      if (parts[1] !== 'blob') continue
+      if (!blobBySha.has(parts[2])) {
+        blobBySha.set(parts[2], { mode: parts[0] === '100755' ? '100755' : '100644', paths: [] })
+      }
+      blobBySha.get(parts[2]).paths.push(record.slice(tab + 1))
+    }
+  }
+  console.log(`history: ${commitList.length} commits, ${blobBySha.size} unique blobs`)
+  if (DRY) {
+    console.log('dry run: would replay the whole first-parent history')
+    process.exit(0)
+  }
+  // Upload each unique blob once; GitHub returns the same git sha for the same content.
+  const remoteBlob = new Map()
+  let uploaded = 0
+  for (const [sha] of blobBySha) {
+    const bytes = execFileSync('git', ['cat-file', '-p', sha], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 })
+    const blob = await api('POST', `/repos/${REPO}/git/blobs`, { content: bytes.toString('base64'), encoding: 'base64' })
+    if (blob.status !== 201) {
+      console.error(`github-push-api: blob ${sha.slice(0, 7)} failed: HTTP ${blob.status} ${JSON.stringify(blob.body).slice(0, 200)}`)
+      process.exit(1)
+    }
+    remoteBlob.set(sha, blob.body.sha)
+    uploaded += 1
+    if (uploaded % 50 === 0) console.log(`  blobs: ${uploaded}/${blobBySha.size}`)
+  }
+  console.log(`blobs done: ${uploaded}`)
+  // Replay commits oldest -> newest, with their original message/author/date.
+  let previous
+  for (const sha of commitList) {
+    const meta = git('show', '-s', '--format=%an%n%ae%n%aI%n%cn%n%ce%n%cI', sha).split('\n')
+    const message = git('show', '-s', '--format=%B', sha)
+    const treeEntries = []
+    for (const record of git('ls-tree', '-r', '-z', sha).split('\0')) {
+      if (record === '') continue
+      const tab = record.indexOf('\t')
+      const parts = record.slice(0, tab).split(' ')
+      if (parts[1] !== 'blob') continue
+      treeEntries.push({
+        path: record.slice(tab + 1),
+        mode: parts[0] === '100755' ? '100755' : '100644',
+        type: 'blob',
+        sha: remoteBlob.get(parts[2]),
+      })
+    }
+    const tree = await api('POST', `/repos/${REPO}/git/trees`, { tree: treeEntries })
+    if (tree.status !== 201) {
+      console.error(`github-push-api: tree for ${sha.slice(0, 7)} failed: HTTP ${tree.status} ${JSON.stringify(tree.body).slice(0, 200)}`)
+      process.exit(1)
+    }
+    const commit = await api('POST', `/repos/${REPO}/git/commits`, {
+      message,
+      tree: tree.body.sha,
+      ...(previous === undefined ? {} : { parents: [previous] }),
+      author: { name: meta[0], email: meta[1], date: meta[2] },
+      committer: { name: meta[3], email: meta[4], date: meta[5] },
+    })
+    if (commit.status !== 201) {
+      console.error(`github-push-api: commit ${sha.slice(0, 7)} failed: HTTP ${commit.status} ${JSON.stringify(commit.body).slice(0, 200)}`)
+      process.exit(1)
+    }
+    previous = commit.body.sha
+  }
+  // Replace whatever the branch points at (the snapshot chain) with the replayed history.
+  const ref = await api('PATCH', `/repos/${REPO}/git/refs/heads/${branch}`, { sha: previous, force: true })
+  if (ref.status !== 200) {
+    console.error(`github-push-api: ref update failed: HTTP ${ref.status} ${JSON.stringify(ref.body).slice(0, 200)}`)
+    process.exit(1)
+  }
+  console.log(`history pushed: ${REPO} ${branch} -> ${previous.slice(0, 7)} (${commitList.length} commits)`)
+  console.log(`https://github.com/${REPO}/tree/${branch}`)
+  if (META) {
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+    const patched = await api('PATCH', `/repos/${REPO}`, { description: pkg.description, homepage: pkg.homepage })
+    console.log(`meta: description/homepage ${patched.status === 200 ? 'set' : `not set (HTTP ${patched.status})`}`)
+  }
+  process.exit(0)
+}
+
+// --- bootstrap an empty repository -------------------------------------------------------
+// The Git Data API refuses to create blobs while the repository has no commit at all
+// (HTTP 409 "Git Repository is empty"). The Contents API can create the first commit on
+// an empty repository, so the first file goes through it and becomes the new commit's
+// parent; everything else is then pushed with the Git Data API in one commit.
+if (parentSha === undefined) {
+  const seed = entries.find((entry) => entry.path === '.gitignore') ?? entries[0]
+  const seedPut = await api('PUT', `/repos/${REPO}/contents/${encodeURIComponent(seed.path)}`, {
+    message: 'chore: initial commit',
+    content: readFileSync(path.join(ROOT, seed.path)).toString('base64'),
+    branch,
+  })
+  if (seedPut.status !== 201) {
+    console.error(`github-push-api: bootstrapping an empty repository failed: HTTP ${seedPut.status} ${JSON.stringify(seedPut.body).slice(0, 300)}`)
+    process.exit(1)
+  }
+  parentSha = seedPut.body.commit.sha
+  console.log(`bootstrap commit: ${parentSha.slice(0, 7)} (${seed.path})`)
 }
 
 // --- blobs ----------------------------------------------------------------------------
