@@ -55,6 +55,23 @@ if (pkg.peerDependencies !== undefined) {
   if (dshPeers.length > 0) fail(`@deepseek-ai/dsh* peers must be declared as engines.dsh instead: ${dshPeers.join(', ')}`)
 }
 
+// --- bundle registration id: DSH keys the client boot graph by the package name ----
+// (2026-12-18 incident: the bundle kept its old id after the npm rename and the whole
+// page failed with "could not load <package>: ... loaded without registering".)
+{
+  const source = readFileSync(path.join(ROOT, 'client', 'client.js'), 'utf8')
+  const match = /window\.__ModuleLoader__\.load\(\{\s*(?:\/\/[^\n]*\n\s*)*id:\s*'([^']+)'/u.exec(source)
+  if (match === null) fail('client/client.js has no window.__ModuleLoader__.load({ id, factory }) call')
+  else if (match[1] !== pkg.name) fail(`client bundle registers under "${match[1]}" but package.json name is "${pkg.name}" (DSH boot graph is keyed by the package name)`)
+  else note(`bundle registration id: ${match[1]}`)
+  const patch = readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8')
+  if (!patch.includes(`name: '${pkg.name}'`)) fail(`cordis.patch.yml must insert the row under name: '${pkg.name}'`)
+  if (existsSync(path.join(ROOT, 'client', 'client.js'))) {
+    const ids = new Set([...source.matchAll(/id:\s*'([^']+)'/gu)].map((m) => m[1]))
+    if (ids.has(pkg.name) !== true) fail(`client bundle must reference its package id ${pkg.name}`)
+  }
+}
+
 // --- bundle manifest -----------------------------------------------------------
 if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml') fail(`dsh.bundle.patch must be ./cordis.patch.yml, got ${pkg.dsh?.bundle?.patch}`)
 if (pkg.dsh?.client?.platform !== 'web') fail(`dsh.client.platform must be web, got ${pkg.dsh?.client?.platform}`)

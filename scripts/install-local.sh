@@ -49,6 +49,26 @@ case "${1:-install}" in
       echo "WARNING: the workspace-download row is missing from the composed config" >&2
       exit 1
     }
+    # --- integrity guards (2026-12-18: a renamed package left a stale old-name
+    # symlink in node_modules that put the old bundle and the new one in the same
+    # client boot batch, and the page died with "Failed to load plugins") ---
+    stale=$(ls -1 "$PROFILE_DIR/node_modules" 2>/dev/null | grep -E '^dsh-workspace-(download|transfer)$' | grep -vx "$PKG" || true)
+    if [ -n "$stale" ]; then
+      echo "WARNING: stale package link(s) in $PROFILE_DIR/node_modules: $stale" >&2
+      echo "  these make DSH load two bundles for this plugin and can break client boot;" >&2
+      echo "  remove them: rm -f $PROFILE_DIR/node_modules/$stale" >&2
+      exit 1
+    fi
+    node -e '
+      const fs = require("node:fs");
+      const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const dep = m.dependencies?.[process.argv[2]];
+      const bundles = m.dsh?.profile?.bundles ?? [];
+      if (dep === undefined || !bundles.includes(process.argv[2])) {
+        console.error("WARNING: profile manifest lost the plugin (dependency=" + dep + ", bundles=" + bundles.join(",") + ")");
+        process.exit(1);
+      }
+    ' "$PROFILE_DIR/package.json" "$PKG" || exit 1
     echo
     echo "installed. refresh the Web page; the host row loads through HMR."
     echo "rollback: $0 rollback"
@@ -64,6 +84,7 @@ case "${1:-install}" in
     ;;
   status)
     echo "profile: $PROFILE_DIR"
+    echo "stale old-name links: $(ls -1 "$PROFILE_DIR/node_modules" 2>/dev/null | grep -E '^dsh-workspace-(download|transfer)$' | grep -vx "$PKG" | tr '\n' ' ' || true)"
     node -e '
       const fs = require("node:fs");
       const p = process.argv[1];
