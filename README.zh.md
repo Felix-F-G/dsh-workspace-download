@@ -49,13 +49,18 @@
 ## 安装
 
 > 仓库名是 `dsh-file-download`，包名是 `dsh-workspace-download`，两者都对——**装包、克隆仓**。
+> 要求 DSH `>=0.2.1-rc.3 <0.4.0-0`（`engines.dsh`）；已在 0.2.1-rc.3 与 0.3.0-rc.2/rc.3 上验证。
 
 ```sh
+# 从 npm 装（发布名 dsh-workspace-download）
+dsh plugin --profile web add dsh-workspace-download
+
 # 本地目录
 dsh plugin --profile web add link:/绝对路径/dsh-workspace-download
 
-# Gitee 仓库
-dsh plugin --profile web add git+https://gitee.com/<user>/dsh-workspace-download.git
+# GitHub / Gitee 仓库
+dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-file-download.git
+dsh plugin --profile web add git+https://gitee.com/felix-f-g/dsh-file-download.git
 ```
 
 装完刷新 Web 页面即可。正常 Web profile 下宿主行通过 HMR 加载，不需要重启。卸载：

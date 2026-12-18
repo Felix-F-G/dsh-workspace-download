@@ -49,13 +49,18 @@ See [docs/configuration.md](docs/configuration.md) for why the default is safe a
 
 > The repository is `dsh-file-download`; the npm package is `dsh-workspace-download`.
 > Both names are correct — install the **package**, clone the **repository**.
+> Requires DSH `>=0.2.1-rc.3 <0.4.0-0` (`engines.dsh`); verified on 0.2.1-rc.3 and 0.3.0-rc.2/rc.3.
 
 ```sh
+# from npm (published as dsh-workspace-download)
+dsh plugin --profile web add dsh-workspace-download
+
 # from a local checkout
 dsh plugin --profile web add link:/absolute/path/to/dsh-workspace-download
 
-# from a git host (Gitee)
-dsh plugin --profile web add git+https://gitee.com/<user>/dsh-workspace-download.git
+# from a git host (GitHub / Gitee)
+dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-file-download.git
+dsh plugin --profile web add git+https://gitee.com/felix-f-g/dsh-file-download.git
 ```
 
 Then refresh the Web page. The host row loads through HMR; no restart is needed on a normal Web profile. Removing it:

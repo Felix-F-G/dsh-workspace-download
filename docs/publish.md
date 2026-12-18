@@ -56,23 +56,93 @@ git remote set-url gitee "https://gitee.com/<用户名>/dsh-workspace-download.g
 - 加 LICENSE（已有，MIT）、README（已有中英双份）、Topics：`dsh` `deepseek-harness` `plugin` `download`。
 - 若之后要发 npm：去掉 `package.json` 的 `private`，并补 `engines.dsh` / `peerDependencies` 版本线。
 
-## 二、GitHub（第二远程）
+## 二、GitHub（第二远程，awesome-dsh-plugin 的硬性要求）
 
-本 Pod 内 `git ls-remote https://github.com/...` 报 `CONNECT tunnel failed, response 502`，**推不了**。三条可行路径：
+**`github.com:443` 在本 Pod 仍不通**（2026-12-18 复核：`curl https://github.com/...` → 000，`git ls-remote` 无响应）；**`api.github.com` 可达（200）**。三条可行路径：
 
 | 方案 | 做法 | 代价 |
 |---|---|---|
 | **A（推荐）** 你在能上网的机器上推 | `git clone <gitee 地址>` → `git remote add github <github 地址>` → `git push -u github main` | 需要一次手动操作 |
-| **B** Gitee 仓库镜像 | Gitee 仓库设置 → 仓库镜像管理 → 绑定 GitHub 仓库（需要 GitHub token） | 之后自动同步，无需 Pod 网络 |
-| **C** 换代理 | 给 Pod 配一个放行 github.com:443 的代理，再 `./scripts/push.sh github` | 取决于公司网络策略 |
+| **B** 给 Pod 一个 GitHub token，走 `api.github.com` 建仓 + 推 commits | `api.github.com` 可达；需 token（scope `repo`） | 脚本化，但文件多时较繁琐 |
+| **C** Gitee 仓库镜像 | Gitee 仓库设置 → 仓库镜像管理 → 绑定 GitHub 仓库（需要 GitHub token） | 之后自动同步，无需 Pod 网络 |
 
 `./scripts/push.sh status` 会实时探测两个远程的 git 通道可达性。
 
-## 三、安装方式（给别人用）
+**仓库必须是 public**（2026-12-18 核对 awesome-dsh-plugin 的 `scripts/check-submission.mjs`）：提交检查用**未认证**的 GitHub API 读 `repos/<owner>/<repo>`（404 → `repository not found`）与 `git/trees/HEAD` 取 `package.json` 的 `dsh.bundle`，私有仓库会直接红叉；目录的 stars / release 下载量统计、用户从 GitHub 安装也都依赖公开访问。npm 包本身公开，其 `repository` 必须指向这个公开 GitHub 仓库。
+
+仓库名与 Gitee 对齐：`https://github.com/Felix-F-G/dsh-file-download`（slug `Felix-F-G/dsh-file-download`；awesome-dsh-plugin 条目文件 `data/plugins/Felix-F-G__dsh-file-download.yml`）。
+
+## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态）
+
+`package.json` 已做（`scripts/check-publish-ready.mjs` 本地自检）：
+- 去掉 `private`；`publishConfig: { access: "public", registry: "https://registry.npmjs.org/" }`（仓库 `.npmrc` 指向 npmmirror 用于安装，发布必须显式走 npmjs）；
+- `repository` / `homepage` / `bugs` 指向 GitHub 仓库；
+- `engines.dsh: ">=0.2.1-rc.3 <0.4.0-0"`——DSH 用 `semver.satisfies(..., { includePrerelease: true })` 判断：覆盖已测的 `0.2.1-rc.3`、`0.3.0-rc.2`、`0.3.0-rc.3`（以及 `0.3.0-rc.4`、`0.2.1`、`0.3.0`），排除未测的 `0.4.0-rc.1`（注意不能写 `<0.4.0`，includePrerelease 会误放 `0.4.0-rc.1`）；
+- 无 `dependencies`、无构建脚本、无 `@deepseek-ai/dsh*` peers（不需要 `allowBuilds`，也没有 peer 预发布范围陷阱）；
+- `npm pack` 11 个文件（`lib/` 5 + `client/client.js` + `cordis.patch.yml` + README×2 + LICENSE + package.json），不含 `test/`、`scripts/`、`docs/`、`reviews/`、`.npmrc`。
+
+**发布命令**（token 只从环境变量传入、临时 npmrc 用完即删、不落盘）：
 
 ```sh
-# 从 Gitee 直接装（pnpm 走 git）
-dsh plugin --profile web add git+https://gitee.com/<用户名>/dsh-workspace-download.git
+NPM_TOKEN=<npm automation token> ./scripts/publish-npm.sh          # 发布 + 校验产物
+./scripts/publish-npm.sh --dry-run                                  # 不需要 token，只打包
+NPM_TOKEN=<token> ./scripts/publish-npm.sh --otp 123456             # 若账号要求 OTP
+```
+
+**必须验产物，不是看发布提示**（新包名的坑，见 awesome-dsh-plugin contributing）：
+- `npm publish` 打印 `+ name@version` 不代表能装：新包名可能只留 `0.0.0-stage` 占位，或 tarball 几分钟内 `Not found`；
+- `scripts/check-npm-artifact.mjs`（`publish-npm.sh` 发布后自动调用）检查 `registry.npmjs.org/<name>` 的 `dist-tags.latest === version` **且** `dist.tarball` 可下载、解包后有 `lib/index.js`/`client/client.js`/`cordis.patch.yml`/`README.md`/`LICENSE` 与 `dsh.bundle.patch`/`engines.dsh`；
+- npmmirror 可能滞后：`curl -X PUT https://registry.npmmirror.com/dsh-workspace-download/sync` 后等几分钟；
+- 干净隔离 profile 试装（`dsh plugin add` 不装 24h 内的新版本，必须写版本号）：
+
+```sh
+DSH_HOME=/tmp/dsh-npm-check dsh plugin --profile web add dsh-workspace-download@<版本>
+```
+
+- 发布后：在 GitHub 仓库加 `dsh-plugin` topic；README 安装说明改为 npm 安装。
+
+## 四、awesome-dsh-plugin 目录收录
+
+规则来自仓库 `awesome-dsh-plugin/awesome-dsh-plugin` 的 `contributing.md`（2026-12-18 读）：
+
+**硬性条件**
+- GitHub 仓库 **public**、创建 ≥ 1 天（CI 自动检查）、真实可用代码、活跃维护；
+- 仓库 `package.json` 声明 `dsh.bundle`（已有）+ 根目录 `cordis.patch.yml`（已有）；
+- 仓库加 `dsh-plugin` topic；
+- npm 包的 `repository` 必须指回该 GitHub 仓库（已配）；
+- 描述准确、单行、句号结尾、不夸大；`en` 必填、`zh` 可选；分类选最贴切的。
+
+**PR（只加一个文件）**：fork `awesome-dsh-plugin/awesome-dsh-plugin`，加 `data/plugins/Felix-F-G__dsh-file-download.yml`：
+
+```yaml
+url: https://github.com/Felix-F-G/dsh-file-download
+name: Felix-F-G/dsh-file-download
+category: ui
+description:
+  en: 'Downloads workspace files and folders from the DSH Web sidebar: streamed single-file downloads, resumable Range requests, streamed ZIP archives with exclusions, sorting and size/modified columns.'
+  zh: '在 DSH Web 右侧栏下载工作区文件与文件夹：流式单文件下载、可续传的 Range 请求、带排除规则的流式 ZIP，以及排序和大小/修改时间显示。'
+```
+
+- 文件名由 `url` 推出（`owner__repo.yml`）；`name` 写 `owner/repo`；分类建议 `ui`（UI 增强）；
+- 不要手写 `npm:`（自动从 registry 采集，手写会被校验拒）；
+- 可选 `icon:`（GitHub 托管的方形 png/jpg/webp，~96px）；可选 `tarball:`（不需要——npm 可装，无构建脚本）；
+- 本地自查（可选）：在 awesome-dsh-plugin 仓库里 `npm ci && node scripts/generate-readme.mjs`（跑 CI 同一套条目校验）；
+- PR 最多 3 条；开 PR 后等 CI + 维护者 review；合并后站点自动重建、`dsh-plugin-catalog` 更新，`~/.dsh/dsh-market/refresh-catalog.sh` 或 `dshmarket` 刷新后可见；
+- 开 PR 需要 GitHub 操作（本 Pod 的 `github.com` 不通：你在网页上 fork/开 PR，或给 token 走 `api.github.com`）。
+
+**顺序建议**：先建 GitHub 仓库（≥ 1 天）→ 发 npm（`repository` 已指向 GitHub）→ 验产物 → 提 awesome-dsh-plugin PR。
+
+## 五、安装方式（给别人用）
+
+```sh
+# 从 npm 装（推荐，预构建安装，无需构建授权）
+dsh plugin --profile web add dsh-workspace-download
+
+# 从 GitHub 装（pnpm 走 git）
+dsh plugin --profile web add git+https://github.com/Felix-F-G/dsh-file-download.git
+
+# 从 Gitee 装
+dsh plugin --profile web add git+https://gitee.com/felix-f-g/dsh-file-download.git
 
 # 本地开发用 link
 dsh plugin --profile web add link:/path/to/dsh-workspace-download

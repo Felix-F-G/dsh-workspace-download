@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims at
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Publish metadata** (`docs/publish.md`): `package.json` no longer `private`, declares
+  `engines.dsh` (`>=0.2.1-rc.3 <0.4.0-0`), GitHub `repository`/`homepage`/`bugs` and
+  `publishConfig` (public, npm's own registry — the repo `.npmrc` points at the mirror for
+  installs).
+- **Publish tooling**: `scripts/check-publish-ready.mjs` (manifest + `npm pack` preflight),
+  `scripts/publish-npm.sh` (token from `NPM_TOKEN` only, temp npmrc, dry-run mode),
+  `scripts/check-npm-artifact.mjs` (judges `dist-tags.latest` + the downloadable tarball),
+  and `test/host/package.test.mjs` locking the publish manifest.
+- `docs/publish.md`: npm release, artifact verification, awesome-dsh-plugin submission
+  (entry YAML, CI rules, public-repository requirement).
+
 ## [0.9.0] - 2026-12-17
 
 ### Added
