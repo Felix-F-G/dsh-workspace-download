@@ -64,7 +64,7 @@ slot "sidebar.right.tab.files.actions" is already declared (by dsh-workspace-dow
 **根因**
 1. **bundle 的 `__ModuleLoader__.load({ id })` 必须是 npm 包名**：Host 按 profile 依赖名建 client boot graph 条目；client-modules 在 batch 执行后检查 `factories.has(id)`，不匹配就整页失败（boot 全有全无）。改名时只改了 `package.json` 与 `cordis.patch.yml` 的行名，漏了 `client/client.js` 的注册 id。
 2. **改名后 profile 的 `node_modules` 里残留旧包名符号链接**（pnpm `remove`/`add` 没删）：旧 bundle 和新 bundle 被塞进同一个 batch，旧 bundle 先注册了旧 id → 新 bundle 报 `already executed without registering`，失败面更大。
-3. **第二次「插件消失」**：真实 profile 的 `package.json` 在 05:56:28 被写入（IT 恢复 DSH 时把插件依赖从 `dependencies` 与 `dsh.profile.bundles` 里移除；无 `.plugin-manager` 操作记录、`cordis.patch.yml` 未动），06:43 宿主重启后组合里已没有插件行 → 页面正常但无插件 UI。
+3. **第二次「插件消失」**：真实 profile 的 `package.json` 在 05:56:28 被写入（IT 恢复 DSH 时把插件依赖从 `dependencies` 与 `dsh.profile.bundles` 里移除；无 `.plugin-manager` 操作记录），06:43 宿主重启后组合里已没有插件行 → 页面正常但无插件 UI。**同时 `cordis.patch.yml` 里的 `- id: workspace-download / config: { filesTree: takeover }` 覆盖行也没了**（只剩注释）→ 即使装回依赖，`filesTree` 回到默认 `safe`，工作区树是官方原版（无行内下载/排序/最近下载），用户看到的「工作区文件」不是最终功能。恢复方式：从备份（`.backups/20261218-025526/cordis.patch.yml` 或 profile 的 `cordis.patch.yml.bak-*`）取回这 3 行，或手工写回 `- id: workspace-download / config: / filesTree: takeover`。**IT 恢复 DSH 会把 profile 里属于插件的配置一起抹掉 → 装回依赖后必须核对 `cordis.patch.yml` 的覆盖行和 `--dump-config` 的 `filesTree: takeover`。**
 
 **以后怎么做（硬规则）**
 
