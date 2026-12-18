@@ -19,6 +19,8 @@
  *   --history replays the whole local commit history (every commit on the first-parent
  *   chain, with its original message/author/date) instead of a single HEAD snapshot;
  *   blobs and trees are reused when their content already exists remotely.
+ *   --skip-workflows leaves `.github/workflows/*` out of the snapshot (a fine-grained token
+ *   without the "Workflows: Read and write" permission is refused when a tree contains one).
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
@@ -30,6 +32,7 @@ const API = 'https://api.github.com'
 const DRY = process.argv.includes('--dry-run')
 const META = process.argv.includes('--meta')
 const HISTORY = process.argv.includes('--history')
+const SKIP_WORKFLOWS = process.argv.includes('--skip-workflows')
 const TOKEN = process.env.GITHUB_TOKEN
 const REPO = process.env.GITHUB_REPO ?? 'Felix-F-G/dsh-workspace-download'
 const messageOverride = process.env.GITHUB_MESSAGE
@@ -54,10 +57,12 @@ function git(...args) {
 async function api(method, urlPath, body) {
   // The Pod's egress proxy intermittently answers 502 on the CONNECT tunnel; retry
   // transport failures and 5xx with backoff, never 4xx (a real API refusal).
-  const attempts = 6
+  const attempts = 12
   let lastError
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
+      // Gentle pacing: the Pod's egress proxy dislikes bursts on the tunnel.
+      await new Promise((resolve) => setTimeout(resolve, 120))
       const response = await fetch(`${API}${urlPath}`, {
         method,
         headers: {
@@ -81,14 +86,14 @@ async function api(method, urlPath, body) {
         || (response.status === 403 && /rate limit|abuse|secondary/i.test(JSON.stringify(parsed ?? '')))
       if ((response.status >= 500 || rateLimited) && attempt + 1 < attempts) {
         lastError = `HTTP ${response.status}`
-        await new Promise((resolve) => setTimeout(resolve, rateLimited ? 15000 : 1000 * (attempt + 1)))
+        await new Promise((resolve) => setTimeout(resolve, rateLimited ? 15000 : Math.min(30000, 1500 * 2 ** attempt)))
         continue
       }
       return { status: response.status, body: parsed }
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
       if (attempt + 1 < attempts) {
-        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)))
+        await new Promise((resolve) => setTimeout(resolve, Math.min(30000, 1500 * 2 ** attempt)))
         continue
       }
     }
@@ -110,10 +115,11 @@ for (const record of listed.split('\0')) {
   const filePath = record.slice(tab + 1)
   // `.git` is a directory; a submodule entry (commit) is not part of this plugin.
   if (meta[1] !== 'blob') continue
+  if (SKIP_WORKFLOWS && filePath.startsWith('.github/workflows/')) continue
   entries.push({ mode: meta[0], type: meta[1], sha: meta[2], path: filePath })
 }
 const modeBit = (entry) => (entry.mode === '100755' ? '100755' : '100644')
-console.log(`HEAD has ${entries.length} files (${entries.filter((entry) => entry.mode === '100755').length} executable)`)
+console.log(`HEAD has ${entries.length} files (${entries.filter((entry) => entry.mode === '100755').length} executable)${SKIP_WORKFLOWS ? ' [.github/workflows/* skipped]' : ''}`)
 
 const message = messageOverride ?? git('log', '-1', '--format=%B', 'HEAD')
 if (DRY && !HISTORY) {
@@ -289,6 +295,9 @@ console.log(`blobs done: ${blobs.length}`)
 const tree = await api('POST', `/repos/${REPO}/git/trees`, { tree: blobs })
 if (tree.status !== 201) {
   console.error(`github-push-api: tree failed: HTTP ${tree.status} ${JSON.stringify(tree.body).slice(0, 300)}`)
+  if (tree.status === 403 && entries.some((entry) => entry.path.startsWith('.github/workflows/'))) {
+    console.error('hint: the tree contains .github/workflows/* — a fine-grained token needs the "Workflows: Read and write" repository permission (or a classic token with the "repo" + "workflow" scopes); GitHub refuses the tree otherwise.')
+  }
   process.exit(1)
 }
 console.log(`tree: ${tree.body.sha.slice(0, 7)}`)

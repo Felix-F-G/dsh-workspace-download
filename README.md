@@ -1,5 +1,7 @@
 # dsh-workspace-download
 
+[![ci](https://github.com/Felix-F-G/dsh-workspace-download/actions/workflows/ci.yml/badge.svg)](https://github.com/Felix-F-G/dsh-workspace-download/actions/workflows/ci.yml)
+
 English | [中文](README.zh.md)
 
 Download workspace files and folders from the DeepSeek Harness Web sidebar. Single files stream straight to the browser; directories are packed into a streamed ZIP on the host. No build step, no runtime dependencies.

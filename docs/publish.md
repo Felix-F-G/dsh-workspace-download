@@ -72,6 +72,8 @@ git remote set-url gitee "https://gitee.com/<用户名>/dsh-workspace-download.g
 
 GitHub 仓库（已建，public，默认分支 `master`）：`https://github.com/Felix-F-G/dsh-workspace-download`（slug `Felix-F-G/dsh-workspace-download`；awesome-dsh-plugin 条目文件 `data/plugins/Felix-F-G__dsh-workspace-download.yml`）。Gitee 远端路径仍是 `dsh-file-download`。
 
+**已推送（2026-12-18，经 `api.github.com`）**：`master` = `d920b51`，**完整 93 个提交历史**（原始 message/author/date；先推过单次快照 `0b8cc57`，随后 `--history` 用真实历史链 force 替换）。脚本 `scripts/github-push-api.mjs`（`--history` 重放 first-parent 链、`--meta` 设 description/homepage/topics；对代理 502 与限速做 12 次指数退避重试 + 120ms 节奏）。仓库已设 topics：`dsh-plugin`、`deepseek-harness`、`dsh`、`download`、`zip`、`workspace`。
+
 ## 三、npm 发布（v1.0.0，`package.json` 已改造为可发布态，版本已升 1.0.0）
 
 `package.json` 已做（`scripts/check-publish-ready.mjs` 本地自检）：
@@ -112,7 +114,7 @@ DSH_HOME=/tmp/dsh-npm-check dsh plugin --profile web add dsh-workspace-download@
 - npm 包的 `repository` 必须指回该 GitHub 仓库（已配）；
 - 描述准确、单行、句号结尾、不夸大；`en` 必填、`zh` 可选；分类选最贴切的。
 
-**PR（只加一个文件）**：fork `awesome-dsh-plugin/awesome-dsh-plugin`，加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`：
+**PR（只加一个文件）**：fork `awesome-dsh-plugin/awesome-dsh-plugin`，加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`（本地副本：`docs/awesome-dsh-plugin/Felix-F-G__dsh-workspace-download.yml`）：
 
 ```yaml
 url: https://github.com/Felix-F-G/dsh-workspace-download
@@ -132,7 +134,21 @@ description:
 
 **顺序建议**：先建 GitHub 仓库（≥ 1 天）→ 发 npm（`repository` 已指向 GitHub）→ 验产物 → 提 awesome-dsh-plugin PR。
 
-## 五、安装方式（给别人用）
+## 五、GitHub Actions CI
+
+`.github/workflows/ci.yml`（push 到 `master`/`main` 与 PR 触发）跑：
+1. `node --test 'test/host/**/*.test.mjs'`（host 单测）；
+2. `node --test 'test/client/**/*.test.mjs'`（客户端契约 + 跨包组合测试）；
+3. `./scripts/compat-matrix.sh`（真实 slot 运行时 + 官方 `sidebar-files` bundle × 4 个宿主版本：`0.2.1-rc.3`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4`；2 加载顺序 × 2 `filesTree` 模式）；
+4. `node scripts/check-publish-ready.mjs`（发布清单自检）。
+
+说明：
+- CI 里 `NPM_CONFIG_REGISTRY=https://registry.npmjs.org/`（仓库 `.npmrc` 指向 npmmirror，GitHub runner 上直接用 npmjs）；
+- `boot-smoke --matrix` 先找 shell bundle 里的运行时（≤0.2.x 内联），再找 `dsh-client-ui-slots`（0.3+ 拆包）；`0.2.1-rc.3` 的 `slots` 包是非压缩的另一形态，所以顺序是 shell → slots；
+- e2e（`scripts/qa-e2e.sh`）需要本机安装 DSH 并起隔离实例（约 8 分钟，依赖 `/opt/clawmanager-dsh` 布局），**不进 CI**；本地验收时跑；
+- 本地等价命令：`NPM_CONFIG_REGISTRY=https://registry.npmjs.org/ MATRIX_DIR=/tmp/dsh-matrix-ci MATRIX_VERSIONS="0.2.1-rc.3 0.3.0-rc.2 0.3.0-rc.3 0.3.0-rc.4" ./scripts/compat-matrix.sh`。
+
+## 六、安装方式（给别人用）
 
 ```sh
 # 从 npm 装（推荐，预构建安装，无需构建授权）

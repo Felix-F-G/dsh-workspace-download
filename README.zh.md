@@ -1,5 +1,7 @@
 # dsh-workspace-download
 
+[![ci](https://github.com/Felix-F-G/dsh-workspace-download/actions/workflows/ci.yml/badge.svg)](https://github.com/Felix-F-G/dsh-workspace-download/actions/workflows/ci.yml)
+
 [English](README.md) | 中文
 
 给 DeepSeek Harness Web 右侧栏的「工作区文件」补上下载能力：单文件直接流式下载，文件夹在宿主侧打包成流式 ZIP。无需构建、无运行时依赖。

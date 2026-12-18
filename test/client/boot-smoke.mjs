@@ -32,10 +32,13 @@
  * Compatibility matrix (roadmap #10)
  * ----------------------------------
  * `--matrix <dir>` walks `<dir>/<version>/`, expecting a checked-out host tree in each:
- *   <dir>/<version>/package/dist/assets/index-*.js    (dsh-web-frontend shell)
+ *   <dir>/<version>/package/dist/assets/index-*.js    (dsh-web-frontend shell; <= 0.2.x
+ *                                                        carries the slot runtime inline)
  *   <dir>/<version>/sidebar-files/package/lib/client.js (dsh-client-ui-sidebar-files)
  *   <dir>/<version>/slots/package/lib/client.js         (dsh-client-ui-slots; shells >= 0.3
  *                                                        split the slot runtime into its own package)
+ * The runtime source is looked up in the shell first and in `slots` second, so both
+ * layouts work (the 0.2.1-rc.3 `slots` package is a different, non-minified shape).
  * Each version must report ALL ACTIVATED; the script prints one line per version and exits
  * non-zero if any fails. `scripts/compat-matrix.sh` fetches the tarballs and runs this.
  *
@@ -451,8 +454,10 @@ if (matrixDir !== undefined) {
   const perVersion = []
   for (const version of versions) {
     const root = path.join(matrixDir, version)
-    const runtime = findRuntimeSource(path.join(root, 'slots', 'package', 'lib'))
-      ?? findRuntimeSource(path.join(root, 'package', 'dist', 'assets'))
+    // Prefer the shell's own runtime when it carries one (<= 0.2.x inlines the slot
+    // runtime in the shell bundle); 0.3+ split it into `dsh-client-ui-slots`.
+    const runtime = findRuntimeSource(path.join(root, 'package', 'dist', 'assets'))
+      ?? findRuntimeSource(path.join(root, 'slots', 'package', 'lib'))
     const shippedSource = path.join(root, 'sidebar-files', 'package', 'lib', 'client.js')
     if (runtime === undefined || !existsSync(shippedSource)) {
       console.log(`${version}: SKIP (expected package/dist/assets or slots/package/lib and sidebar-files/package/lib)`)

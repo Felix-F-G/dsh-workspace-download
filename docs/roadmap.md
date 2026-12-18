@@ -48,13 +48,13 @@
 
 ### 9. 🟡 发布 npm 与官方市场（2026-12-18 启动，1.0.0）
 - ✅ `package.json` 可发布态（去 `private`、`engines.dsh`、GitHub `repository`、`publishConfig`）；发布/验产物脚本；`docs/publish.md`；版本升 1.0.0。
-- 🔄 GitHub 仓库 `Felix-F-G/dsh-workspace-download` 已建（public，空）；推代码待 GitHub token（Pod 的 git 协议不通，走 `api.github.com`）。
+- ✅ GitHub 仓库 `Felix-F-G/dsh-workspace-download` 已建（public）并推送：完整 93 个提交历史（`master` = `d920b51`，经 `api.github.com`；Pod 的 git 协议不通）；topics/description 已设。
 - ⬜ npm 发布（待 automation token）+ 验产物 + 隔离 profile 试装。
 - ⬜ awesome-dsh-plugin 条目 PR（仓库满 1 天后；`data/plugins/Felix-F-G__dsh-workspace-download.yml`，`category: ui`）。
 
-### 10. 🟡 兼容性矩阵与 CI（v0.4.0 矩阵已完成）
-- ✅ 兼容性矩阵：`scripts/compat-matrix.sh` 覆盖 0.2.1-rc.3 / 0.3.0-rc.2 / 0.3.0-rc.3，`boot-smoke --matrix`。
-- ⬜ CI：锋哥目前没有 CI，暂不做（2026-12-17 确认）。
+### 10. ✅ 兼容性矩阵与 CI（v1.0.0 完成）
+- ✅ 兼容性矩阵：`scripts/compat-matrix.sh` 覆盖 0.2.1-rc.3 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4，`boot-smoke --matrix`（矩阵运行时优先 shell、其次 slots，兼容 0.2.x 内联与 0.3+ 拆包）。
+- ✅ CI：`.github/workflows/ci.yml`（GitHub Actions：host/client 单测 + 4 版本兼容矩阵 + 发布清单自检；e2e 不进 CI）。
 
 ### 11. ⬜ 桌面端 / 其他 profile（暂不做）
 - 当前只声明 `dsh.client.platform = web`；Desktop 需要单独验证。**风险**：中（本 Pod 无法验证）。
