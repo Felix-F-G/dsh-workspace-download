@@ -113,3 +113,7 @@ The isolated instance never touches the real `~/.dsh` profile. On this container
 ## License
 
 MIT
+
+## Maintenance
+
+Release, rollback, troubleshooting and the package-rename checklist: [docs/maintenance.md](docs/maintenance.md). Configuration: [docs/configuration.md](docs/configuration.md). Incidents and hard rules: [docs/lessons.md](docs/lessons.md).

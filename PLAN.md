@@ -1,7 +1,8 @@
 # PLAN — dsh-workspace-download
 
-> 状态：**v0.9.0 已交付并验收**（v0.2.0 → v0.9.0，见下方版本记录）。
-> 已推送私有 Gitee：`https://gitee.com/felix-f-g/dsh-file-download`（`main` 与本地同步）。
+> 状态：**1.0.1 已发布，开发阶段结束**（v0.2.0 → v1.0.1；后续为需求迭代与 bug 维护）。
+> 已推送私有 Gitee `https://gitee.com/felix-f-g/dsh-file-download`（`main` 与本地同步）、GitHub `https://github.com/Felix-F-G/dsh-workspace-download`（public，CI 全绿）；npm `dsh-workspace-transfer@1.0.1`（latest）。
+> 日常维护见 `docs/maintenance.md`（发版 / 回滚 / 排障 / 改包名清单）。
 > 复盘见 `docs/retrospective.md`；事故记录见 `docs/lessons.md`；后续路线见 `docs/roadmap.md`。
 
 ## 仓库结构
@@ -42,7 +43,7 @@ DSH-Plugin/                    # 仓库根（本目录即插件包）
 | 10 | v0.7.0 最近下载菜单重做（官方 Menu/相对时间/整行重试/清空 footer/会话隔离）/ 缓存 TTL+stale 降级 / `pending` / 交付物按钮空路径修复 | ✅ 已验收（2026-12-17） |
 | 11 | v0.8.0 收尾：changed 成功路径 e2e（QA `workspaceChanges` 替身）/ 配置告警可见 / 相对时间 ticker / stale 重试按钮 / 独立复评（fresh 子代理，2 P1 + 3 P2 已修） | ✅ 已验收（2026-12-17） |
 | 12 | v0.9.0 体验一致性：预检阈值/默认压缩可配置（boot marker）、选项面板独立、树内排序/修改时间/最近下载入口、文档双语同步、独立复评 P2/P3 修复 | ✅ 已验收（2026-12-18） |
-| 13 | 1.0.0 公开发布：npm 发布 + GitHub 仓库（完整历史）+ GitHub Actions CI + awesome-dsh-plugin 目录 | 🔄 进行中（GitHub 已推 + CI 全绿；npm `dsh-workspace-transfer@1.0.0` 已发并验产物；真实 profile 已重装；awesome 目录 PR 待仓库满 1 天 2026-12-19 08:33） |
+| 13 | 1.0.0 公开发布：npm 发布 + GitHub 仓库（完整历史）+ GitHub Actions CI + awesome-dsh-plugin 目录 | ✅ 完成（2026-12-19）：GitHub 仓库与 CI 全绿；npm `dsh-workspace-transfer@1.0.0 → 1.0.1`（修注册 id）已发并验产物；真实 profile 已重装并验收；awesome-dsh-plugin PR #24506 已开（等维护者） |
 
 ## 当前默认行为（v0.2.0）
 

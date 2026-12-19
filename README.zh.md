@@ -113,3 +113,7 @@ node --test 'test/**/*.test.mjs'     # 单测与客户端契约测试
 ## 许可
 
 MIT
+
+## 维护
+
+发版、回滚、排障、改包名清单见 [docs/maintenance.md](docs/maintenance.md)；配置见 [docs/configuration.md](docs/configuration.md)；事故与硬规则见 [docs/lessons.md](docs/lessons.md)。

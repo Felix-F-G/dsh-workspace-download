@@ -183,3 +183,7 @@ dsh plugin --profile web add link:/path/to/dsh-workspace-download
 ```
 
 装完刷新 Web 页面；默认 `safe` 模式不动官方文件树。
+
+---
+
+日常维护（改代码 → 验证 → 发版 → 回滚 → 改包名清单）见 [`docs/maintenance.md`](maintenance.md)。
