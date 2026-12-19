@@ -141,6 +141,7 @@ description:
 - 可选 `icon:`（GitHub 托管的方形 png/jpg/webp，~96px）；可选 `tarball:`（不需要——npm 可装，无构建脚本）；
 - 本地自查（可选）：在 awesome-dsh-plugin 仓库里 `npm ci && node scripts/generate-readme.mjs`（跑 CI 同一套条目校验）；
 - PR 最多 3 条；开 PR 后等 CI + 维护者 review；合并后站点自动重建、`dsh-plugin-catalog` 更新，`~/.dsh/dsh-market/refresh-catalog.sh` 或 `dshmarket` 刷新后可见；
+- **PR 已开（2026-12-19 01:56 UTC）**：https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/24506 —— `state: open`、1 文件 +6 行、mergeable；`PR check` 结论 `action_required`（作者 `author_association: NONE`，首次贡献者需维护者点一次 Approve workflows 才会跑；同批新贡献者 PR 都是这个状态，不是内容红）。维护者批准后 `PR check` 跑完，`Submission gate`（`workflow_run`）才跑仓库年龄/`dsh.bundle` 检查——仓库 2026-12-18 00:33 UTC 创建，2026-12-19 08:33 北京时间满 1 天，gate 会自动转绿。**无需再推任何东西**；等维护者 review / 自动合并即可。
 - **已 fork 并提交分支（2026-12-18）**：`Felix-F-G/awesome-dsh-plugin` 的 `add-dsh-workspace-download` 分支上已加 `data/plugins/Felix-F-G__dsh-workspace-download.yml`（commit `7f5cb72`，基于上游 `main` `664ad7aa`）。**开 PR 一步需要你点一下**（token 有 Contents: RW 可 fork/建分支/提交，但没有 Pull requests: RW，`POST /pulls` → 403）：
   https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/compare/main...Felix-F-G:awesome-dsh-plugin:add-dsh-workspace-download?expand=1
   （或 fork 页面 → Compare & pull request）。
